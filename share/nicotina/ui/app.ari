@@ -37,7 +37,7 @@ units:
   # emoji each (nav_icons), with its word as a tooltip, and Forward beside Back. Each is one the
   # emoji font has and the UI font doesn't, so none comes out as a plain glyph. Where the host draws
   # a picture on a button (button.icon) one of the instance's custom emoji may stand in for it
-  # (nav.icon.KEY, named in main.ari's init), and where it draws the chosen one of a row pressed in
+  # (bar.icon.KEY, named in main.ari's init), and where it draws the chosen one of a row pressed in
   # (button.selected) the button of the view you're on is.
   nav_bar:
     type: group
@@ -56,60 +56,60 @@ units:
     layout: {kind: horizontal}
     children:
       - button: "👈"
-        icon: (state-get "nav.icon.back")
+        icon: (state-get "bar.icon.back")
         on: (state-set "ui.cmd" "back")
         tooltip: Back
         autofocus: true
         selected: false
       - button: "👉"
-        icon: (state-get "nav.icon.forward")
+        icon: (state-get "bar.icon.forward")
         on: (state-set "ui.cmd" "forward")
         tooltip: Forward
         selected: false
       - button: "🏠"
-        icon: (state-get "nav.icon.home")
+        icon: (state-get "bar.icon.home")
         on: (state-set "ui.cmd" "home")
         tooltip: Home
         selected: (and (= (state-get "ui.screen") "feed") (!= (state-get "feed.source") "tag"))
       - button: "🏷"
-        icon: (state-get "nav.icon.tags")
+        icon: (state-get "bar.icon.tags")
         on: (state-set "ui.cmd" "tags")
         tooltip: Hashtags
         selected: (or (= (state-get "ui.screen") "tags")
                       (and (= (state-get "ui.screen") "feed") (= (state-get "feed.source") "tag")))
       - button: "🔍"
-        icon: (state-get "nav.icon.search")
+        icon: (state-get "bar.icon.search")
         on: (state-set "ui.cmd" "search-view")
         tooltip: Search
         selected: (= (state-get "ui.screen") "search")
       - button: "🔔"
-        icon: (state-get "nav.icon.alerts")
+        icon: (state-get "bar.icon.alerts")
         on: (state-set "ui.cmd" "alerts")
         tooltip: Alerts
         selected: (= (state-get "ui.screen") "alerts")
       - button: "👤"
-        icon: (state-get "nav.icon.profile")
+        icon: (state-get "bar.icon.profile")
         on: (state-set "ui.cmd" "profile")
         tooltip: Profile
         selected: (and (= (state-get "ui.screen") "profile") (= (state-get "prof.self") "1"))
       - button: "📝"
-        icon: (state-get "nav.icon.compose")
+        icon: (state-get "bar.icon.compose")
         on: (state-set "ui.cmd" "compose")
         tooltip: New post
         selected: (= (state-get "ui.screen") "compose")
       - button: "💬"
-        icon: (state-get "nav.icon.dms")
+        icon: (state-get "bar.icon.dms")
         on: (state-set "ui.cmd" "dms")
         tooltip: Messages
         selected: (or (= (state-get "ui.screen") "dms") (= (state-get "ui.screen") "dm"))
       - button: "📬"
-        icon: (state-get "nav.icon.mail")
+        icon: (state-get "bar.icon.mail")
         on: (state-set "ui.cmd" "mail")
         tooltip: Mail
         selected: (or (= (state-get "ui.screen") "mail") (= (state-get "ui.screen") "mailmsg")
                       (= (state-get "ui.screen") "mailnew"))
       - button: "🛠"
-        icon: (state-get "nav.icon.admin")
+        icon: (state-get "bar.icon.admin")
         on: (state-set "ui.cmd" "admin")
         tooltip: Admin
         selected: (= (state-get "ui.screen") "admin")
@@ -376,7 +376,33 @@ functions: |
   ;; A new view: the other copy of the bar, whose Back takes the focus (ui/app.ari).
   (defun new-view () (state-set "ui.nav" (if (= (state-get "ui.nav") "a") "b" "a")))
   ;; Go to an entry: load it, then remember where the window was, for Back.
+  ;; An entry (go's) in --start's words, for a host (nav.open): profile|ID is user:ID, or profile
+  ;; when it's yours; viewer|ID|N is view:ID:N; the others' | is :.
+  (defun entry-start (entry)
+    (let ((p (string.split entry "|")))
+      (if (= (car p) "profile")
+        (if (= (nth-or p 1) (text (state-get "session.me.id"))) "profile" (str-concat "user:" (nth-or p 1)))
+        (if (= (car p) "viewer") (str-concat "view:" (nth-or p 1) ":" (nth-or p 2))
+          (string.replace entry "|" ":")))))
+  ;; Whether this copy shows entry's view: every view, unless it's a component that shows only
+  ;; some (ui.only).
+  (defun shows? (entry)
+    (or (= (sget "ui.only") "")
+        (> (length (collections.filter (string.split (sget "ui.only") " ")
+                                       (lambda (v) (= v (car (string.split entry "|")))))) 0)))
+  ;; Ask the host to open what this component doesn't show (docs/COMPONENTS.md 3.4): nav.open, in
+  ;; --start's words, and nav.from, who asked. Without a nav hole there's no one to ask.
+  (defun nav-open (start)
+    (if (state-exists "nav")
+      (begin
+        (state-set "nav.from" (sget "ui.component"))
+        (state-set "nav.open" start)
+        true)
+      nil))
   (defun go (entry)
+    (if (not (shows? entry)) (nav-open (entry-start entry))
+      (go-here entry)))
+  (defun go-here (entry)
     (let ((was (state-get "ui.here")))
       (if (show-entry entry)
         (begin
@@ -436,6 +462,40 @@ functions: |
   ;; tag:NAME, user:ID, view:ID[:N], search:TEXT, mail, mail:FOLDER, mail:FOLDER:UID,
   ;; mail:new; for an administrator admin[:PART], auser:ID, agroup:ID); a view that won't
   ;; load leaves the feed.
+  ;; Where --start (or a host's goto, docs/COMPONENTS.md 3.4) opens: its view's entry (go's).
+  (defun start-entry (start)
+    (if (= start "profile") (str-concat "profile|" (text (state-get "session.me.id")))
+    (if (= start "settings")
+      (begin (state-set "ui.tab" "Settings") (str-concat "profile|" (text (state-get "session.me.id"))))
+      (if (string.starts-with start "user:") (str-concat "profile|" (string.substring start 5 (string.length start)))
+        (if (or (string.starts-with start "post:") (string.starts-with start "tag:")
+                (= start "tags") (= start "alerts") (= start "search") (= start "compose")
+                (= start "dms") (string.starts-with start "dm:")
+                (= start "admin") (string.starts-with start "admin:")
+                (string.starts-with start "auser:") (string.starts-with start "agroup:")
+                (string.starts-with start "agperm:"))
+          (string.replace start ":" "|")
+          ;; view:ID or view:ID:N, the viewer at a post's Nth attachment; search:TEXT,
+          ;; the search view, searching for TEXT
+          (if (string.starts-with start "search:")
+            (begin
+              (state-set "search.q" (string.substring start 7 (string.length start)))
+              "search")
+          (if (string.starts-with start "view:")
+            (let ((parts (string.split start ":")))
+              (str-concat "viewer|" (nth-or parts 1) "|"
+                          (if (= (nth-or parts 2) "") "0" (nth-or parts 2))))
+          ;; mail, the first mailbox's inbox; mail:FOLDER (mail:sent, mail:drafts),
+          ;; mail:FOLDER:UID one message there; mail:new, an email to write
+          (if (= start "mail") "mail"
+          (if (= start "mail:new")
+            (if (mail-accounts) (begin (mail-new) "mailnew") "feed")
+          (if (string.starts-with start "mail:")
+            (let ((parts (string.split start ":")))
+              (if (= (nth-or parts 2) "")
+                (str-concat "mail||" (url-encode (nth-or parts 1)) "|0")
+                (str-concat "mailmsg||" (url-encode (nth-or parts 1)) "|" (nth-or parts 2))))
+            "feed"))))))))))
   (defun load-home ()
     (if (load-me)
       (let ((start (state-get "ui.start")))
@@ -444,47 +504,20 @@ functions: |
           (state-set "ui.back" "")
           (state-set "ui.here" "")
           (state-set "ui.start" "feed")
-          (set entry
-            (if (= start "profile") (str-concat "profile|" (text (state-get "session.me.id")))
-            (if (= start "settings")
-              (begin (state-set "ui.tab" "Settings") (str-concat "profile|" (text (state-get "session.me.id"))))
-              (if (string.starts-with start "user:") (str-concat "profile|" (string.substring start 5 (string.length start)))
-                (if (or (string.starts-with start "post:") (string.starts-with start "tag:")
-                        (= start "tags") (= start "alerts") (= start "search") (= start "compose")
-                        (= start "dms") (string.starts-with start "dm:")
-                        (= start "admin") (string.starts-with start "admin:")
-                        (string.starts-with start "auser:") (string.starts-with start "agroup:")
-                        (string.starts-with start "agperm:"))
-                  (string.replace start ":" "|")
-                  ;; view:ID or view:ID:N, the viewer at a post's Nth attachment; search:TEXT,
-                  ;; the search view, searching for TEXT
-                  (if (string.starts-with start "search:")
-                    (begin
-                      (state-set "search.q" (string.substring start 7 (string.length start)))
-                      "search")
-                  (if (string.starts-with start "view:")
-                    (let ((parts (string.split start ":")))
-                      (str-concat "viewer|" (nth-or parts 1) "|"
-                                  (if (= (nth-or parts 2) "") "0" (nth-or parts 2))))
-                  ;; mail, the first mailbox's inbox; mail:FOLDER (mail:sent, mail:drafts),
-                  ;; mail:FOLDER:UID one message there; mail:new, an email to write
-                  (if (= start "mail") "mail"
-                  (if (= start "mail:new")
-                    (if (mail-accounts) (begin (mail-new) "mailnew") "feed")
-                  (if (string.starts-with start "mail:")
-                    (let ((parts (string.split start ":")))
-                      (if (= (nth-or parts 2) "")
-                        (str-concat "mail||" (url-encode (nth-or parts 1)) "|0")
-                        (str-concat "mailmsg||" (url-encode (nth-or parts 1)) "|" (nth-or parts 2))))
-                    "feed"))))))))))
+          (set entry (start-entry start))
           ;; what's new, from now on: where each conversation is now (news-dms' first look),
           ;; the first poll at once, then one every 30 s
-          (state-set "session.news.on" "1")
-          (state-set "session.news.next" 0)
-          (news-dms)
-          (if (go entry)
-            (begin (if (!= (state-get "search.q") "") (run-search)) true)
-            (go "feed"))))
+          (if (= (sget "ui.polls") "1")
+            (begin
+              (state-set "session.news.on" "1")
+              (state-set "session.news.next" 0)
+              (news-dms)))
+          ;; the sign-in component shows who is signed in, and opens nothing (docs/COMPONENTS.md 2)
+          (if (= (sget "ui.component") "signin")
+            (begin (state-set "ui.screen" "signedin") true)
+            (if (go entry)
+              (begin (if (!= (state-get "search.q") "") (run-search)) true)
+              (go "feed")))))
       nil))
 
   (defun signed-in-msg () (str-concat "Signed in to " (state-get "session.host") "."))
@@ -568,7 +601,7 @@ functions: |
   ;; The bar's pictures. main.ari's init names, for any of the bar's buttons and the feed's
   ;; choices, the instance's custom emoji to show in place of its own (ui.nav_emoji.KEY: a name,
   ;; or a few, comma separated, the first the instance has winning). Where the host draws a
-  ;; picture on a button (button.icon), nav.icon.KEY is the picture's URL at the instance
+  ;; picture on a button (button.icon), bar.icon.KEY is the picture's URL at the instance
   ;; (/social/emojis/ID/image), else "": the button shows its own emoji, as it does until the
   ;; picture has loaded and if it can't be. Where main.ari names none (all ""), the site's emoji
   ;; aren't asked for at all.
@@ -585,9 +618,9 @@ functions: |
                         (try (json-parse (state-get "app.site_emoji_id")) (catch (e) (dict))))))
         (for k (nav-keys)
           (begin
-            (state-set (str-concat "nav.icon." k) "")
+            (state-set (str-concat "bar.icon." k) "")
             (for n (string.split (text (state-get (str-concat "ui.nav_emoji." k))) ",")
               (let ((id (text (opt ids (string.lower (string.trim n)) ""))))
-                (if (and (!= id "") (= (state-get (str-concat "nav.icon." k)) ""))
-                  (state-set (str-concat "nav.icon." k)
+                (if (and (!= id "") (= (state-get (str-concat "bar.icon." k)) ""))
+                  (state-set (str-concat "bar.icon." k)
                              (str-concat (state-get "session.origin") "/social/emojis/" id "/image"))))))))))

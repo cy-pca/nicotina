@@ -66,23 +66,23 @@ units:
         visible_when: (and (!= (state-get "feed.source") "tag") (= (state-get "session.caps.icons") "1")
                            (!= (state-get "session.caps.choices") "1"))
       # Where the host draws the chosen button of a row pressed in (button.selected): a button each,
-      # its emoji (or the instance's custom one, nav.icon.KEY), the one showing pressed in.
+      # its emoji (or the instance's custom one, bar.icon.KEY), the one showing pressed in.
       - type: group
         layout: {kind: horizontal}
         visible_when: (and (!= (state-get "feed.source") "tag") (= (state-get "session.caps.choices") "1"))
         children:
           - button: "👥"
-            icon: (state-get "nav.icon.following")
+            icon: (state-get "bar.icon.following")
             tooltip: Following
             selected: (= (state-get "feed.mode") "Following")
             on: (begin (state-set "feed.mode" "Following") (state-set "ui.cmd" "feed"))
           - button: "🌐"
-            icon: (state-get "nav.icon.everyone")
+            icon: (state-get "bar.icon.everyone")
             tooltip: Everyone
             selected: (= (state-get "feed.mode") "Everyone")
             on: (begin (state-set "feed.mode" "Everyone") (state-set "ui.cmd" "feed"))
           - button: "🤝"
-            icon: (state-get "nav.icon.friends")
+            icon: (state-get "bar.icon.friends")
             tooltip: Friends
             selected: (= (state-get "feed.mode") "Friends")
             on: (begin (state-set "feed.mode" "Friends") (state-set "ui.cmd" "feed"))

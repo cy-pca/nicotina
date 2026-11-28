@@ -1,0 +1,83 @@
+# tests/host.ari — a host that isn't nicotina mounting nicotina's components (docs/COMPONENTS.md 3):
+# a window of its own with a line of its own, one site's session outside it (components/session.ari),
+# and the feed, a profile and the DMs inside it, one under another, all on that one session.
+# tests/run.sh snapshots it against tests/stub_txwtf.py with a kept session (--credential-store)
+# and checks that every view drew and that no view signed in again. It also routes as a host
+# routes: once the feed shows, it asks the feed for user:2 (ui.goto, ui.cmd goto), which the feed
+# doesn't show, so the feed asks the host (nav.open), which opens it in the profile.
+#
+#   ari snapshot --net-allow BASE --credential-store STORE tests/host.ari --instance BASE
+
+meta:
+  name: nicotina test host
+  min_libcvc: 4.0.9
+
+requires: [net, net.auth]
+
+import:
+  - ../share/nicotina/components/api.ari     # nic-sget
+
+args:
+  instance: {type: string, required: true, help: The TX.WTF site}
+
+# Each hole's target is there before its component writes through it (3.1); then the session
+# resumes what the host keeps for the site.
+init: |
+  (state-set "sites.one.instance" (state-get "args.instance"))
+  (state-set "sessions.one.slot" 0)
+  (state-set "nav.one.open" "")
+  (state-set "ui.one_feed.screen" "")
+  (state-set "ui.one_profile.screen" "")
+  (state-set "test.asked" "")
+  (state-set "test.routed" "")
+  (state-set "sessions.one.cmd" "resume")
+
+on_tick: |
+  (if (and (= (nic-sget "sessions.one.state") "in") (= (nic-sget "ui.one_feed.screen") "feed")
+           (= (nic-sget "test.asked") ""))
+    (begin
+      (state-set "test.asked" "1")
+      (state-set "ui.one_feed.goto" "user:2")
+      (state-set "ui.one_feed.cmd" "goto")))
+  (if (!= (nic-sget "nav.one.open") "")
+    (begin
+      (state-set "test.routed" (str-concat (nic-sget "nav.one.from") " asked for " (nic-sget "nav.one.open")))
+      (state-set "ui.one_profile.goto" (nic-sget "nav.one.open"))
+      (state-set "ui.one_profile.cmd" "goto")
+      (state-set "nav.one.open" "")))
+
+windows:
+  - load: ../share/nicotina/components/session.ari
+    as: one
+    link:
+      session: {to: sessions.one, mode: rw}
+      args: {to: sites.one, mode: ro}
+  - window: The host
+    id: host
+    pos: [0, 1]
+    children:
+      - text: "The host's own view: hubs, say."
+      - text: "session"
+        bind: '(string.join (list (state-get "sessions.one.state") (state-get "sessions.one.me.username")) " ")'
+      - text: "routed"
+        bind: test.routed
+      - separator
+      - load: ../share/nicotina/components/profile.ari
+        as: one_profile
+        link:
+          session: {to: sessions.one, mode: rw}
+          nav: {to: nav.one, mode: rw}
+          ui: {to: ui.one_profile, mode: rw}
+      - separator
+      - load: ../share/nicotina/components/dm.ari
+        as: one_dm
+        link:
+          session: {to: sessions.one, mode: rw}
+          nav: {to: nav.one, mode: rw}
+      - separator
+      - load: ../share/nicotina/components/feed.ari
+        as: one_feed
+        link:
+          session: {to: sessions.one, mode: rw}
+          nav: {to: nav.one, mode: rw}
+          ui: {to: ui.one_feed, mode: rw}

@@ -1,0 +1,44 @@
+# components/profile.ari — anyone's profile: the banner, the card, Posts, Replies and Balances, Follow, Message, and your own Settings (docs/COMPONENTS.md 2, 3). A view of
+# one site's session, drawn where its load: stands, beside the host's own views:
+#
+#   - load: cvc://components/nicotina/profile.ari         # or its path
+#     as: tx_wtf_profile
+#     link:
+#       session: {to: sessions.tx_wtf, mode: rw}   # components/session.ari's, mounted outside tabs
+#       nav: {to: nav.tx_wtf, mode: rw}            # optional: what it asks the host to open (nav.open)
+#       ui: {to: ui.tx_wtf_profile, mode: rw}               # optional: its view state, and ui.cmd
+#
+# It waits for the session to be in, then opens profile. Until then it says so, with Sign in
+# (nav.open: signin). A view it doesn't show (a post's author's profile, say) is asked of the host:
+# nav.open, in --start's words (user:ID, post:ID, dm:ID, tag:NAME ...); the host opens one of its
+# views with ui.goto and ui.cmd goto.
+#
+# It opens your own profile; user:ID with goto opens anyone's.
+
+meta:
+  name: TX.WTF profile
+  min_libcvc: 4.0.9
+
+requires:
+  - net
+  - net.auth
+  - json-parse
+  - state-set-tree
+
+import:
+  - ../ui/views.ari
+
+init: (nic-init-view "profile" "profile" "profile")
+on_tick: (nic-tick)
+
+root:
+  - type: group
+    id: tx_wtf_profile
+    children:
+      - include: component_out
+      - include: status_line
+      - type: group
+        id: v_profile
+        visible_when: (= (state-get "ui.screen") "profile")
+        children:
+          - include: profile_view

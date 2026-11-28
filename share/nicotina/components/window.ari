@@ -1,0 +1,38 @@
+# components/window.ari — the whole TX.WTF window, as nicotina shows it (docs/COMPONENTS.md 2): the
+# bar, Back and Forward, and every view (the feed, posts, profiles, hashtags, alerts, search, a new
+# post, the viewer, DMs, mail, and for an administrator the Admin view), with the sign-in windows
+# while its session isn't in. Windows of their own, for a host that wants nicotina whole beside its
+# own windows:
+#
+#   windows:
+#     - load: cvc://components/nicotina/window.ari
+#       as: tx_wtf_window
+#       link:
+#         session: {to: sessions.tx_wtf, mode: rw}
+#         nav: {to: nav.tx_wtf, mode: rw}           # optional
+#
+# Its session is the host's: it resumes nothing. nicotina's own menus and tray are main.ari's and
+# nicotina.ari's, not this.
+
+meta:
+  name: TX.WTF
+  min_libcvc: 4.0.9
+
+requires:
+  - net
+  - net.auth
+  - json-parse
+  - state-set-tree
+
+import:
+  - ../ui/views.ari
+
+init: (nic-init-view "window" "feed" "")
+on_tick: (nic-tick)
+
+windows:
+  - include: signin_window
+  - include: register_window
+  - include: twofactor_window
+  - include: app_window
+  - include: details_window
