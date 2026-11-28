@@ -106,9 +106,10 @@ functions: |
   ;; A copy's state, as it starts: its site, the views' keys, Back's stack, the first command.
   (defun nic-init ()
     (begin
-      ;; The site: the one main.ari opened this copy for (ui.site), else --instance.
-      (set base (use-site (if (and (state-exists "ui.site") (!= (state-get "ui.site") ""))
-                            (state-get "ui.site") (state-get "args.instance"))))
+      ;; The site: the session's, where a host's session (components/session.ari) has one; else
+      ;; the one main.ari opened this copy for (ui.site); else --instance.
+      (set base (use-site (if (!= (sget "session.site") "") (sget "session.site")
+                            (if (!= (sget "ui.site") "") (sget "ui.site") (sget "args.instance")))))
       ;; The sites the sign-in form's Site combo offers, one label a line (site-label): main.ari's
       ;; list of the fleet (linked as fleet), else this one site.
       (if (not (state-exists "fleet.labels")) (state-set "fleet.labels" (site-label base)))
@@ -129,7 +130,7 @@ functions: |
       (state-set "ui.nav" "a") ;; which copy of the bar is drawn (ui/app.ari): flipped per view
       ;; What the host can do (session.caps.*) is components/session.ari's, asked once as it starts.
       ;; the bar's custom emoji (nav-icons): none until a sign-in looks them up
-      (state-set-tree "nav.icon" (dict))
+      (state-set-tree "bar.icon" (dict))
       ;; What's new is asked for every 30 s while signed in (session.news.next), and goes to the host's
       ;; notification feed where it has one (session.caps.notify): TX.WTF's notifications and the
       ;; direct messages that came while their conversation wasn't shown.
@@ -203,6 +204,8 @@ functions: |
       (state-set "login.advanced" 0)
       (state-set "login.expire" 3600)
       (state-set "ui.busy" "")
+      ;; this copy asks what's new every 30 s while signed in (a component leaves it to nicotina)
+      (state-set "ui.polls" "1")
       (if (or (string.starts-with base "https://") (string.starts-with base "http://"))
         (begin
           (state-set "ui.screen" "boot")
@@ -214,6 +217,19 @@ functions: |
           (state-set "ui.msg" "The instance must be an http:// or https:// URL.")
           (state-set "ui.err" "1")
           (state-set "ui.cmd" "")))))
+  ;; A component's start (docs/COMPONENTS.md 2.1): as a copy's, but its session is the host's, so
+  ;; it resumes nothing and waits for session.state to be in (session-changed); home is the view
+  ;; it opens (feed, profile, dms, signin), only the views it shows (feed post viewer ...). A view
+  ;; it doesn't show is asked of the host (nav.open). It doesn't poll: nicotina does.
+  (defun nic-init-view (name home only)
+    (begin
+      (if (= (sget "args.start") "") (state-set "args.start" home))
+      (nic-init)
+      (state-set "ui.component" name)
+      (state-set "ui.only" only)
+      (state-set "ui.polls" "")
+      (state-set "ui.cmd" "")
+      (state-set "ui.screen" "signin")))
   ;; One frame: the session's changes, the titles, the poll, then the command on ui.cmd, if any.
   (defun nic-tick ()
     (begin
@@ -223,7 +239,8 @@ functions: |
         (begin (state-set "ui.session_gen" (sget "session.gen")) (state-set "ui.cmd" "session")))
       ;; the windows' titles follow the site's name (session.site_info.name), its host until it answers
       (if (!= (sget "session.site_info.name") (sget "ui.titled")) (site-titles))
-      (if (and (= (state-get "session.news.on") "1") (= (state-get "ui.cmd") "") (!= (state-get "ui.busy") "1")
+      (if (and (= (state-get "session.news.on") "1") (= (sget "ui.polls") "1")
+               (= (state-get "ui.cmd") "") (!= (state-get "ui.busy") "1")
                (>= (time-now) (float (state-get "session.news.next"))))
         (state-set "ui.cmd" "poll"))
       (if (and (!= (state-get "ui.cmd") "") (!= (state-get "ui.busy") "1"))
@@ -237,12 +254,17 @@ functions: |
             (begin
               (if (= cmd "resume") (resume))
               (if (= cmd "session") (session-changed))
+          ;; A host opens one of this component's views (docs/COMPONENTS.md 3.4): ui.goto, in
+          ;; --start's words (post:ID, user:ID, dm:ID, tag:NAME, profile, dms ...).
+          (if (= cmd "goto")
+            (if (signin-screen?) (say "Not signed in yet.")
+              (go (start-entry (sget "ui.goto")))))
               ;; main.ari gives this copy a site again (ui.site): a closed copy's place, reused for
               ;; the next site, or a new place whose init ran before. It starts there as at a start.
               (if (= cmd "reopen")
                 (begin
                   (use-site (state-get "ui.site"))
-                  (state-set-tree "nav.icon" (dict))
+                  (state-set-tree "bar.icon" (dict))
                   (state-set "login.username" (if (state-exists "args.user") (state-get "args.user") ""))
                   (state-set "login.password" "")
                   (state-set "ui.msg" "")

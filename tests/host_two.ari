@@ -1,0 +1,73 @@
+# tests/host_two.ari — a host signed in to two TX.WTF sites at once (docs/COMPONENTS.md 3.6): two
+# sessions, each named by its site's key (sessions.<key>), and a feed of each side by side. Once
+# both are in, it signs out of the first and the second stays in. tests/run.sh snapshots it
+# against two stubs, ada kept for the first and grace for the second (--credential-store), and
+# checks each stub saw only its own account.
+#
+#   ari snapshot --net-allow BASE1 --net-allow BASE2 --credential-store STORE tests/host_two.ari \
+#       --one BASE1 --two BASE2
+
+meta:
+  name: nicotina two-site test host
+  min_libcvc: 4.0.9
+
+requires: [net, net.auth]
+
+import:
+  - ../share/nicotina/site.ari               # site-key
+  - ../share/nicotina/components/api.ari     # nic-sget
+
+args:
+  one: {type: string, required: true, help: The first TX.WTF site}
+  two: {type: string, required: true, help: The second}
+
+# The sessions' subtrees are named by each site's key; the mounts' are fixed here (one, two),
+# since a load: names its holes when the document is read (libcvc L27 names them by key).
+init: |
+  (state-set "keys.one" (site-key (state-get "args.one")))
+  (state-set "keys.two" (site-key (state-get "args.two")))
+  (state-set "sites.one.instance" (state-get "args.one"))
+  (state-set "sites.two.instance" (state-get "args.two"))
+  (state-set "sessions.one.slot" 0)
+  (state-set "sessions.two.slot" 1)
+  (state-set "ui.one_feed.screen" "")
+  (state-set "ui.two_feed.screen" "")
+  (state-set "test.signed_out" "")
+  (state-set "sessions.one.cmd" "resume")
+  (state-set "sessions.two.cmd" "resume")
+
+on_tick: |
+  (state-set "test.one" (string.join (list (nic-sget "keys.one") (nic-sget "sessions.one.state")
+                                           (nic-sget "sessions.one.reason") (nic-sget "sessions.one.me.username")) " "))
+  (state-set "test.two" (string.join (list (nic-sget "keys.two") (nic-sget "sessions.two.state")
+                                           (nic-sget "sessions.two.reason") (nic-sget "sessions.two.me.username")) " "))
+  ;; both feeds shown: sign out of the first
+  (if (and (= (nic-sget "ui.one_feed.screen") "feed") (= (nic-sget "ui.two_feed.screen") "feed")
+           (= (nic-sget "ui.one_feed.busy") "") (= (nic-sget "test.signed_out") ""))
+    (begin (state-set "test.signed_out" "1") (state-set "sessions.one.cmd" "signout")))
+
+windows:
+  - load: ../share/nicotina/components/session.ari
+    as: one
+    link: {session: {to: sessions.one, mode: rw}, args: {to: sites.one, mode: ro}}
+  - load: ../share/nicotina/components/session.ari
+    as: two
+    link: {session: {to: sessions.two, mode: rw}, args: {to: sites.two, mode: ro}}
+  - window: Two sites
+    id: host
+    pos: [0, 1]
+    children:
+      - text: "one"
+        bind: test.one
+      - text: "two"
+        bind: test.two
+      - separator
+      - type: group
+        layout: {kind: horizontal}
+        children:
+          - load: ../share/nicotina/components/feed.ari
+            as: one_feed
+            link: {session: {to: sessions.one, mode: rw}, ui: {to: ui.one_feed, mode: rw}}
+          - load: ../share/nicotina/components/feed.ari
+            as: two_feed
+            link: {session: {to: sessions.two, mode: rw}, ui: {to: ui.two_feed, mode: rw}}

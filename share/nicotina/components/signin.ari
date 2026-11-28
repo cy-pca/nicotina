@@ -1,0 +1,61 @@
+# components/signin.ari — signing in to one site (docs/COMPONENTS.md 2, 3.2): the sign-in form
+# (username, password, Advanced options, the Site combo with the site's logo and tagline), the
+# emailed code, and a new account's form, drawn where its load: stands. Signed in, it says who is,
+# with Sign out. Every other view of the same session (session hole) follows: one sign-in for all.
+#
+#   - load: cvc://components/nicotina/signin.ari
+#     as: tx_wtf_signin
+#     link:
+#       session: {to: sessions.tx_wtf, mode: rw}
+#       ui: {to: ui.tx_wtf_signin, mode: rw}        # optional
+#
+# The pairing code (3.5) comes in step N6.
+
+meta:
+  name: TX.WTF sign-in
+  min_libcvc: 4.0.9
+
+requires:
+  - net
+  - net.auth
+  - json-parse
+  - state-set-tree
+
+import:
+  - ../ui/views.ari
+
+init: (nic-init-view "signin" "signin" "signin")
+on_tick: (nic-tick)
+
+root:
+  - type: group
+    id: tx_wtf_signin
+    children:
+      - text: ""
+        bind: '(string.join (list "Connecting to" (state-get "session.host") "...") " ")'
+        visible_when: (= (state-get "session.state") "boot")
+      - type: group
+        id: v_signin
+        visible_when: (and (= (state-get "ui.screen") "signin") (!= (state-get "session.state") "boot"))
+        children:
+          - include: signin_form
+      - type: group
+        id: v_2fa
+        visible_when: (= (state-get "ui.screen") "2fa")
+        children:
+          - include: twofactor_form
+      - type: group
+        id: v_register
+        visible_when: (= (state-get "ui.screen") "register")
+        children:
+          - include: register_form
+      - type: group
+        id: v_signedin
+        visible_when: (= (state-get "ui.screen") "signedin")
+        children:
+          - text: ""
+            bind: '(string.join (list "Signed in to" (state-get "session.host") "as" (state-get "session.me.username")) " ")'
+          - button: Sign out
+            on: (state-set "ui.cmd" "signout")
+            enabled_when: (!= (state-get "ui.busy") "1")
+          - include: status_line

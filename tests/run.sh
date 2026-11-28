@@ -236,7 +236,8 @@ check "ari check with --net-allow: it loads" "$out/check-net.txt" "exit 0"
 # with --strict so a loader warning fails it too. An older ari has neither validate nor `ari
 # schema` (and refuses validate's flags before the command), and one built without
 # json-schema-validator says so (exit 4): both skip.
-docs=("$root"/share/nicotina/*.ari "$root"/share/nicotina/ui/*.ari "$root"/share/nicotina/components/*.ari)
+docs=("$root"/share/nicotina/*.ari "$root"/share/nicotina/ui/*.ari "$root"/share/nicotina/components/*.ari
+      "$root"/tests/host.ari "$root"/tests/host_two.ari)
 if ! "$ARI" schema >/dev/null 2>&1; then
   skip "ari validate (this ari has none: libcvc 4.0.7, transfix/libcvc#1464)"
 else
@@ -283,6 +284,72 @@ if "$ARI" test --help >/dev/null 2>&1 || "$ARI" 2>&1 | grep -q "ari test"; then
   check "ari test: the session component (resume, guest, adopt, no token in state, sign-out)" \
     "$out/session-test.txt" "ok   " "exit 0"
 fi
+
+# A host that isn't nicotina (tests/host.ari, tests/host_two.ari; docs/COMPONENTS.md 3, 3.6): its
+# own window, a session outside it (components/session.ari), and nicotina's profile, DMs and feed
+# inside it, against stubs of their own, whose logs say what each view asked for. One kept session,
+# no sign-in: every view's requests carry its token. The feed asked for a profile it doesn't show
+# (nav.open), and the host opened it in the profile. Then two sites at once: a feed of each, each
+# stub seeing only its own account, and one site signed out while the other stays in.
+host_stub() { # host_stub N USER: a stub at $work/portN, its log $out/stubN.log
+  python3 -I -B "$here/stub_txwtf.py" --port 0 --port-file "$work/port$1" --log "$out/stub$1.log" \
+    --signed-in "$2" 2>"$out/stub$1.stderr" &
+  eval "stub$1_pid=$!"
+  for _ in $(seq 100); do [ -s "$work/port$1" ] && break; sleep 0.05; done
+}
+host_store() { # host_store PATH BASE USER...: the site's own credential name (site.ari's site-cred)
+  local path=$1 b=$2 n
+  shift 2
+  n="txwtf.${b#http://}"
+  mkdir -p "$(dirname "$path")" && chmod 700 "$(dirname "$path")"
+  (umask 077 && for u in "$@"; do printf '%s %s %s\n' "${n//:/-}" "$b" "$(token "$u")"; done >>"$path")
+}
+# who the stub at log FILE served signed in, as "user path" lines, and what it was asked
+served() { python3 -I -c 'import json,sys
+for l in open(sys.argv[1]):
+    d=json.loads(l); print(d["authorization"], d["user"], d["method"], d["path"].split("?")[0])' "$1"; }
+host_stub 4 ada
+base4="http://127.0.0.1:$(cat "$work/port4" 2>/dev/null)"
+host_store "$work/host-store/credentials" "$base4" ada
+"$ARI" snapshot --width 100 --height 70 --net-allow "$base4" --credential-store "$work/host-store/credentials" \
+  "$root/tests/host.ari" --instance "$base4" >"$out/snap-host.txt" 2>&1
+served "$out/stub4.log" >"$out/host-served.txt"
+check "a host's own window holds nicotina's profile, DMs and feed, on its one session" \
+  "$out/snap-host.txt" "The host's own view: hubs, say." "session: in ada" \
+  "3 conversations" "The Difference Engine No. 2, working at last."
+check "... the feed asked the host for a profile (nav.open), which the host opened in the profile" \
+  "$out/snap-host.txt" "routed: feed asked for user:2" "@grace@${base4#http://}  Grace Hopper"
+check "... every view's requests carry the one session: ada's" "$out/host-served.txt" \
+  "valid ada GET /user/" "valid ada GET /social/timeline/home" "valid ada GET /social/dm/conversations" \
+  "valid ada GET /user/profile/2"
+check_not "... and none signed in again, or asked without it" "$out/host-served.txt" \
+  "POST /user/login" "invalid" "none None GET /user/" "none None GET /social/timeline/home"
+"$ARI" snapshot --width 100 --height 40 --net-allow "$base4" "$root/tests/host.ari" --instance "$base4" \
+  >"$out/snap-host-out.txt" 2>&1
+check "... with no session kept, each view says it isn't signed in" "$out/snap-host-out.txt" \
+  "Not signed in to ${base4#http://}"
+host_stub 5 grace
+base5="http://127.0.0.1:$(cat "$work/port5" 2>/dev/null)"
+host_stub 6 ada
+base6="http://127.0.0.1:$(cat "$work/port6" 2>/dev/null)"
+host_store "$work/host-two/credentials" "$base6" ada
+host_store "$work/host-two/credentials" "$base5" grace
+"$ARI" snapshot --width 180 --height 30 --net-allow "$base6" --net-allow "$base5" \
+  --credential-store "$work/host-two/credentials" "$root/tests/host_two.ari" --one "$base6" --two "$base5" \
+  >"$out/snap-host-two.txt" 2>&1
+key6=$(printf '%s' "${base6#http://}" | tr '.:' '__')
+key5=$(printf '%s' "${base5#http://}" | tr '.:' '__')
+served "$out/stub6.log" >"$out/host-two-served6.txt"
+served "$out/stub5.log" >"$out/host-two-served5.txt"
+check "two sites at once: sessions named by their sites' keys, one signed out, the other still in" \
+  "$out/snap-host-two.txt" "one: $key6 out signed-out" "two: $key5 in  grace" \
+  "Not signed in to ${base6#http://}" "Signed in to ${base5#http://}."
+check "... the first site served ada alone, and her sign-out" "$out/host-two-served6.txt" \
+  "valid ada GET /user/" "valid ada POST /user/logout"
+check_not "... and never grace" "$out/host-two-served6.txt" "grace"
+check "... the second served grace alone" "$out/host-two-served5.txt" "valid grace GET /social/timeline/home"
+check_not "... and never ada" "$out/host-two-served5.txt" " ada "
+kill "$stub4_pid" "$stub5_pid" "$stub6_pid" 2>/dev/null
 
 # --- 3. ari snapshot --------------------------------------------------------------------------
 

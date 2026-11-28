@@ -38,12 +38,10 @@ units:
         bind: '(string.join (list "Connecting to" (state-get "session.host") "...") " ")'
         visible_when: (not (has? "spinner"))
 
-  signin_window:
-    window: Sign in to TX.WTF
-    bind: app.signin_title
-    id: signin
-    pos: [16, 32]
-    visible_when: (= (state-get "ui.screen") "signin")
+  # signin_window's widgets alone, without the window, for a host that puts the form in
+  # one of its own (components/signin.ari).
+  signin_form:
+    type: group
     children:
       # The site to sign in to: the TX.WTF fleet's sites main.ari offers (fleet.labels, one a
       # line: an https:// site's host, else its URL), --instance's first. A pick moves the form
@@ -123,16 +121,23 @@ units:
             on: (state-set "ui.cmd" "signup")
             enabled_when: (!= (state-get "ui.busy") "1")
 
+  signin_window:
+    window: Sign in to TX.WTF
+    bind: app.signin_title
+    id: signin
+    pos: [16, 32]
+    visible_when: (= (state-get "ui.screen") "signin")
+    children:
+      - include: signin_form
+
   # A new account (POST /user/register), as the web app's Register form: who, the password twice,
   # and an invite code, which an invite-only site requires (GET /invite/mode says which; the field
   # is there either way, as the web app's). Create account makes it, then signs in to it and
   # opens Settings, where the email address is verified.
-  register_window:
-    window: Create an account
-    bind: app.register_title
-    id: register
-    pos: [16, 32]
-    visible_when: (= (state-get "ui.screen") "register")
+  # register_window's widgets alone, without the window, for a host that puts the form in
+  # one of its own (components/signin.ari).
+  register_form:
+    type: group
     children:
       - text: ""
         bind: reg.site
@@ -168,11 +173,19 @@ units:
             enabled_when: (!= (state-get "ui.busy") "1")
       - include: status_line
 
-  twofactor_window:
-    window: Two-step verification
-    id: twofactor
+  register_window:
+    window: Create an account
+    bind: app.register_title
+    id: register
     pos: [16, 32]
-    visible_when: (= (state-get "ui.screen") "2fa")
+    visible_when: (= (state-get "ui.screen") "register")
+    children:
+      - include: register_form
+
+  # twofactor_window's widgets alone, without the window, for a host that puts the form in
+  # one of its own (components/signin.ari).
+  twofactor_form:
+    type: group
     children:
       - text: ""
         bind: '(string.join (list "Signing in as" (state-get "login.username")) " ")'
@@ -190,6 +203,14 @@ units:
             on: (state-set "ui.cmd" "back")
             enabled_when: (!= (state-get "ui.busy") "1")
       - include: status_line
+
+  twofactor_window:
+    window: Two-step verification
+    id: twofactor
+    pos: [16, 32]
+    visible_when: (= (state-get "ui.screen") "2fa")
+    children:
+      - include: twofactor_form
 
 # The sign-in forms' functions: signing in, the emailed code, a new account, the site's own page,
 # resuming a kept session, and a session that ended.
@@ -253,7 +274,7 @@ functions: |
       (state-set "session.dm.count" "")
       (state-set "app.site_emoji" "")
       (state-set "app.site_emoji_id" "")
-      (state-set-tree "nav.icon" (dict))
+      (state-set-tree "bar.icon" (dict))
       (if (feed?) (notify-clear-all))
       ;; the next account to sign in may not be an administrator
       (state-set "ui.admin" "")
@@ -368,12 +389,17 @@ functions: |
               (fail (str-concat "Couldn't load your profile ("
                                 (string.substring why 8 (string.length why)) ").")))
             (if (= w "resume") (resume-form)))))))
-  ;; A change of state no command here asked for: a host that made a session itself and handed
-  ;; it over (session.cmd adopt, docs/COMPONENTS.md 3.8). In, while the sign-in form shows: the
-  ;; views load.
+  ;; A change of state no command here asked for (docs/COMPONENTS.md 3.8): a host that made a
+  ;; session itself and handed it over (adopt), or that, or another view of the same session,
+  ;; signed out. In, while the sign-in form shows: the views load. Out while they show: the form.
   (defun session-changed ()
-    (if (and (= (sget "session.state") "in") (signin-screen?))
-      (if (load-home) (say (signed-in-msg)))))
+    (let ((st (sget "session.state")) (why (sget "session.reason")))
+      (if (= st "in")
+        (if (signin-screen?) (if (load-home) (say (signed-in-msg))))
+        (if (and (or (= st "out") (= st "guest")) (not (signin-screen?))
+                 (!= (state-get "ui.screen") "closed"))
+          (if (= why "expired") (to-signin "Your session has expired. Sign in again." true)
+            (to-signin "Signed out." nil))))))
   ;; The windows' titles: the site's name, or its host until the site answers.
   (defun site-titles ()
     (let ((name (sget "session.site_info.name")))
