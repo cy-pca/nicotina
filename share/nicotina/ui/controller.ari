@@ -239,9 +239,13 @@ functions: |
         (begin (state-set "ui.session_gen" (sget "session.gen")) (state-set "ui.cmd" "session")))
       ;; the windows' titles follow the site's name (session.site_info.name), its host until it answers
       (if (!= (sget "session.site_info.name") (sget "ui.titled")) (site-titles))
+      ;; What's new: when the live connection (session.live, components/session.ari) brings an
+      ;; event (session.news.kick), and only while it isn't on, every 30 s (session.news.next).
       (if (and (= (state-get "session.news.on") "1") (= (sget "ui.polls") "1")
                (= (state-get "ui.cmd") "") (!= (state-get "ui.busy") "1")
-               (>= (time-now) (float (state-get "session.news.next"))))
+               (if (= (sget "session.live") "on")
+                 (!= (sget "session.news.kick") (sget "ui.seen_kick"))
+                 (>= (time-now) (float (state-get "session.news.next")))))
         (state-set "ui.cmd" "poll"))
       (if (and (!= (state-get "ui.cmd") "") (!= (state-get "ui.busy") "1"))
         (begin
@@ -613,6 +617,7 @@ functions: |
               ;; with TX.WTF's new notifications, follows below as after every command
               (if (= cmd "poll")
                 (begin
+                  (state-set "ui.seen_kick" (sget "session.news.kick"))
                   (state-set "session.news.next" (+ (time-now) 30))
                   (if (news-dms) (if (= (state-get "ui.screen") "dms") (load-dms)))))
               ;; the nicotina menu's Maximize: the main window filling the screen, or back to its size

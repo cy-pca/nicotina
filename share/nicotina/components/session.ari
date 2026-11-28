@@ -23,6 +23,8 @@
 #   site_info.*  name, tagline, version, logo: the site as its own sign-in page shows it
 #   caps.*    what the host can do, asked once (term, pics, media, rich, runs, notify, ...)
 #   busy      "1" while a command is out
+#   live      the live connection to the site (3.9): connecting, on, down, none, or "" signed out;
+#             news.kick counts the events it brought; live_words says it in words
 #
 # Its functions (ses-...) do the work; a document that imports this file (nicotina.ari does) may
 # call them inside its own programs instead of asking.
@@ -118,6 +120,95 @@ functions: |
       (http-request "POST" (str-concat (nic-site "session") "/user/logout") (dict "auth" (nic-cred "session")))
       (net-auth-forget (nic-cred "session"))
       (ses-out "signed-out")))
+  ;; --- live updates: txwtf's /ws/events (docs/COMPONENTS.md 3.9) --------------------------
+  ;; While in, one WebSocket to the site for this account's notifications (a new DM is one too):
+  ;; a single-use ticket (POST /ws/ticket) in the URL, never the session's token. session.live:
+  ;; connecting, on (connected), down (lost: tried again after a wait that doubles, 2 s to 60 s),
+  ;; none (the host has no ws-open or the site no /ws/ticket: the views ask every 30 s instead),
+  ;; "" signed out. Each event counts on session.news.kick, and the views look at what's new.
+  (defun ses-ws-url ()
+    (let ((b (nic-site "session")))
+      (str-concat (if (string.starts-with b "https://")
+                    (str-concat "wss://" (string.substring b 8 (string.length b)))
+                    (str-concat "ws://" (string.substring b 7 (string.length b))))
+                  "/ws/events")))
+  (defun ses-live (v) (if (!= (nic-sget "session.live") v) (state-set "session.live" v)))
+  (defun ses-live-close ()
+    (begin
+      (if (!= (nic-sget "session.ws") "") (ws-close (nic-sget "session.ws")))
+      (state-set "session.ws" "")))
+  (defun ses-live-later (why)
+    (let ((w (int (if (= (nic-sget "session.live_wait") "") 1 (nic-sget "session.live_wait")))))
+      (let ((w2 (math.min 60 (* 2 (math.max 1 w)))))
+        (begin
+          (ses-live-close)
+          (ses-live "down")
+          (state-set "session.live_why" why)
+          (state-set "session.live_wait" w2)
+          (state-set "session.live_next" (+ (time-now) w2))))))
+  (defun ses-live-connect ()
+    (let ((r (nic-send "session" "POST" "/ws/ticket" nil)))
+      (if (nic-ok? r)
+        (let ((tk (nic-text (nic-opt (nic-json r) "ticket" ""))))
+          (let ((c (ws-open (ses-ws-url)
+                            (dict "query" (dict "channels" (str-concat "notifications.user." (nic-sget "session.me.id"))
+                                                "ticket" tk)))))
+            (if (nic-opt c "ok" nil)
+              (begin (state-set "session.ws" (nic-text (nic-opt c "handle" ""))) (ses-live "connecting"))
+              (ses-live-later (nic-text (nic-opt c "error" ""))))))
+        (if (or (= (nic-status r) 404) (= (nic-status r) 405))
+          (ses-live "none")
+          (if (or (= (nic-status r) 401) (= (nic-status r) 403))
+            (ses-forget-out "expired")
+            (ses-live-later (str-concat "HTTP " (str (nic-status r)))))))))
+  ;; What has come in on the socket, 20 messages a frame at most; ws-poll never waits.
+  (defun ses-live-drain ()
+    (let ((h (nic-sget "session.ws")))
+      (begin
+        (set n 0)
+        (set m (ws-poll h))
+        (while (and (!= (type-of m) "nil") (< n 20))
+          (begin
+            (set kind (nic-text (nic-opt m "type" "")))
+            (if (= kind "text")
+              (let ((d (try (json-parse (nic-opt m "data" "")) (catch (e) (dict)))))
+                (begin
+                  ;; connected, or connected again: on, and one look at what's new, for what came
+                  ;; while it wasn't
+                  (if (= (nic-opt d "type" "") "connected")
+                    (begin
+                      (ses-live "on")
+                      (state-set "session.live_wait" 1)
+                      (state-set "session.live_why" "")
+                      (state-set "session.news.kick"
+                                 (+ (int (if (= (nic-sget "session.news.kick") "") 0 (nic-sget "session.news.kick"))) 1))))
+                  (if (= (nic-opt d "type" "") "event")
+                    (state-set "session.news.kick"
+                               (+ (int (if (= (nic-sget "session.news.kick") "") 0 (nic-sget "session.news.kick"))) 1))))))
+            (if (or (= kind "close") (= kind "error"))
+              (ses-live-later (str-concat kind " " (nic-text (nic-opt m "code" "")))))
+            (set n (+ n 1))
+            (set m (if (= (nic-sget "session.ws") "") nil (ws-poll h)))))
+        (if (and (!= (nic-sget "session.ws") "") (not (ws-open? h))) (ses-live-later "closed")))))
+  ;; In words, for the bar's icon: live, connecting, back in N s, or every 30 s.
+  (defun ses-live-words ()
+    (let ((v (nic-sget "session.live")) (h (nic-sget "session.host")))
+      (if (= v "on") (str-concat h ": live")
+        (if (= v "connecting") (str-concat h ": connecting...")
+          (if (= v "down")
+            (str-concat h ": not live, trying again in "
+                        (str (math.max 0 (int (- (float (nic-sget "session.live_next")) (time-now))))) " s")
+            (if (= v "none") (str-concat h ": not live, asked every 30 s") ""))))))
+  ;; Each frame: connect while in, drain while connected, close once out.
+  (defun ses-live-step ()
+    (if (= (nic-sget "session.state") "in")
+      (if (not (has? "ws-open")) (ses-live "none")
+        (if (!= (nic-sget "session.ws") "") (ses-live-drain)
+          (if (and (!= (nic-sget "session.live") "none")
+                   (>= (time-now) (float (if (= (nic-sget "session.live_next") "") 0 (nic-sget "session.live_next")))))
+            (ses-live-connect))))
+      (if (or (!= (nic-sget "session.ws") "") (!= (nic-sget "session.live") ""))
+        (begin (ses-live-close) (ses-live "") (state-set "session.live_next" 0)))))
   ;; One command off session.cmd, while none is out.
   (defun ses-step ()
     (if (and (!= (nic-sget "session.cmd") "") (!= (nic-sget "session.busy") "1"))
@@ -168,4 +259,8 @@ init: |
   (if (and (= (nic-sget "session.site") "") (!= (nic-sget "args.instance") ""))
     (site-use (state-get "args.instance")))
 
-on_tick: (ses-step)
+on_tick: |
+  (ses-step)
+  (if (!= (nic-sget "session.busy") "1") (ses-live-step))
+  (let ((w (ses-live-words)))
+    (if (!= w (nic-sget "session.live_words")) (state-set "session.live_words" w)))

@@ -4,7 +4,9 @@
 #   ari test --net-allow BASE --set sites.stub.instance=BASE tests/session_test.ari
 #
 # The tests run in order and share the state: a resume with no session kept, a guest, a session
-# the host makes itself and hands over (adopt), no token anywhere in the state, and a sign-out.
+# the host makes itself and hands over (adopt), no token anywhere in the state, the live
+# connection (on, an event pushed through it, connected again after the stub drops it), and a
+# sign-out, which closes it.
 
 meta:
   name: nicotina session tests
@@ -25,6 +27,15 @@ functions: |
       (while (and (< n 100) (<= (int (if (state-exists "sessions.stub.gen") (state-get "sessions.stub.gen") 0)) g))
         (begin (sleep 0.05) (set n (+ n 1))))
       (nic-sget "sessions.stub.state")))
+  ;; Wait until key holds v, 10 s at most; whether it came to.
+  (defun until (key v)
+    (begin
+      (set n 0)
+      (while (and (< n 50) (!= (nic-sget key) v)) (begin (sleep 0.2) (set n (+ n 1))))
+      (= (nic-sget key) v)))
+  (defun stub (path body)
+    (http-request "POST" (str-concat (nic-site "sessions.stub") path)
+      (dict "headers" (dict "Content-Type" "application/json") "body" (json-encode body))))
 
 # The hole's target is there before the session writes through it (3.1).
 init: (state-set "sessions.stub.slot" 0)
@@ -62,8 +73,21 @@ tests:
     ;; the stub's tokens are JWT-shaped; the reply the host handed over has "[redacted]"
     (assert (not (string.contains (state-json "sessions") "eyJ")) "a token in sessions.*")
     (assert (not (string.contains (state-json "includes") "eyJ")) "a token in the mount")
+  goes_live: |
+    (assert (until "sessions.stub.live" "on") (nic-sget "sessions.stub.live_words"))
+    (assert (string.ends-with (nic-sget "sessions.stub.live_words") ": live"))
+  an_event_comes_through_the_socket: |
+    (set k (int (if (= (nic-sget "sessions.stub.news.kick") "") 0 (nic-sget "sessions.stub.news.kick"))))
+    (set r (stub "/stub/push" (dict "type" "direct_message" "from" "grace" "conversation_id" 900 "text" "Live?")))
+    (assert (= (get-attr (nic-json r) "sockets") 1) "the stub had one socket to push to")
+    (assert (until "sessions.stub.news.kick" (str (+ k 1))) (nic-sget "sessions.stub.news.kick"))
+  dropped_it_connects_again: |
+    (stub "/stub/drop" (dict))
+    (assert (until "sessions.stub.live" "down") (nic-sget "sessions.stub.live"))
+    (assert (until "sessions.stub.live" "on") (nic-sget "sessions.stub.live_why"))
   signs_out: |
     (assert (= (ask "signout") "out"))
     (assert (= (nic-sget "sessions.stub.reason") "signed-out"))
     (assert (not (net-auth-has? (nic-cred "sessions.stub") (nic-site "sessions.stub"))) "the credential is gone")
     (assert (= (nic-sget "sessions.stub.me.username") "") "no account")
+    (assert (until "sessions.stub.live" "") "the socket closed with the session")

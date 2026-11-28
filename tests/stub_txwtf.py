@@ -82,6 +82,18 @@ grace writes her another, with a custom emoji (:gear:) and a standard one (:coff
 content_html: a message that comes while the client runs, for its tray's mail icon and the host's
 notification feed (transfix/libcvc#1241).
 
+Live updates, as txwtf's /ws routes (txwtf/api/websocket.py):
+
+  POST /ws/ticket                    Bearer -> {ticket: "wst_...", expires_in: 30}, single use
+  GET  /ws/events?channels=&ticket=  a WebSocket: {"type": "connected", channels, user_id}, then
+                                     {"type": "event", channel, data} for each notification of the
+                                     ticket's user (notifications.user.<id>), "pong" to a ping; a
+                                     refused ticket closes with 4001
+  POST /stub/push {type, from, conversation_id, text}   (tests only) a notification for ada now,
+                                     pushed to her sockets: type direct_message also puts the text
+                                     in the conversation, from that user
+  POST /stub/drop                    (tests only) every socket closed (1001), as a restart would
+
 Notifications and the custom emoji list:
 
   GET  /notifications/, GET /notifications/count, POST /notifications/viewed (all of ada's),
@@ -147,10 +159,14 @@ file, once whole, gets a line of its own with its name, size and sha256.
 import argparse
 import base64
 import html
+import base64
 import hashlib
 import json
 import os
+import queue
 import re
+import secrets
+import select
 import struct
 import sys
 import threading
@@ -165,7 +181,9 @@ import stub_admin  # noqa: E402
 import stub_mail  # noqa: E402
 
 PASSWORD = "correct horse"
-TOP_LEVEL = ("/user/", "/billing/", "/social/", "/uploads/", "/static/", "/notifications",
+NO_LIVE = False  # --no-live
+TOP_LEVEL = ("/user/", "/billing/", "/social/", "/uploads/", "/static/", "/notifications", "/ws/",
+             "/stub/",
              "/search/", "/site/", "/group/", "/invite/", "/logs/", "/perms/", "/e2ee/",
              "/mail/")
 TWO_FACTOR_CODE = "123456"
@@ -904,6 +922,9 @@ class State:
             }
         self.next_conv = 950
         self.next_dm = 90000
+        self.tickets = {}  # a /ws/ticket's ticket -> its user, until redeemed
+        self.sockets = []  # (username, queue of what to send) for each /ws/events socket
+        self.next_notification = 600
         self.arrived = False  # whether ARRIVAL has come (on ivy's first GET of her conversations)
         self.keys = {}     # username -> the published identity, signed prekey, one-time prekeys
         self.backups = {}  # username -> the backup blob, as given
@@ -1135,6 +1156,13 @@ def make_handler(state):
                 path = path[min(starts):]
             if method == "POST" and path == "/user/login":
                 return self.login(), None
+            if method == "POST" and path == "/stub/push":
+                return self.push(self.json_body() or {}), None
+            if method == "POST" and path == "/stub/drop":
+                with state.lock:
+                    for _, q in state.sockets:
+                        q.put(None)
+                return self.reply(200, {"dropped": len(state.sockets)}), None
             if method == "POST" and path == "/user/login/2fa":
                 return self.login_2fa(), None
             if (method == "GET" and path.startswith("/social/emojis/")
@@ -1257,6 +1285,13 @@ def make_handler(state):
                 with state.lock:
                     state.follows.setdefault(user, set()).discard(names_by_id().get(uid))
                 return self.reply(200, {"message": "Unfollowed", "following": False}), user
+            if method == "POST" and path == "/ws/ticket" and NO_LIVE:
+                return self.reply(404, {"detail": "Not Found"}), user
+            if method == "POST" and path == "/ws/ticket":
+                ticket = "wst_" + secrets.token_hex(16)
+                with state.lock:
+                    state.tickets[ticket] = user
+                return self.reply(200, {"ticket": ticket, "expires_in": 30}), user
             if method == "GET" and path == "/notifications/count":
                 with state.lock:
                     n = sum(1 for x in NOTIFICATIONS
@@ -1771,6 +1806,123 @@ def make_handler(state):
             state.log({"email_verify_sent": username, "to": email})
             return self.reply(200, login_response(username)["user"])
 
+        # --- live updates: /ws/events, and what the tests push through it -------------------
+        def push(self, body):
+            """A notification for ada, now, sent to each of her sockets (POST /stub/push)."""
+            kind = body.get("type", "reply")
+            sender = body.get("from", "grace")
+            conv = int(body.get("conversation_id", 900))
+            text = body.get("text", "")
+            with state.lock:
+                nid = state.next_notification
+                state.next_notification += 1
+                if kind == "direct_message":
+                    c = state.convs[conv]
+                    c["plain"].append({"id": state.next_dm, "sender": sender,
+                                       "at": time.strftime("%Y-%m-%dT%H:%M:%S"), "content": text})
+                    state.next_dm += 1
+                    message = f"New message from {sender}: {text[:47]}"
+                    related, related_type = conv, "conversation"
+                else:
+                    message = body.get("message", "Grace Hopper liked your post")
+                    related, related_type = int(body.get("related_id", 314)), "post"
+                note = {"id": nid, "notification_type": kind, "message": message,
+                        "related_id": related, "related_type": related_type,
+                        "created_at": time.strftime("%Y-%m-%dT%H:%M:%S"), "viewed": False}
+                NOTIFICATIONS.insert(0, note)
+                event = {"type": "event", "channel": "notifications.user.1",
+                         "event_type": "stream.message", "category": "user",
+                         "data": {"notification_id": nid, "notification_type": kind,
+                                  "message": message, "related_id": related,
+                                  "related_type": related_type, "created_at": note["created_at"]}}
+                sent = 0
+                for who, q in state.sockets:
+                    if who == "ada":
+                        q.put(event)
+                        sent += 1
+            state.log({"pushed": kind, "to_sockets": sent})
+            return self.reply(200, {"notification_id": nid, "sockets": sent})
+
+        def ws_send(self, data, opcode=0x1):
+            """One frame, unmasked, as a server sends it."""
+            n = len(data)
+            head = bytes([0x80 | opcode])
+            if n < 126:
+                head += bytes([n])
+            elif n < 65536:
+                head += bytes([126]) + struct.pack("!H", n)
+            else:
+                head += bytes([127]) + struct.pack("!Q", n)
+            self.wfile.write(head + data)
+            self.wfile.flush()
+
+        def ws_read(self):
+            """One frame from the client (masked): (opcode, payload), or None when it's gone."""
+            head = self.rfile.read(2)
+            if len(head) < 2:
+                return None
+            opcode, n = head[0] & 0x0F, head[1] & 0x7F
+            if n == 126:
+                n = struct.unpack("!H", self.rfile.read(2))[0]
+            elif n == 127:
+                n = struct.unpack("!Q", self.rfile.read(8))[0]
+            mask = self.rfile.read(4) if head[1] & 0x80 else b"\0\0\0\0"
+            data = bytes(b ^ mask[i % 4] for i, b in enumerate(self.rfile.read(n)))
+            return opcode, data
+
+        def websocket(self):
+            """GET /ws/events: a ticket's user's notifications, as they come."""
+            query = parse_qs(self.path.partition("?")[2])
+            ticket = (query.get("ticket") or [""])[0]
+            with state.lock:
+                user = state.tickets.pop(ticket, None)  # single use
+            key = self.headers.get("Sec-WebSocket-Key", "")
+            accept = base64.b64encode(hashlib.sha1(
+                (key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
+            # by hand: BaseHTTPRequestHandler answers HTTP/1.0, and a 101 must be HTTP/1.1
+            self.wfile.write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
+                              "Connection: Upgrade\r\nSec-WebSocket-Accept: " + accept +
+                              "\r\n\r\n").encode())
+            self.wfile.flush()
+            self.close_connection = True
+            state.log({"method": "GET", "path": "/ws/events", "status": 101,
+                       "authorization": "ticket" if user else "refused", "user": user})
+            if not user:
+                self.ws_send(struct.pack("!H", 4001) + b"Invalid or expired ticket", 0x8)
+                return
+            q = queue.Queue()
+            with state.lock:
+                state.sockets.append((user, q))
+            uid = names_to_id(user)
+            try:
+                self.ws_send(json.dumps({"type": "connected", "user_id": uid,
+                                         "channels": [f"notifications.user.{uid}"]}).encode())
+                while True:
+                    try:
+                        item = q.get(timeout=0.2)
+                    except queue.Empty:
+                        item = False
+                    if item is None:  # /stub/drop
+                        self.ws_send(struct.pack("!H", 1001) + b"Going away", 0x8)
+                        return
+                    if item:
+                        self.ws_send(json.dumps(item).encode())
+                    if select.select([self.connection], [], [], 0)[0]:
+                        frame = self.ws_read()
+                        if frame is None or frame[0] == 0x8:
+                            return
+                        if frame[0] == 0x9:
+                            self.ws_send(frame[1], 0xA)
+                        elif frame[0] == 0x1 and b'"ping"' in frame[1]:
+                            self.ws_send(b'{"type": "pong"}')
+            except (BrokenPipeError, ConnectionResetError, OSError) as e:
+                state.log({"ws": "lost", "user": user, "error": type(e).__name__})
+                return
+            finally:
+                with state.lock:
+                    state.sockets = [x for x in state.sockets if x[1] is not q]
+                state.log({"ws": "closed", "user": user})
+
         def login_2fa(self):
             body = self.json_body() or {}
             for username, (challenge, code) in CHALLENGES.items():
@@ -1781,6 +1933,10 @@ def make_handler(state):
             )
 
         def run(self, method):
+            path = self.path.partition("?")[0]
+            if method == "GET" and path.endswith("/ws/events") and \
+                    self.headers.get("Upgrade", "").lower() == "websocket":
+                return self.websocket()
             status, user = self.handle_one(method)
             state.log(
                 {
@@ -1832,9 +1988,12 @@ def main():
         help="the /mail routes txwtf 0.4.0 has, or those and the ones nicotina proposes "
         "(tests/stub_mail.py)",
     )
+    ap.add_argument("--no-live", action="store_true",
+                    help="no /ws/ticket (404), as a txwtf without live updates for clients")
     args = ap.parse_args()
 
-    global LIVE, ADMIN, MAIL
+    global LIVE, ADMIN, MAIL, NO_LIVE
+    NO_LIVE = args.no_live
     state = State(args.log)
     LIVE = state
 
