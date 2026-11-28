@@ -1,0 +1,976 @@
+# ui/controller.ari — nicotina's controller, as functions: (nic-init) sets a copy's state up and
+# (nic-tick) runs one frame of it. nicotina.ari calls them from its init: and on_tick:, and so may
+# a component (docs/COMPONENTS.md section 2) that shows some of nicotina's views.
+#
+# The controller. Buttons and menu items only set ui.cmd; this resident runs the command on the
+# next frame, so the requests and the replies' handling live in one place. A resident has no
+# per-action step budget, and while a request is out it is parked, not spinning. What each
+# command does is in the functions: of ui/api.ari (requests, helpers, page sizes) and of the
+# ui/ file whose views it serves; this resident only picks the command and calls them.
+#
+#   resume   sign in from a credential the host already holds (--credential-store), if any
+#   reopen   start again at the site ui.site names (main.ari, reusing a closed copy's place)
+#   site     the sign-in form's Site combo: sign in to ui.site_pick's site instead
+#   close    the sign-in form's Close: this copy goes (screen "closed"), while another is open
+#   login    POST /user/login, capturing the token
+#   verify   POST /user/login/2fa with the emailed code, capturing the token
+#   back     on the code screen, back to the sign-in form; signed in, back to the view before
+#   home     the feed, forgetting the views before it
+#
+# Going to a view ("go") loads it, remembers the view it came from, and shows it:
+#   feed       the feed feed.mode names (Following, Everyone, Friends): its first page
+#   tag        tag.want's posts (GET /social/timeline/tag/{tag}), in the feed's view
+#   open       the post post.want names, whole (GET /social/posts/{id}), and its replies
+#   profile    your own profile (GET /user/, the balance, the tab's first page)
+#   user       user.want's profile (GET /user/profile/{id}), and whether you follow them
+#   tags       every hashtag (GET /social/tags); alerts, your notifications (then marked read)
+#   search-view, compose: the search and the new-post views; view, a post's media (view.post,
+#            view.i) in the viewer
+#   dms      your conversations (GET /social/dm/conversations); dm-open, dm.want's (its messages,
+#            plaintext or opened by the host); dm-with, the one with the profile shown (POST
+#            /social/dm/conversations?other_user_id=, made if need be)
+#
+# And in a view:
+#   refresh  the view again (on your profile, GET /user/ too)
+#   more     the feed's next page, added below; more-replies, more-tags the same
+#   tab      the profile's tab ui.tab names: its first page, nothing to load (Balances), or
+#            your content filter (Settings: GET /social/settings/read-level); older and newer,
+#            its next page and the one before
+#   read-level  set.level as your content filter (PUT /social/settings/read-level): the feeds
+#            hide posts whose score (likes less dislikes) is below it
+#   like, dislike, repost  on card act.i's post: a heart (POST or DELETE .../reactions), a
+#            thumbs-down (POST or DELETE .../dislike; txwtf keeps one of the two), a repost
+#            (POST /social/posts with repost_id, or DELETE your repost); post-like,
+#            post-dislike, post-repost on the post shown
+#   delete   the post shown: your own at once; for an administrator someone else's, once asked
+#            (delete-yes, delete-keep). txwtf before atx-crypto-club/txwtf#324 refuses that one
+#   reply    post.reply_send as a reply to the post shown; post, compose.send as a new post,
+#            with the files compose.files lists (each uploaded first: POST /social/files, or the
+#            resumable upload for one over 8 MiB), or compose.text when the view's Post sent it
+#   attach   the host's file picker: the files picked join compose.files; detach drops the one
+#            compose.drop names
+#   follow, unfollow  the profile shown (POST /social/follow, DELETE /social/follow/{id})
+#   search   search.q in what search.in_* tick (GET /search/search): cards of the posts,
+#            people and hashtags found, each opening what it is; alert-open goes where an alert
+#            points
+#   view-prev, view-next  the viewer's other attachments
+#   link     link.href, a link in a post's text: a hashtag's posts, a profile or a post here;
+#            anything else copied (open-link)
+#   dm-send  dm.send in the conversation shown (sealed by the host in an encrypted one);
+#            dm-encrypt turns its encryption on (POST /e2ee/dm/conversations/{id}/encrypt);
+#            dm-backup, dm-restore, dm-new-keys the keys (PUT and GET /e2ee/backup, POST /e2ee/keys)
+#   signout  POST /user/logout, then drop the credential; this copy closes if another is open.
+#            signout-close and signout-stay (main.ari's Sign out of every site) say which
+#   maximize the main window maximized, or back to its size (tree.app.maximized), as its title
+#            bar's button does: the nicotina menu's item
+#
+# And by itself, every 30 s while signed in (session.news.next):
+#   poll     what's new, quietly: the unread count beside Alerts, and TX.WTF's new notifications
+#            into the host's notification feed; the conversations whose last message changed
+#            (GET /social/dm/conversations: txwtf's list carries no unread count, so this client
+#            keeps one, as the web app does), each new message from someone else unread here and
+#            in the feed, or shown at once in the conversation open. A feed entry's click opens
+#            what it is about (alert-open, dm-open). Nothing turns busy for it.
+#
+# For an administrator (ui.admin, the account's is_admin), the Admin view (ui/admin.ari):
+#   admin    the view, at the part admin.tab names; admin-tab another part, in place; admin-find,
+#            admin-prev, admin-next, admin-log-filter its list again
+#   auser, agroup  one account, one group; auser-disable, -enable, -admin, -unadmin, -2fa-off
+#            change the account; group-create, agroup-add, -remove, -lead, -unlead, -delete
+#            (which asks: agroup-delete-yes, agroup-keep) the groups; agperm a group's
+#            permissions, agperm-find, -grant, -revoke them; invite-mode, invite-new,
+#            invite-off, invite-on the sign-up setting and the codes; site-save the settings
+#
+# After each, the unread count beside Alerts is asked for again (GET /notifications/count).
+
+meta:
+  name: nicotina controller
+  min_libcvc: 4.0.9
+
+functions: |
+  ;; The site this copy signs in to (its base URL), and what follows from it: its host, its
+  ;; origin, the credential its session token is kept under, the Site combo's pick, and the
+  ;; windows' titles until GET /site/title answers. ui.site, ui.name (its host) and ui.title are
+  ;; the loader's to read: main.ari names each site's menu by its host, and opens no site twice.
+  (defun use-site (url)
+    (let ((b (site-base url)))
+      (begin
+        (site-use b)
+        (state-set "app.title" (site-host b))
+        (state-set "app.signin_title" (str-concat "Sign in to " (site-host b)))
+        (state-set "ui.site" b)
+        (state-set "ui.site_pick" (site-label b))
+        (state-set "ui.title" (site-host b))
+        (state-set "ui.name" (site-host b))
+        b)))
+  ;; A copy's state, as it starts: its site, the views' keys, Back's stack, the first command.
+  (defun nic-init ()
+    (begin
+      ;; The site: the one main.ari opened this copy for (ui.site), else --instance.
+      (set base (use-site (if (and (state-exists "ui.site") (!= (state-get "ui.site") ""))
+                            (state-get "ui.site") (state-get "args.instance"))))
+      ;; The sites the sign-in form's Site combo offers, one label a line (site-label): main.ari's
+      ;; list of the fleet (linked as fleet), else this one site.
+      (if (not (state-exists "fleet.labels")) (state-set "fleet.labels" (site-label base)))
+      ;; What the sign-in form shows of the site (components/session.ari asks), nothing until it answers.
+      (state-set-tree "session.site_info" (dict "name" "" "tagline" "" "version" "" "logo" ""))
+      ;; The banner placeholder's row: the profile window's inner width (76 columns, less its frame).
+      (set row "")
+      (while (< (string.length row) 74) (set row (str-concat row "█")))
+      (state-set "ui.banner_row" row)
+      (state-set "ui.tab" "Posts")
+      (state-set "ui.start" (string.lower (string.trim (state-get "args.start"))))
+      ;; Where the window is (main.ari's "go"), and the views before it, for Back.
+      (state-set "ui.here" "")
+      (state-set "ui.back" "")
+      (state-set "ui.fwd" "")
+      ;; The window is titled by the site (GET /site/title, asked at start), its host until then
+      ;; (use-site).
+      (state-set "ui.nav" "a") ;; which copy of the bar is drawn (ui/app.ari): flipped per view
+      ;; What the host can do (session.caps.*) is components/session.ari's, asked once as it starts.
+      ;; the bar's custom emoji (nav-icons): none until a sign-in looks them up
+      (state-set-tree "nav.icon" (dict))
+      ;; What's new is asked for every 30 s while signed in (session.news.next), and goes to the host's
+      ;; notification feed where it has one (session.caps.notify): TX.WTF's notifications and the
+      ;; direct messages that came while their conversation wasn't shown.
+      (state-set-tree "session.news" (dict "on" "" "next" 0 "alert_n" "" "alert_max" 0 "alert_ids" ""
+                                   "dm_primed" ""))
+      ;; the tray's mail icon (main.ari): how many conversations have a message not yet read here
+      (state-set "session.dm.count" "")
+      (state-set-tree "feed" (dict "items" (list) "mode" "Following" "mode_pick" "👥 Following"
+                                   "source" "home" "tag" "" "title" ""
+                                   "more" "" "before" "" "offset" 0 "empty" "" "tail" ""))
+      (state-set-tree "post" (dict "lines" (list) "media" (list) "replies" (list) "tags" ""
+                                   "parent" "" "mine" "" "focus_reply" "" "reply_text" ""
+                                   "can_delete" "" "confirm" ""))
+      (state-set-tree "tab" (dict "rows" (list) "items" (list) "offset" 0 "more" "" "page" ""))
+      ;; Your content filter, the profile's Settings tab: the read level (txwtf's default -3); and
+      ;; your email address there, with what verifying it takes (email-settings).
+      (state-set-tree "set" (dict "level" -3 "head" "" "note" "" "v_level" "" "v_email" "" "v_verify" ""
+                                  "email_line" "" "email_code" "" "email_note" ""))
+      ;; A new account's form (ui/signin.ari's register_window): what it asks, and the site's mode.
+      (state-set-tree "reg" (dict "username" "" "name" "" "email" "" "password" "" "password2" ""
+                                  "invite" "" "invite_only" "" "invite_note" "" "site" ""))
+      (state-set "app.register_title" "Create an account")
+      (state-set-tree "prof" (dict "self" "" "following" "" "bg_pic_shown" ""))
+      (state-set-tree "tags" (dict "rows" (list) "more" "" "offset" 0 "head" ""))
+      (state-set-tree "alerts" (dict "rows" (list) "head" "" "badge" "" "badge_n" ""))
+      (state-set-tree "search" (dict "q" "" "posts" (list) "people" (list) "tags" (list)
+                                     "head_people" "" "head_tags" "" "head_posts" ""
+                                     "note" "Find posts, people and hashtags."))
+      (state-set-tree "compose" (dict "text" "" "visibility" "Public" "files" (list) "drop" ""
+                                      "uploading" "" "progress" 0 "focus" "a" "note" ""))
+      (state-set-tree "viewer" (dict "url" "" "kind" "" "where" "" "row" "" "i" 0))
+      (state-set-tree "dm" (dict "rows" (list) "head" "" "e2ee" "" "keys_line" "" "keys_note" ""
+                                 "pass" "" "want" "" "lines" (list) "draft" "" "send" ""
+                                 "conv" (dict "id" "" "title" "" "sub" "" "note" "" "can_send" ""
+                                              "can_encrypt" "" "encrypted" "")
+                                 ;; unread: the conversations with a message not read here, as
+                                 ;; "12;30"; seen.<id>, the last_message_at each was last seen at;
+                                 ;; feed.<id>, the notification feed's entries for it, read with it
+                                 "unread" "" "seen" (dict) "feed" (dict)))
+      ;; Mail (ui/mail.ari): the mailboxes once asked for (loaded), the one and the folder shown,
+      ;; a page of the folder's messages, the message open (msg) and the form (new).
+      (state-set-tree "mail" (dict "loaded" "" "none" "" "acct_ids" "" "acct_opts" "" "v_accts" ""
+                                   "acct" "" "acct_pick" "" "acct_line" "" "folder" "INBOX"
+                                   "folder_pick" "Inbox" "folder_opts" "" "head" "" "rows" (list)
+                                   "page" "" "offset" 0 "total" 0 "want" "" "att_i" "" "save_error" ""
+                                   "msg" (dict "lines" (list) "atts" (list) "draft" "" "vpid" "mail")
+                                   "new" (dict "from" "" "to" "" "cc" "" "subject" "" "body" ""
+                                               "files" (list) "focus" "to" "note" "" "uploading" ""
+                                               "progress" 0 "draft" "" "draft_folder" "")))
+      ;; The Admin view (ui/admin.ari): ui.admin is "1" for an account the instance makes an
+      ;; administrator (is_admin, from GET /user/), where main.ari's menu reads it too.
+      (state-set "ui.admin" "")
+      (state-set-tree "admin" (dict "tab" "Users" "uq" "" "uoff" 0 "ioff" 0 "loff" 0 "log_event" 0
+                                    "users" (list) "groups" (list) "invites" (list) "log" (list)
+                                    "users_head" "" "groups_head" "" "invites_head" "" "log_head" ""
+                                    "signup" "Open" "gname" "" "gdesc" "" "iuses" "" "inote" ""
+                                    "prev" "" "next" "" "page" ""))
+      (state-set-tree "auser" (dict "id" "" "header" "" "state" "" "email" "" "seen" "" "counts" ""
+                                    "groups" "" "note" "" "self" "" "enabled" "" "admin" "" "tfa" ""))
+      (state-set-tree "agroup" (dict "id" "" "name" "" "head" "" "about" "" "members" (list)
+                                     "add" "" "pick" "" "confirm" ""))
+      (state-set-tree "site" (dict "title" "" "about" "" "tz" "" "was_title" "" "was_about" ""
+                                   "was_tz" "" "groups" "" "pw" ""))
+      (state-set-tree "agperm" (dict "id" "" "name" "" "head" "" "q" "" "grant" "" "off" 0
+                                     "rows" (list) "pick" "" "pick_name" ""))
+      (state-set "login.username" (if (state-exists "args.user") (state-get "args.user") ""))
+      (state-set "login.password" "")
+      (state-set "login.code" "")
+      (state-set "login.challenge" "")
+      ;; The sign-in form's Advanced options: shut, and the session an hour (txwtf's default).
+      (state-set "login.advanced" 0)
+      (state-set "login.expire" 3600)
+      (state-set "ui.busy" "")
+      (if (or (string.starts-with base "https://") (string.starts-with base "http://"))
+        (begin
+          (state-set "ui.screen" "boot")
+          (state-set "ui.msg" "")
+          (state-set "ui.err" "")
+          (state-set "ui.cmd" "resume"))
+        (begin
+          (state-set "ui.screen" "signin")
+          (state-set "ui.msg" "The instance must be an http:// or https:// URL.")
+          (state-set "ui.err" "1")
+          (state-set "ui.cmd" "")))))
+  ;; One frame: the session's changes, the titles, the poll, then the command on ui.cmd, if any.
+  (defun nic-tick ()
+    (begin
+      ;; the session (components/session.ari) changed state: the views follow (session-changed)
+      (if (and (= (state-get "ui.cmd") "") (!= (state-get "ui.busy") "1") (!= (sget "session.busy") "1")
+               (!= (sget "session.gen") (sget "ui.session_gen")))
+        (begin (state-set "ui.session_gen" (sget "session.gen")) (state-set "ui.cmd" "session")))
+      ;; the windows' titles follow the site's name (session.site_info.name), its host until it answers
+      (if (!= (sget "session.site_info.name") (sget "ui.titled")) (site-titles))
+      (if (and (= (state-get "session.news.on") "1") (= (state-get "ui.cmd") "") (!= (state-get "ui.busy") "1")
+               (>= (time-now) (float (state-get "session.news.next"))))
+        (state-set "ui.cmd" "poll"))
+      (if (and (!= (state-get "ui.cmd") "") (!= (state-get "ui.busy") "1"))
+        (begin
+          (set cmd (state-get "ui.cmd"))
+          (state-set "ui.cmd" "")
+          ;; the poll is quiet: the buttons stay as they are, and no spinner turns
+          (if (!= cmd "poll") (state-set "ui.busy" "1"))
+
+          (try
+            (begin
+              (if (= cmd "resume") (resume))
+              (if (= cmd "session") (session-changed))
+              ;; main.ari gives this copy a site again (ui.site): a closed copy's place, reused for
+              ;; the next site, or a new place whose init ran before. It starts there as at a start.
+              (if (= cmd "reopen")
+                (begin
+                  (use-site (state-get "ui.site"))
+                  (state-set-tree "nav.icon" (dict))
+                  (state-set "login.username" (if (state-exists "args.user") (state-get "args.user") ""))
+                  (state-set "login.password" "")
+                  (state-set "ui.msg" "")
+                  (state-set "ui.err" "")
+                  (state-set "ui.screen" "boot")
+                  (resume)))
+              ;; The sign-in form's Site combo (ui.site_pick, a label): the form signs in there now,
+              ;; unless another copy is signed in there (one session a site).
+              (if (= cmd "site")
+                (let ((u (site-url (state-get "ui.site_pick"))))
+                  (if (!= u (base))
+                    (if (open-elsewhere u)
+                      (begin
+                        (state-set "ui.site_pick" (site-label (base)))
+                        (fail (clip (str-concat "Open in another window: " (site-host u)) 60)))
+                      (begin
+                        (use-site u)
+                        (to-signin "" nil)
+                        (ses-site-info)
+                        (site-titles))))))
+              ;; The sign-in form's Close, while another copy is open: this one goes, and main.ari
+              ;; reuses its place for the next site.
+              (if (= cmd "close")
+                (begin
+                  (state-set "login.password" "")
+                  (state-set "ui.msg" "")
+                  (state-set "ui.err" "")
+                  (state-set "ui.screen" "closed")))
+              (if (= cmd "login")
+                (let ((u (string.trim (state-get "login.username")))
+                      (p (state-get "login.password")))
+                  (begin
+                    (state-set "login.password" "")
+                    (if (or (= u "") (= p ""))
+                      (fail "Enter your username and password.")
+                      (log-in u p)))))
+              ;; A new account: the form (the sign-in form's Create an account), back to the sign-in
+              ;; form, and Create account: POST /user/register, then signed in to it, at Settings,
+              ;; where its email address is verified. The passwords leave state as they are sent.
+              (if (= cmd "signup") (signup-form))
+              (if (= cmd "signup-back")
+                (begin
+                  (state-set "reg.password" "")
+                  (state-set "reg.password2" "")
+                  (to-signin "" nil)))
+              (if (= cmd "signup-send")
+                (let ((u (string.trim (state-get "reg.username"))) (n (string.trim (state-get "reg.name")))
+                      (e (string.trim (state-get "reg.email"))) (p (state-get "reg.password"))
+                      (p2 (state-get "reg.password2")) (code (string.trim (state-get "reg.invite"))))
+                  (begin
+                    (state-set "reg.password" "")
+                    (state-set "reg.password2" "")
+                    (if (or (= u "") (= n "") (= e "") (= p ""))
+                      (fail "Fill in your username, name, email and password.")
+                      (if (!= p p2) (fail "The two passwords differ: type them again.")
+                        (if (and (= (state-get "reg.invite_only") "1") (= code ""))
+                          (fail "This site needs an invite code.")
+                          (let ((payload (dict "username" u "name" n "email" e "password" p
+                                               "verify_password" p2)))
+                            (begin
+                              (if (!= code "") (set-attr payload "invite_code" code))
+                              (say "Creating your account...")
+                              (let ((r (post-json "/user/register" payload nil)))
+                                (if (not (ok? r)) (reg-refused r)
+                                  (begin
+                                    ;; signed in to it, at the profile's Settings: the email to verify.
+                                    ;; txwtf emails a code as it makes the account (if it can send
+                                    ;; email); Send code sends a new one.
+                                    (state-set "login.username" u)
+                                    (state-set "ui.start" "settings")
+                                    (log-in u p)
+                                    (if (= (state-get "ui.screen") "profile")
+                                      (begin
+                                        (state-set "set.email_note"
+                                          (clip (str-concat "Sent to " e " at sign-up. Send code sends another.")
+                                                (WIDE)))
+                                        (say "Welcome! Type in the code from your email, then Verify."))))))))))))))
+              ;; Your email address (the profile's Settings): Send code emails a code (POST
+              ;; /email/verify/send; txwtf answers 503 where the site sends no email, 502 when sending
+              ;; failed), and Verify sends it back (POST /email/verify), then GET /user/ again.
+              (if (= cmd "email-send")
+                (let ((r (send-authed "POST" "/email/verify/send" nil)))
+                  (if (ok? r)
+                    (begin
+                      (state-set "set.email_note"
+                        (clip (str-concat "A code went to " (sget "session.me.email") ": type it in, then Verify.") (WIDE)))
+                      (say "Code sent. It's in your email."))
+                    (if (= (status r) 503) (fail "This site sends no email: ask its administrators.")
+                      (if (= (status r) 502) (fail "The email couldn't be sent. Try again later.")
+                        (if (= (status r) 429) (fail "Too many tries. Wait a minute, then try again.")
+                          (act-failed r "send the code")))))))
+              (if (= cmd "email-verify")
+                (let ((code (string.trim (sget "set.email_code"))))
+                  (if (= code "") (fail "Type in the code from the email first.")
+                    (let ((r (send-authed "POST" "/email/verify" (dict "code" code))))
+                      (if (ok? r)
+                        (begin
+                          (state-set "set.email_code" "")
+                          (state-set "set.email_note" "")
+                          (if (load-me-into true) (email-settings))
+                          (say "Your email address is verified."))
+                        (if (= (status r) 400)
+                          (let ((d (detail-of r)))
+                            (fail (clip (string.trim (car (string.split (if (= d "") "That code didn't work." d) "("))) 60)))
+                          (act-failed r "verify the code")))))))
+              (if (= cmd "verify")
+                (let ((code (string.trim (state-get "login.code"))))
+                  (if (= code "")
+                    (fail "Enter the code from the email.")
+                    (begin
+                      (say "Checking the code...")
+                      (after-login (post-json "/user/login/2fa"
+                                              (dict "challenge" (state-get "login.challenge") "code" code)
+                                              true))))))
+              ;; Back: on the code screen, to the sign-in form; signed in, to the view before, and
+              ;; Forward returns to where Back left.
+              (if (= cmd "back")
+                (if (= (state-get "ui.screen") "2fa")
+                  (to-signin "" nil)
+                  (let ((entry (pop-back)) (was (state-get "ui.here")))
+                    (if (= entry "")
+                      (say "This is where you started.")
+                      (if (show-entry entry)
+                        (begin
+                          (if (!= was "")
+                            (state-set "ui.fwd" (if (= (state-get "ui.fwd") "") was
+                                                  (str-concat (state-get "ui.fwd") ";" was))))
+                          (state-set "ui.here" entry)
+                          (new-view)))))))
+              (if (= cmd "forward")
+                (let ((l (if (= (state-get "ui.fwd") "") (list) (string.split (state-get "ui.fwd") ";")))
+                      (was (state-get "ui.here")))
+                  (if (= (length l) 0)
+                    (say "Nothing to go forward to.")
+                    (let ((entry (nth l (- (length l) 1))))
+                      (if (show-entry entry)
+                        (begin
+                          (state-set "ui.fwd" (string.join (slice l 0 (- (length l) 1)) ";"))
+                          (if (!= was "") (push-back was))
+                          (state-set "ui.here" entry)
+                          (new-view)))))))
+              (if (= cmd "home") ;; on the feed already: it again, newest first
+                (let ((again (and (= (state-get "ui.screen") "feed") (= (state-get "feed.source") "home"))))
+                  (if (go-home) (if again (say (str-concat "Updated. " (signed-in-msg)))))))
+              (if (= cmd "feed") ;; Following, Everyone or Friends: the feed's first page, here
+                (if (show-entry "feed") (state-set "ui.here" "feed")))
+              (if (= cmd "tag")
+                (let ((tg (string.lower (string.trim (string.replace (text (state-get "tag.want")) "#" "")))))
+                  (if (= tg "") (say "Pick a hashtag first.") (go (str-concat "tag|" tg)))))
+              (if (= cmd "open")
+                (begin
+                  (if (= (state-get "post.focus_reply") "1") (state-set "post.reply_text" ""))
+                  (go (str-concat "post|" (text (state-get "post.want"))))))
+              (if (= cmd "profile") (go (str-concat "profile|" (text (state-get "session.me.id")))))
+              (if (= cmd "user")
+                (if (= (text (state-get "user.want")) "") (say "No one to show.")
+                  (go (str-concat "profile|" (text (state-get "user.want"))))))
+              (if (= cmd "tags") (go "tags"))
+              ;; the main window again, after its X closed it (a menu's "Show the window")
+              (if (= cmd "show-window") (show-window))
+              (if (= cmd "copied") (say "Link copied."))
+              ;; a link in a post's text: link.href (open-link)
+              (if (= cmd "link") (open-link (state-get "link.href")))
+              (if (= cmd "alerts") (go "alerts"))
+              (if (= cmd "search-view") (go "search"))
+              (if (= cmd "compose") (go "compose"))
+              ;; a post's attachment (view.post its id), or the message shown's (view.post "mail")
+              (if (= cmd "view")
+                (go (if (= (text (state-get "view.post")) "mail")
+                      (str-concat "mailview|" (sget "mail.msg.acct") "|" (url-encode (sget "mail.msg.folder"))
+                                  "|" (sget "mail.msg.uid") "|" (text (state-get "view.i")))
+                      (str-concat "viewer|" (text (state-get "view.post")) "|" (text (state-get "view.i"))))))
+              (if (= cmd "view-prev") (viewer-at (- (int (state-get "viewer.i")) 1)))
+              (if (= cmd "view-next") (viewer-at (+ (int (state-get "viewer.i")) 1)))
+              (if (= cmd "refresh") ;; the view it was pressed in, again, asked of txwtf (not the cache)
+                (begin
+                  (say "Refreshing...")
+                  (state-set "cache.bypass" "1")
+                  ;; Mail's list: the mailboxes and their folders asked for again too
+                  (if (= (state-get "ui.screen") "mail")
+                    (begin (state-set "mail.loaded" "") (state-delete "mail.fnames") (state-delete "mail.froles")))
+                  (if (if (= (state-get "ui.screen") "profile") (load-me) true)
+                    (if (show-entry (if (= (state-get "ui.here") "") "feed" (state-get "ui.here")))
+                      (say (str-concat "Updated. " (signed-in-msg)))))
+                  (state-set "cache.bypass" "")))
+              (if (= cmd "more")
+                (if (= (state-get "feed.more") "1")
+                  (begin
+                    (say "Loading more...")
+                    (state-set "feed.tail" "  Loading more...")
+                    (if (load-feed nil) (say "")))
+                  (say (if (= (state-get "feed.source") "tag") "That's every post with this hashtag."
+                         "That's the whole feed."))))
+              (if (= cmd "more-replies") (begin (say "Loading more replies...") (if (load-replies nil) (say ""))))
+              (if (= cmd "more-tags") (begin (say "Loading more hashtags...") (if (load-tags nil) (say ""))))
+              (if (or (= cmd "tab") (= cmd "older") (= cmd "newer"))
+                (let ((step (if (= (state-get "ui.tab") "Posts") (PAGE) 20))
+                      (off (int (state-get "tab.offset"))))
+                  (begin
+                    (state-set "tab.offset" (if (= cmd "tab") 0
+                                              (if (= cmd "older") (+ off step) (math.max 0 (- off step)))))
+                    (if (!= (state-get "ui.tab") "Balances")
+                      (begin
+                        (say (str-concat "Loading " (string.lower (state-get "ui.tab")) "..."))
+                        (if (load-tab) (say "")))))))
+              ;; The Settings tab's level: PUT /social/settings/read-level, then the note again.
+              (if (= cmd "read-level")
+                (let ((v (int (state-get "set.level"))))
+                  (let ((r (send-authed "PUT" "/social/settings/read-level" (dict "read_level" v))))
+                    (if (ok? r)
+                      (let ((got (int (opt (reply-json r) "read_level" v))))
+                        (begin
+                          (state-set "set.note" (read-level-note got))
+                          (say (str-concat "Content filter: " (level-name got) "."))))
+                      (act-failed r "change your content filter")))))
+              ;; On a card: act.list and act.i name it (the feed's, a hashtag's or a profile's).
+              (if (= cmd "like")
+                (let ((key (str-concat (card-list) "." (text (state-get "act.i")))))
+                  (if (toggle-like (state-get (str-concat key ".pid")) (text (state-get (str-concat key ".liked"))))
+                    (refresh-card (card-list) (state-get "act.i")))))
+              (if (= cmd "dislike")
+                (let ((key (str-concat (card-list) "." (text (state-get "act.i")))))
+                  (if (toggle-dislike (state-get (str-concat key ".pid"))
+                                      (text (state-get (str-concat key ".disliked"))))
+                    (refresh-card (card-list) (state-get "act.i")))))
+              (if (= cmd "repost")
+                (let ((key (str-concat (card-list) "." (text (state-get "act.i")))))
+                  (if (toggle-repost (state-get (str-concat key ".pid"))
+                                     (text (state-get (str-concat key ".reposted")))
+                                     (text (state-get (str-concat key ".my_repost"))))
+                    (refresh-card (card-list) (state-get "act.i")))))
+              ;; On the post shown.
+              (if (= cmd "post-like")
+                (if (toggle-like (state-get "post.pid") (text (state-get "post.liked")))
+                  (begin (cache-forget (state-get "post.id")) (load-post (state-get "post.id")))))
+              (if (= cmd "post-dislike")
+                (if (toggle-dislike (state-get "post.pid") (text (state-get "post.disliked")))
+                  (begin (cache-forget (state-get "post.id")) (load-post (state-get "post.id")))))
+              (if (= cmd "post-repost")
+                (if (toggle-repost (state-get "post.pid") (text (state-get "post.reposted"))
+                                   (text (state-get "post.my_repost")))
+                  (begin (cache-forget (state-get "post.id")) (load-post (state-get "post.id")))))
+              ;; Delete: your own post at once. Someone else's, for an administrator, once asked:
+              ;; txwtf records it as deleted by an administrator.
+              (if (= cmd "delete")
+                (if (= (state-get "post.mine") "1")
+                  (delete-shown "Deleted.")
+                  (if (admin?)
+                    (begin
+                      (state-set "post.confirm" "1")
+                      ;; (60 columns: txwtf records it as deleted by an administrator)
+                      (say (str-concat "Delete " (state-get "post.author_handle")
+                                       "'s post as an administrator?")))
+                    (say "Only its author can delete this post."))))
+              (if (= cmd "delete-yes")
+                (begin
+                  (state-set "post.confirm" "")
+                  (delete-shown (str-concat "Deleted " (state-get "post.author_handle") "'s post."))))
+              (if (= cmd "delete-keep")
+                (begin (state-set "post.confirm" "") (say "Kept.")))
+              (if (= cmd "reply")
+                (let ((txt (string.trim (text (state-get "post.reply_send")))))
+                  (if (= txt "") (say "Write something first.")
+                    (let ((id (publish txt (text (state-get "post.pid")) "public" (list))))
+                      (if id
+                        (begin
+                          (state-set "post.reply_text" "")
+                          (state-set "post.focus_reply" "")
+                          (cache-forget (state-get "post.id"))
+                          (changed-post (state-get "post.pid"))
+                          (load-post (state-get "post.id"))
+                          (new-view) ;; the post again, its reply below: the focus back on Back
+                          (say "Replied.")))))))
+              (if (= cmd "post")
+                (let ((txt (string.trim (text (state-get "compose.send"))))
+                      (files (compose-files)))
+                  (if (and (= txt "") (= (length files) 0)) (say "Write something first.")
+                    (let ((ids (upload-all files)))
+                      (if (!= (type-of ids) "nil")
+                        (let ((id (publish txt "" (string.lower (state-get "compose.visibility")) ids)))
+                          (if id
+                            (begin
+                              (feeds-forget)
+                              (state-set "compose.text" "")
+                              (state-set-tree "compose.files" (list))
+                              ;; the new post takes the composer's place: Back goes where it was opened
+                              (state-set "ui.here" "")
+                              (if (go (str-concat "post|" id)) (say "Posted."))))))))))
+              ;; The host's file picker (the system's dialog, a browser's, or in a terminal an Open
+              ;; file window): the files picked join the post's. The program waits while it is open.
+              (if (= cmd "attach")
+                (let ((picked (file-pick (dict "multiple" true "title" "Attach to the post")))
+                      (files (compose-files)))
+                  (if (= (length picked) 0) (say "")
+                    (begin
+                      (for f picked
+                        (set files (append files
+                                     (dict "handle" (get-attr f "handle") "name" (get-attr f "name")
+                                           "size" (get-attr f "size") "type" (get-attr f "type")
+                                           "label" (str-concat (get-attr f "name") " · "
+                                                               (human-size (get-attr f "size")))))))
+                      (state-set-tree "compose.files" files)
+                      (compose-refocus)
+                      (say (str-concat (text (length files))
+                                       (if (= (length files) 1) " file" " files") " to attach."))))))
+              (if (= cmd "detach")
+                (let ((drop (int (state-get "compose.drop"))) (files (compose-files)) (kept (list)))
+                  (begin
+                    (for i (range (length files))
+                      (if (= i drop) (file-forget (get-attr (nth files i) "handle"))
+                        (set kept (append kept (nth files i)))))
+                    (state-set-tree "compose.files" kept)
+                    (compose-refocus)
+                    (say ""))))
+              (if (or (= cmd "follow") (= cmd "unfollow"))
+                (let ((id (text (state-get "prof.id"))))
+                  (let ((r (if (= cmd "follow")
+                             (send-authed "POST" "/social/follow" (dict "user_id" (int id)))
+                             (send-authed "DELETE" (str-concat "/social/follow/" id) nil))))
+                    (if (ok? r)
+                      (begin
+                        (state-set "prof.following" (if (= cmd "follow") "1" ""))
+                        (say (str-concat (if (= cmd "follow") "Following " "Stopped following ")
+                                         (state-get "prof.handle") ".")))
+                      (act-failed r cmd)))))
+              (if (= cmd "search")
+                (begin
+                  (say "Searching...")
+                  (if (run-search) (say ""))))
+              (if (= cmd "alert-open")
+                (begin
+                  ;; from the host's notification feed (alert.nid): that one read at the instance,
+                  ;; and the window shown, which its X may have closed
+                  (if (!= (sget "alert.nid") "")
+                    (begin
+                      (send-authed "POST" (str-concat "/notifications/" (word (state-get "alert.nid")) "/viewed")
+                                   (dict))
+                      (state-set "alert.nid" "")
+                      (show-window)))
+                  (go (str-concat (if (= (state-get "alert.kind") "user") "profile|" "post|")
+                                  (text (state-get "alert.target"))))))
+              (if (= cmd "dms") (begin (show-window) (go "dms")))
+              (if (= cmd "dm-open")
+                (begin (show-window) (go (str-concat "dm|" (text (state-get "dm.want"))))))
+              ;; by itself every 30 s (on_tick, session.news.next): what's new; the unread count beside Alerts,
+              ;; with TX.WTF's new notifications, follows below as after every command
+              (if (= cmd "poll")
+                (begin
+                  (state-set "session.news.next" (+ (time-now) 30))
+                  (if (news-dms) (if (= (state-get "ui.screen") "dms") (load-dms)))))
+              ;; the nicotina menu's Maximize: the main window filling the screen, or back to its size
+              (if (= cmd "maximize")
+                (begin
+                  (state-set "tree.app.maximized" (if (= (sget "tree.app.maximized") "1") 0 1))
+                  (show-window)))
+              (if (= cmd "dm-with")
+                (let ((r (send-authed "POST" (str-concat "/social/dm/conversations?other_user_id="
+                                                         (text (state-get "prof.id"))) nil)))
+                  (if (ok? r) (go (str-concat "dm|" (text (opt (reply-json r) "id" ""))))
+                    (act-failed r "start the conversation"))))
+              (if (= cmd "dm-send")
+                (let ((txt (string.trim (text (state-get "dm.send")))))
+                  (if (= txt "") (say "Write something first.")
+                    (if (dm-send txt)
+                      (begin
+                        (state-set "dm.draft" "")
+                        (load-dm (state-get "dm.conv.id"))
+                        (new-view)
+                        (say "Sent."))))))
+              (if (= cmd "dm-encrypt")
+                (if (not (e2ee-here)) (fail (clip (e2ee-why) 60))
+                  (let ((keys (e2ee-keys)))
+                    (if (= keys "elsewhere") (fail "Your keys are on another device: restore them first.")
+                      (if (= keys "ok")
+                        (let ((r (send-authed "POST" (str-concat "/e2ee/dm/conversations/"
+                                                                 (state-get "dm.conv.id") "/encrypt") nil)))
+                          (if (ok? r)
+                            (begin (load-dm (state-get "dm.conv.id")) (say "This conversation is end-to-end encrypted now."))
+                            (act-failed r "encrypt it"))))))))
+              (if (= cmd "dm-backup") (if (e2ee-here) (dm-backup) (fail (clip (e2ee-why) 60))))
+              (if (= cmd "dm-restore") (if (e2ee-here) (dm-restore) (fail (clip (e2ee-why) 60))))
+              (if (= cmd "dm-new-keys") (if (e2ee-here) (dm-new-keys) (fail (clip (e2ee-why) 60))))
+              ;; Mail (ui/mail.ari): the folder shown last, or the first mailbox's inbox.
+              (if (= cmd "mail") (begin (show-window) (go (mail-entry))))
+              ;; Another mailbox, or another folder: in place, as a profile's tab is.
+              (if (= cmd "mail-box")
+                (let ((e (mail-here (mail-id-of (state-get "mail.acct_pick")) "INBOX" 0)))
+                  (if (show-entry e) (state-set "ui.here" e))))
+              (if (= cmd "mail-folder")
+                (let ((acct (sget "mail.acct")))
+                  (let ((e (mail-here acct (mail-folder-named acct (state-get "mail.folder_pick")) 0)))
+                    (if (show-entry e) (state-set "ui.here" e)))))
+              (if (or (= cmd "mail-older") (= cmd "mail-newer"))
+                (let ((off (int (state-get "mail.offset"))) (total (int (state-get "mail.total"))))
+                  (let ((to (if (= cmd "mail-older") (+ off (MAILPAGE)) (- off (MAILPAGE)))))
+                    (if (or (< to 0) (>= to total))
+                      (say (if (= cmd "mail-older") "That's the oldest mail here." "That's the newest mail here."))
+                      (let ((e (mail-here (sget "mail.acct") (sget "mail.folder") to)))
+                        (if (show-entry e) (state-set "ui.here" e)))))))
+              (if (= cmd "mail-open")
+                (go (str-concat "mailmsg|" (sget "mail.acct") "|" (url-encode (sget "mail.folder"))
+                                "|" (word (state-get "mail.want")))))
+              ;; The form: a new email, a reply, a forward, a draft again.
+              (if (= cmd "mail-new")
+                (if (mail-accounts)
+                  (if (= (mail-pick "") "") (fail "You have no mailbox here to send from.")
+                    (begin (mail-new) (go "mailnew")))))
+              (if (= cmd "mail-reply") (begin (mail-reply nil) (go "mailnew")))
+              (if (= cmd "mail-reply-all") (begin (mail-reply true) (go "mailnew")))
+              (if (= cmd "mail-forward") (begin (mail-forward) (go "mailnew")))
+              (if (= cmd "mail-edit") (begin (mail-edit) (go "mailnew")))
+              ;; The host's file picker, as a new post's Attach; Remove lets one go.
+              (if (= cmd "mail-attach")
+                (let ((picked (file-pick (dict "multiple" true "title" "Attach to the email")))
+                      (files (mail-files)))
+                  (if (= (length picked) 0) (say "")
+                    (begin
+                      (for f picked
+                        (set files (append files
+                                     (dict "handle" (get-attr f "handle") "name" (get-attr f "name")
+                                           "size" (get-attr f "size") "type" (get-attr f "type")
+                                           "label" (str-concat (get-attr f "name") " · "
+                                                               (human-size (get-attr f "size")))
+                                           "id" ""))))
+                      (state-set-tree "mail.new.files" files)
+                      (mail-refocus)
+                      (say (str-concat (text (length files))
+                                       (if (= (length files) 1) " file" " files") " to attach."))))))
+              (if (= cmd "mail-detach")
+                (let ((drop (int (state-get "mail.new.drop"))) (files (mail-files)) (kept (list)))
+                  (begin
+                    (for i (range (length files))
+                      (if (= i drop) (file-forget (get-attr (nth files i) "handle"))
+                        (set kept (append kept (nth files i)))))
+                    (state-set-tree "mail.new.files" kept)
+                    (mail-refocus)
+                    (say ""))))
+              ;; Send: the files sent up first (each once), then POST /mail/{id}/send. A draft it was
+              ;; goes (DELETE: txwtf flags it deleted). Then back where the form was opened from.
+              (if (= cmd "mail-send")
+                (let ((to (addr-list (sget "mail.new.to"))) (cc (addr-list (sget "mail.new.cc")))
+                      (acct (sget "mail.new.from")))
+                  (let ((bad (collections.filter (concat to cc) (lambda (a) (not (mail-addr? a))))))
+                    (if (= acct "") (fail "There's no mailbox to send it from.")
+                      (if (= (length to) 0) (fail "Who is it to? Fill in To.")
+                        (if (> (length bad) 0)
+                          (fail (clip (str-concat "Not an email address: " (text (nth bad 0))) 60))
+                          (let ((ids (mail-upload (mail-files))))
+                            (if (!= (type-of ids) "nil")
+                              (begin
+                                (say "Sending...")
+                                (let ((r (send-authed "POST" (str-concat "/mail/" (word acct) "/send")
+                                                      (mail-payload to cc ids))))
+                                  (if (not (ok? r)) (mail-failed r "send it")
+                                    (mail-sent acct to cc))))))))))))
+              ;; Save draft: POST /mail/{id}/drafts, in place of the copy saved before (replace_uid).
+              ;; txwtf 0.4.0 has no such route: it answers 404, and the status line says so.
+              (if (= cmd "mail-draft")
+                (let ((acct (sget "mail.new.from")))
+                  (if (= acct "") (fail "There's no mailbox to keep it in.")
+                    (let ((ids (mail-upload (mail-files))))
+                      (if (!= (type-of ids) "nil")
+                        (let ((p (mail-payload (addr-list (sget "mail.new.to")) (addr-list (sget "mail.new.cc")) ids)))
+                          (begin
+                            (if (!= (sget "mail.new.draft") "")
+                              (set-attr p "replace_uid" (int (sget "mail.new.draft"))))
+                            (let ((r (send-authed "POST" (str-concat "/mail/" (word acct) "/drafts") p)))
+                              (if (ok? r)
+                                (begin
+                                  (if (!= (sget "mail.new.draft") "")
+                                    (state-delete (mail-msg-key acct (sget "mail.new.draft_folder") (sget "mail.new.draft"))))
+                                  (state-set "mail.new.draft" (text (opt (reply-json r) "uid" "")))
+                                  (state-set "mail.new.draft_folder" (text (opt (reply-json r) "folder" "Drafts")))
+                                  (say "Draft saved, in Drafts."))
+                                (if (or (= (status r) 404) (= (status r) 405))
+                                  (fail "Can't save drafts: this site's txwtf has no drafts API.")
+                                  (mail-failed r "save the draft")))))))))))
+              ;; Save to files: POST .../attachments/{i}/save-to-files, once; the message again, with
+              ;; it shown from there.
+              (if (= cmd "mail-keep")
+                (let ((i (int (state-get "mail.att_i"))) (acct (sget "mail.msg.acct"))
+                      (folder (sget "mail.msg.folder")) (uid (sget "mail.msg.uid")))
+                  (let ((k (mail-kept-key acct folder uid i))
+                        (nm (sget (str-concat "mail.msg.atts." (text i) ".name"))))
+                    (if (!= (sget (str-concat k ".url")) "")
+                      (say (clip (str-concat "It's in your files already: " nm) 60))
+                      (let ((r (send-authed "POST" (str-concat (mbox-path acct folder) "/" uid "/attachments/"
+                                                               (text i) "/save-to-files")
+                                            (dict))))
+                        (if (ok? r)
+                          (begin
+                            (state-set (str-concat k ".url") (picture-url (opt (reply-json r) "url" nil)))
+                            (state-set (str-concat k ".id") (text (opt (reply-json r) "id" "")))
+                            (if (load-mail-msg acct folder uid)
+                              (say (clip (str-concat "Saved " nm " to your files.") 60))))
+                          (mail-failed r "save it to your files")))))))
+              (if (= cmd "mail-save-failed")
+                (fail (clip (str-concat "Couldn't save it: " (sget "mail.save_error")) 60)))
+              ;; Signed out, this copy closes while another is open. main.ari's Sign out of every
+              ;; site says which way each goes: signout-close, or signout-stay for the one left
+              ;; showing the form.
+              (if (or (= cmd "signout") (= cmd "signout-close") (= cmd "signout-stay"))
+                (begin
+                  (http-request "POST" (str-concat (base) "/user/logout") (dict "auth" (cred)))
+                  (net-auth-forget (cred))
+                  (ses-out "signed-out")
+                  (session-did)
+                  (to-signin "Signed out." nil)
+                  (if (or (= cmd "signout-close") (and (= cmd "signout") (others-open)))
+                    (state-set "ui.screen" "closed"))))
+
+              ;; --- the Admin view (ui/admin.ari), for an administrator ---------------------------
+              (if (= cmd "admin") ;; the part last shown, from its first page
+                (if (admin?)
+                  (begin
+                    (state-set "admin.uoff" 0) (state-set "admin.ioff" 0) (state-set "admin.loff" 0)
+                    (go (str-concat "admin|" (admin-key (state-get "admin.tab")))))
+                  (not-admin)))
+              (if (= cmd "admin-tab") ;; another part, in place (as a profile's tab)
+                (let ((e (str-concat "admin|" (admin-key (state-get "admin.tab")))))
+                  (begin
+                    (state-set "admin.uoff" 0) (state-set "admin.ioff" 0) (state-set "admin.loff" 0)
+                    (if (show-entry e) (state-set "ui.here" e)))))
+              (if (= cmd "admin-find")
+                (begin (state-set "admin.uoff" 0) (if (load-admin-users) (say ""))))
+              (if (= cmd "admin-log-filter")
+                (begin (state-set "admin.loff" 0) (if (load-admin-log) (say ""))))
+              (if (or (= cmd "admin-prev") (= cmd "admin-next"))
+                (let ((tab (if (= (state-get "ui.screen") "agperm") "agperm" (state-get "admin.tab"))))
+                  (let ((k (if (= tab "Users") "admin.uoff" (if (= tab "Invites") "admin.ioff"
+                             (if (= tab "agperm") "agperm.off" "admin.loff"))))
+                        (per (if (= tab "Users") (USERPAGE) (LISTPAGE))))
+                    (begin
+                      (state-set k (if (= cmd "admin-next") (+ (int (state-get k)) per)
+                                     (math.max 0 (- (int (state-get k)) per))))
+                      (if (if (= tab "agperm") (load-agperm (state-get "agperm.id"))
+                            (load-admin-part (admin-key tab)))
+                        (say ""))))))
+              ;; A group's permissions: from its view, from their first page; found; granted by name;
+              ;; revoked.
+              (if (= cmd "agperm")
+                (begin
+                  (state-set "agperm.q" "") (state-set "agperm.grant" "") (state-set "agperm.off" 0)
+                  (go (str-concat "agperm|" (text (state-get "agroup.id"))))))
+              (if (= cmd "agperm-find")
+                (begin (state-set "agperm.off" 0) (if (load-agperm (state-get "agperm.id")) (say ""))))
+              (if (= cmd "agperm-grant")
+                (let ((want (string.trim (text (state-get "agperm.grant"))))
+                      (gid (int (state-get "agperm.id"))))
+                  (if (= want "") (say "Type a permission's name first.")
+                    (let ((c (get-authed "/perms/codes")))
+                      (if (ok? c)
+                        (let ((hits (collections.filter (collections.dict-keys (reply-json c))
+                                      (lambda (k) (= (string.lower k) (string.lower want))))))
+                          (if (= (length hits) 0) (fail (str-concat "No permission is called " want "."))
+                            (if (admin-send "POST" "/perms/"
+                                            (dict "group_id" gid
+                                                  "permission_codes" (list (get-attr (reply-json c) (nth hits 0))))
+                                            "grant permissions")
+                              (begin
+                                (state-set "agperm.grant" "")
+                                (if (load-agperm gid)
+                                  (say (str-concat (state-get "agperm.name") " grants " (nth hits 0) " now.")))))))
+                        (admin-load-failed c "the permissions"))))))
+              (if (= cmd "agperm-revoke")
+                (let ((gid (int (state-get "agperm.id"))) (what (text (state-get "agperm.pick_name"))))
+                  (if (admin-send "DELETE" (str-concat "/perms/?group_id=" (text gid))
+                                  (list (int (state-get "agperm.pick")))
+                                  "revoke permissions")
+                    (if (load-agperm gid)
+                      (say (str-concat (state-get "agperm.name") " no longer grants " what "."))))))
+              (if (= cmd "auser") (go (str-concat "auser|" (text (state-get "auser.want")))))
+              (if (= cmd "agroup") (go (str-concat "agroup|" (text (state-get "agroup.want")))))
+              ;; One account: the change, then the account as the instance has it now.
+              (if (or (= cmd "auser-disable") (= cmd "auser-enable") (= cmd "auser-admin")
+                      (= cmd "auser-unadmin") (= cmd "auser-2fa-off"))
+                (let ((id (int (state-get "auser.id")))
+                      (who (str-concat "@" (state-get "auser.username"))))
+                  (if (if (or (= cmd "auser-admin") (= cmd "auser-unadmin"))
+                        (admin-send "PUT" "/group/user/sysadmin"
+                                    (dict "user_id" id "is_admin" (if (= cmd "auser-admin") true (NO)))
+                                    "change who is an administrator")
+                        (admin-send "PUT" "/user/update"
+                                    (if (= cmd "auser-2fa-off")
+                                      (dict "user_id" id "login_2fa_email_enabled" (NO))
+                                      (dict "user_id" id "enabled" (if (= cmd "auser-enable") true (NO))))
+                                    "change that account"))
+                    (if (load-auser id)
+                      (say (str-concat who
+                             (if (= cmd "auser-disable") " is disabled: signed out, and can't sign in."
+                               (if (= cmd "auser-enable") " can sign in again."
+                                 (if (= cmd "auser-admin") " is an administrator now."
+                                   (if (= cmd "auser-unadmin") " is no longer an administrator."
+                                     " signs in without two-step sign-in now."))))))))))
+              ;; Groups: a new one; one group's members added, removed, made its admins or not; and
+              ;; the group deleted, once Delete group has asked.
+              (if (= cmd "group-create")
+                (let ((name (string.trim (text (state-get "admin.gname"))))
+                      (about (string.trim (text (state-get "admin.gdesc")))))
+                  (if (= name "") (say "Name the group first.")
+                    (if (admin-send "POST" "/group/"
+                                    (if (= about "") (dict "group_name" name)
+                                      (dict "group_name" name "description" about))
+                                    "create groups")
+                      (begin
+                        (state-set "admin.gname" "")
+                        (state-set "admin.gdesc" "")
+                        (if (load-admin-groups) (say (str-concat "Created the group " name "."))))))))
+              (if (= cmd "agroup-add")
+                (let ((who (string.trim (text (state-get "agroup.add")))))
+                  (begin
+                    (if (string.starts-with who "@") (set who (string.substring who 1 (- (string.length who) 1))))
+                    (if (= who "") (say "Type a username first.")
+                      ;; the account by its exact username: GET /user/list finds the usernames with
+                      ;; the text in them
+                      (let ((u (get-query "/user/list" (dict "username" who "limit" "50" "offset" "0"))))
+                        (if (ok? u)
+                          (let ((hits (collections.filter (opt (reply-json u) "users" (list))
+                                        (lambda (x) (= (string.lower (text (opt x "username" "")))
+                                                       (string.lower who))))))
+                            (if (= (length hits) 0) (fail (str-concat "No account is called " who "."))
+                              (if (admin-send "POST" "/group/user"
+                                              (dict "group_id" (int (state-get "agroup.id"))
+                                                    "user_id" (int (opt (nth hits 0) "id" 0))
+                                                    "is_group_admin" (NO))
+                                              "add members")
+                                (begin
+                                  (state-set "agroup.add" "")
+                                  (if (load-agroup (state-get "agroup.id"))
+                                    (say (str-concat "Added @" who " to " (state-get "agroup.name") ".")))))))
+                          (admin-load-failed u "the accounts")))))))
+              (if (or (= cmd "agroup-remove") (= cmd "agroup-lead") (= cmd "agroup-unlead"))
+                (let ((gid (int (state-get "agroup.id")))
+                      (uid (int (state-get "agroup.pick")))
+                      (who (member-handle (state-get "agroup.pick"))))
+                  (if (if (= cmd "agroup-remove")
+                        (admin-send "DELETE" "/group/user" (dict "group_id" gid "user_id" uid)
+                                    "remove members")
+                        (admin-send "PUT" "/group/user/admin"
+                                    (dict "group_id" gid "user_id" uid
+                                          "is_group_admin" (if (= cmd "agroup-lead") true (NO)))
+                                    "change a group's admins"))
+                    (if (load-agroup gid)
+                      (say (str-concat who
+                             (if (= cmd "agroup-remove") (str-concat " is out of " (state-get "agroup.name") ".")
+                               (if (= cmd "agroup-lead") (str-concat " is an admin of " (state-get "agroup.name") ".")
+                                 (str-concat " is no longer an admin of " (state-get "agroup.name") ".")))))))))
+              (if (= cmd "agroup-delete")
+                (begin
+                  (state-set "agroup.confirm" "1")
+                  (say (str-concat "Delete " (state-get "agroup.name") "? Its members' accounts stay."))))
+              (if (= cmd "agroup-keep")
+                (begin (state-set "agroup.confirm" "") (say "Kept it.")))
+              (if (= cmd "agroup-delete-yes")
+                (let ((name (state-get "agroup.name")))
+                  (let ((r (http-request "DELETE" (str-concat (base) "/group/")
+                             (dict "auth" (cred) "headers" (dict "Accept" "application/json")
+                                   "query" (dict "group_name" name)))))
+                    (if (ok? r)
+                      (let ((entry (pop-back)))
+                        (begin
+                          (state-set "agroup.confirm" "")
+                          (if (= entry "") (set entry "admin|groups"))
+                          (if (show-entry entry) (begin (state-set "ui.here" entry) (new-view)))
+                          (say (str-concat "Deleted the group " name "."))))
+                      (admin-failed r "delete groups")))))
+              ;; Invites: who may sign up, and your codes.
+              (if (= cmd "invite-mode")
+                (let ((only (= (state-get "admin.signup") "Invite only")))
+                  (if (admin-send "PUT" "/invite/mode" (dict "invite_only" (if only true (NO)))
+                                  "change who may sign up")
+                    (if (load-admin-invites)
+                      (say (if only "Signing up takes an invite code now." "Anyone may sign up now.")))
+                    (load-admin-invites)))) ;; refused: the choice back to what the instance says
+              (if (= cmd "invite-new")
+                (let ((uses (string.trim (text (state-get "admin.iuses"))))
+                      (note (string.trim (text (state-get "admin.inote")))))
+                  (let ((n (if (= uses "") 0 (try (int uses) (catch (e) 0)))))
+                    (if (and (!= uses "") (< n 1))
+                      (fail "Uses is a number, 1 or more; blank for no limit.")
+                      (let ((r (send-authed "POST" "/invite/codes"
+                                 (collections.dict-merge (if (= uses "") (dict) (dict "max_uses" n))
+                                                         (if (= note "") (dict) (dict "note" note))))))
+                        (if (ok? r)
+                          (begin
+                            (state-set "admin.iuses" "")
+                            (state-set "admin.inote" "")
+                            (state-set "admin.ioff" 0)
+                            (if (load-admin-invites)
+                              (say (str-concat "New code: " (text (opt (reply-json r) "code" ""))))))
+                          (admin-failed r "make invite codes")))))))
+              (if (or (= cmd "invite-off") (= cmd "invite-on"))
+                (let ((id (text (state-get "invite.want"))))
+                  (if (admin-send (if (= cmd "invite-off") "DELETE" "POST")
+                                  (str-concat "/invite/codes/" id (if (= cmd "invite-off") "" "/reactivate"))
+                                  nil
+                                  (if (= cmd "invite-off") "turn invite codes off" "turn invite codes on"))
+                    (if (load-admin-invites)
+                      (say (if (= cmd "invite-off") "That code is off: it signs no one up now."
+                             "That code is on again."))))))
+              ;; Site: what has changed of the title, description and time zone, saved.
+              (if (= cmd "site-save")
+                (begin
+                  (set saved (list))
+                  (set saving true)
+                  (for f (list (list "title" "title") (list "about" "description") (list "tz" "timezone"))
+                    (if saving
+                      (let ((now (string.trim (text (state-get (str-concat "site." (car f))))))
+                            (was (text (state-get (str-concat "site.was_" (car f))))))
+                        (if (!= now was)
+                          (if (admin-send "PUT" (str-concat "/site/" (nth f 1)) (dict (nth f 1) now)
+                                          "change the site's settings")
+                            (set saved (append saved (nth f 1)))
+                            (set saving nil))))))
+                  (if saving
+                    (if (= (length saved) 0) (say "Nothing to save: nothing has changed.")
+                      (begin
+                        (ses-site-info) (site-titles) ;; the window's title, if that was it
+                        (if (load-admin-site)
+                          (say (str-concat "Saved the " (string.join saved ", ") "."))))))))
+              ;; Signed in still: the unread count again.
+              (if (and (!= (state-get "ui.screen") "signin") (!= (state-get "ui.screen") "2fa") (!= (state-get "ui.screen") "register")
+                       (!= (state-get "ui.screen") "boot") (!= cmd "alerts"))
+                (load-badge)))
+            ;; Nothing in here may raise: an exception this resident doesn't catch ends it, and the
+            ;; buttons with it.
+            (catch (e)
+              (if (= (state-get "ui.screen") "boot") (state-set "ui.screen" "signin"))
+              (fail (str-concat "Something went wrong: "
+                                (try (text (get-attr e "message")) (catch (e2) "no details"))))))
+          (state-set "ui.busy" "")))))
