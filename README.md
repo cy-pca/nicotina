@@ -153,7 +153,13 @@ signed in to:
   together; a click opens the DMs of the first site that has one (else the first site signed
   in), where they are marked ●.
 
-What's new is asked for every 30 s while you're signed in, as the web app polls. txwtf's
+- **The live icon** (⇅ in a terminal) says whether each site you're signed in to has its live
+  connection: no badge while every one does, else how many don't. Its menu says each site's.
+
+What's new comes over that live connection, txwtf's `/ws/events`, as it happens: each site's
+session opens one with a single-use ticket (`POST /ws/ticket`), never its token, and connects
+again after a drop. Only where it can't (a host without WebSockets, or a site without
+`/ws/ticket`, as txwtf 0.4.0's) is what's new asked for every 30 s, as the web app polls. txwtf's
 conversation list carries no unread count, so nicotina counts the messages that come while it
 runs. An older host keeps the count beside Alerts, and the ● in DMs.
 

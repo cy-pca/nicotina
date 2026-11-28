@@ -126,9 +126,9 @@ root:                        # what's drawn where the load: stands
 - **A host mounts a component with `load:`. It doesn't `import:` one.** An import would merge
   the component's units and functions, and its state keys, into the host's scope, so a host's
   `ui.*` and the component's would be one. `api` is the exception (3.2).
-- **Not yet in components:** the poll for what's new (TX.WTF's notifications, new DMs, the bell and
-  the DM count) runs in nicotina only (`ui.polls`). A host that mounts components alone gets no bell
-  and no live DM counts until it moves into `session` (N4.3).
+- **What's new** comes over `session`'s live connection (3.9), whose events every view sees. The
+  requests that follow an event, and the bell they fill, are still nicotina's (`ui.polls`): a host
+  that mounts components alone sees `session.news.kick` count, and makes its own requests.
 
 ## 3. How a host mounts them
 
@@ -438,6 +438,32 @@ for all of them. It hands nicotina's components the TX.WTF part, so they never a
   know that arisrv exists. That's the host's design. For the sublevels app it belongs in
   cy-pca/sublevels (its roadmap already says "Identity is TX.WTF's") and in txwtf, not here.
 
+### 3.9 Live updates, and the bar's live icon
+
+What's new comes over a WebSocket, not by asking every 30 s (Joe, 2026-11-28: "don't poll if you
+don't have to. Lean on websocket updates").
+
+- **One socket a session.** While `session.state` is `in`, `session` opens txwtf's `/ws/events`
+  for this account's notifications channel, `notifications.user.<id>`. txwtf sends a new DM there
+  too, as a `direct_message` notification, plaintext or encrypted. The handshake carries a
+  single-use ticket from `POST /ws/ticket` (30 s, txwtf's T6), never the session's token: libcvc
+  refuses a credential in a URL, and a ticket is what a browser can send.
+- **What an event does.** Each counts on `session.news.kick`. nicotina looks at what's new once
+  per kick, with the same requests the 30 s poll made: the unread count, the new notifications
+  into the host's bell, the conversations with a new message. Connecting, or connecting again
+  after a drop, counts once too, for what came meanwhile.
+- **When it can't.** `session.live` says how it is: `connecting`, `on`, `down` (lost; tried again
+  after a wait that doubles, 2 s to 60 s, on a new ticket) or `none`. `none` means the host has no
+  `ws-open`, or the site has no `/ws/ticket`, as txwtf 0.4.0's sites don't. Only then does
+  nicotina ask every 30 s. A ticket refused with 401 means the session itself ended: out, expired.
+- **The icon.** The bar's tray has a live icon (`network`, drawn ⇅ in a terminal):
+  - with no badge while every site signed in to is live;
+  - with a badge counting the sites that aren't (`!` for nicotina run alone);
+  - its menu says each site's state in words (`session.live_words`: "tx.wtf: live",
+    "...: not live, trying again in 4 s", "...: not live, asked every 30 s").
+- **A host** reads `session.live` and `session.news.kick` the same way. Its own views see an event
+  as soon as `session` does.
+
 ## 4. What a host gets, and what it doesn't
 
 - **It gets** the views where it puts them, its own sign-in once for all of them, the published
@@ -543,7 +569,8 @@ Each step is one pull request with tests. nicotina behaves the same at every ste
 | N3 | **One session.** The keys of 3.2 (`app.base`, `app.cred`, `me.*`, `site_info.*`, `news.*`, the DM unread counts, the host's capabilities) move under `session.*`. `session.ari` takes `use-site`, resume, the poll, the bell and sign-out. `nicotina.ari` loads it and links it. `api.ari` gets the request helpers. `site.ari` gets `site-key`, and `main.ari` writes `slot_of.<key>` (3.6). `session.cmd` takes `adopt` (3.8). The E2EE handle stops dropping the user id on a long host name (4.1). | as N2; a check that no `session.*` key ever holds a token; a host that adopts a session it made itself, and no `/user/login` from nicotina; two accounts on a 60-character host get two handles |
 | N4.1 | **The controller as functions** (cy-pca/nicotina#51): `nic-init` and `nic-tick` in `ui/controller.ari`; nicotina.ari calls them | run.sh, unchanged |
 | N4.2 | **The views as components:** `signin` (the forms inline, then who is signed in and Sign out), `profile`, `feed`, `dm` and `window` (the whole TX.WTF window), each `nic-init-view` over its own state; `nav.open` for the views a component doesn't show, `ui.goto` and `goto` for a host's; a sign-out elsewhere resets them. `tests/host.ari` and `tests/host_two.ari`, hosts that aren't nicotina. | `ari snapshot` of `tests/host.ari` (its own window; the profile, DMs and feed inside it) against a stub of its own: every view drawn, every request with the one kept session's token, no `/user/login`, the feed's `nav.open` for a profile routed to the profile component; with no session kept, each says it isn't signed in. `tests/host_two.ari` against two stubs: `sessions.<key>` by site, a feed of each side by side, each stub serving only its own account, one site signed out and the other still in. Then run.sh as before. |
-| N4.3 | **The poll in the session, and the rest of N4:** what's new (the bell, the DM count, `session.dm.rows` for a host's own list) polled by `session` for every view; tmux walks of `tests/host.ari` (a card's author opening the profile, Message opening the DM) in FTXUI and tvision, and an `arigl snapshot` of it; `tests/e2ee.sh --two` where the host has the `e2ee-*` verbs | as listed |
+| N4.3a | **Live updates** (3.9): `session`'s `/ws/events` connection on a single-use ticket, reconnecting with backoff; what's new on its events, every 30 s only without it; the bar's live icon; the stub's `/ws/ticket`, `/ws/events` and `--no-live` | `tests/session_test.ari`: live, an event pushed through, a drop and back, a sign-out closing it. tmux, FTXUI: the live icon with no badge, a DM pushed through the socket in the tray at once, the socket dropped and back on a new ticket, no `/notifications/count` over 32 s while live. A site without `/ws/ticket`: the icon's badge, and no socket asked for. |
+| N4.3b | **The rest of N4:** the requests after an event in `session` too, so a host gets the bell, the DM count and `session.dm.rows` with no nicotina; tmux walks and an `arigl snapshot` of `tests/host.ari`; `tests/e2ee.sh --two` | as listed |
 | N4b | **Guests** (3.7): `session.state: guest`, **Browse as a guest** on the sign-in form, the public routes for the feed, posts, replies, tags and search, and **Sign in to ...** in place of what needs an account | `ari snapshot` of the feed, a post and search as a guest in FTXUI and tvision: the stub sees no `Authorization` header on any request; Like reads **Sign in to like**, and opens the sign-in form; signing in from there keeps the post open |
 | N5 | **The packages.** `recipes/nicotina-components/` and `recipes/nicotina/`, the shims, the README's install section. CI builds both from the checkout into a prefix and runs `tests/host.ari` there through `cvc://components/nicotina/...` with no `--component-path`. | that CI job, and run.sh against the installed `nicotina` |
 | N6 | **The pairing code** (3.5) in `signin`, where the host has `oidc.device` and the site has a nicotina client | the stub grows the device endpoints and `/user/login/oidc`. `ari snapshot` shows the code in FTXUI and tvision. A tmux run approves it at the stub and lands signed in. local.sh runs it against a local txwtf with the client registered. |
