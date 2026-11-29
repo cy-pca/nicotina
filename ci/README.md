@@ -6,7 +6,7 @@
 | Job | What |
 |---|---|
 | `unit` | `tests/run.sh`: the client against the stub instance (`tests/stub_txwtf.py`) |
-| `integration` | `tests/local.sh`: the client against a real txwtf server on a fresh SQLite database. `atxcf/txwtf-cp312` is installed from cvcpkg.org |
+| `integration` | `tests/local.sh`: the client against a real txwtf server on a fresh SQLite database. `cy-pca/txwtf-cp312` is installed from cvcpkg.org |
 
 Both run the `ari` and `arigl` packages from cvcpkg.org (`ci/install-hosts.sh`), as a person
 installs them. nicotina targets the stock, packaged hosts, so CI never builds libcvc: a feature
@@ -24,12 +24,9 @@ from apt:
 - txwtf;
 - tmux, Xvfb and Mesa.
 
-**The integration job needs one secret.** txwtf's repository is private, and txwtf publishes
-`txwtf-cp312` only to cvcpkg.org's private `atxcf` organization. So the job needs
-`CVCPKG_ATXCF_READ_TOKEN`: a cvcpkg.org token with read access to `atxcf`.
-- Only the install step sees it, never the tests.
-- A pull request from a fork gets no secrets and skips the job with a notice.
-- On a push or a same-repository pull request, a missing secret fails the job.
+**The integration job needs no secret.** cy-pca/txwtf is public and publishes `txwtf-cp312` to
+cvcpkg.org's public `cy-pca` organization on every v* tag, so the job installs it anonymously and
+pull requests from forks run it too.
 
 ## The same, locally
 
@@ -38,8 +35,8 @@ Everything is a published cvcpkg package.
 ```bash
 ci/install-hosts.sh ~/nicotina-ci                            # ari, arigl: ~/nicotina-ci/deps/bin
 
-# txwtf, either published (with a token that can read atxcf) or from a txwtf checkout:
-CVCPKG_TOKEN=... cvcpkg install atxcf/txwtf-cp312 --prefix ~/nicotina-txwtf --config release --link shared
+# txwtf, either published or from a cy-pca/txwtf checkout:
+cvcpkg install cy-pca/txwtf-cp312 --prefix ~/nicotina-txwtf --config release --link shared
 ci/build-txwtf.sh ~/src/txwtf ~/nicotina-txwtf             # same prefix, built from its recipes/
 
 eval "$(ci/test-env.sh ~/nicotina-ci)"                      # tmux; Xvfb on :99 with Mesa

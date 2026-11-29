@@ -8,11 +8,9 @@ name: ci
 #                plain ari and once with ari-media, the ari with a player, which is the one that
 #                runs the cards' video and audio checks.
 #   integration  tests/local.sh: the client against a real txwtf server it starts on a fresh
-#                SQLite database. txwtf-cp312 is installed from cvcpkg.org, where txwtf publishes
-#                it to the private atxcf organization (txwtf's repository is private too). That
-#                needs the repository secret CVCPKG_ATXCF_READ_TOKEN, a cvcpkg.org token with read
-#                access to atxcf. Only the install step sees it, never the tests. A pull request
-#                from a fork gets no secrets and skips this job.
+#                SQLite database. txwtf-cp312 is installed from cvcpkg.org, where cy-pca/txwtf
+#                publishes it to the public cy-pca organization on v* tags, so no token is needed
+#                and pull requests from forks run this job too.
 #
 # Both run the ari, ari-media and arigl packages from cvcpkg.org (ci/install-hosts.sh), as a person
 # installs them: nicotina targets the stock, packaged hosts, never a libcvc build.
@@ -34,9 +32,9 @@ permissions:
   contents: read
 
 env:
-  # The txwtf server the integration tests run: the newest published (txwtf publishes on v* tags;
-  # tx.wtf runs 0.4.0). Pin one with ==VERSION.
-  TXWTF_COMPONENT: atxcf/txwtf-cp312
+  # The txwtf server the integration tests run: the newest published (cy-pca/txwtf publishes on v*
+  # tags; tx.wtf runs 0.6.0). Pin one with ==VERSION.
+  TXWTF_COMPONENT: cy-pca/txwtf-cp312
 
 jobs:
   plan:
@@ -97,34 +95,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - name: The txwtf token
-        id: token
-        env:
-          HAVE: ${{ secrets.CVCPKG_ATXCF_READ_TOKEN != '' }}
-          FORK: ${{ github.event.pull_request.head.repo.fork == true }}
-        run: |
-          if [ "$HAVE" = true ]; then echo "have=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          echo "have=false" >> "$GITHUB_OUTPUT"
-          if [ "$FORK" = true ]; then
-            echo "::notice::a pull request from a fork gets no secrets, so the integration tests (which need CVCPKG_ATXCF_READ_TOKEN) are skipped."
-          else
-            echo "::error::set the repository secret CVCPKG_ATXCF_READ_TOKEN, a cvcpkg.org token with read access to the atxcf organization, where txwtf-cp312 is published."
-            exit 1
-          fi
       - uses: actions/checkout@v4
-        if: steps.token.outputs.have == 'true'
       - uses: ./.github/actions/setup-cvcpkg
-        if: steps.token.outputs.have == 'true'
       - name: Install ari, ari-media and arigl (cvcpkg)
-        if: steps.token.outputs.have == 'true'
         run: bash ci/install-hosts.sh ~/nicotina-ci
       - name: tmux, Xvfb and Mesa
-        if: steps.token.outputs.have == 'true'
         run: bash ci/test-env.sh ~/nicotina-ci
       - name: Install txwtf from cvcpkg.org
-        if: steps.token.outputs.have == 'true'
-        env:
-          CVCPKG_TOKEN: ${{ secrets.CVCPKG_ATXCF_READ_TOKEN }}
         run: |
           cvcpkg install "$TXWTF_COMPONENT" --prefix ~/nicotina-txwtf --config release --link shared
           # The bundle's console scripts start with `#!/usr/bin/env python3.12`, and the runner has
@@ -133,14 +110,13 @@ jobs:
           echo "$HOME/nicotina-txwtf/bin" >> "$GITHUB_PATH"
           PATH=$HOME/nicotina-txwtf/bin:$PATH txwtf version
       - name: tests/local.sh
-        if: steps.token.outputs.have == 'true'
         env:
           NICOTINA_TEST_OUT: ${{ runner.temp }}/out
         run: |
           TXWTF_PREFIX=~/nicotina-txwtf ARI=~/nicotina-ci/deps/bin/ari ARIGL=~/nicotina-ci/deps/bin/arigl \
             bash tests/local.sh
       - name: Keep the outputs
-        if: failure() && steps.token.outputs.have == 'true'
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: integration-outputs
