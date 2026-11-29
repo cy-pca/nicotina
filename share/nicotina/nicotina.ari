@@ -171,6 +171,17 @@ menubar:
   #                  while their conversation wasn't shown (the controller posts them to the
   #                  host's notification feed, each named by its site). A click on one opens what
   #                  it is about, in this copy's window.
+  # Live updates (docs/COMPONENTS.md 3.9), where this copy runs alone: no badge while the live
+  # connection to the site is on (components/session.ari's session.live), else "!"; a click says
+  # which. Under main.ari, its one icon covers every site.
+  - tray_icon: network
+    badge: (if (= (state-get "session.live") "on") "" "!")
+    tone: warn
+    tooltip: Live updates
+    visible_when: (and (not (state-exists "peers.open")) (!= (state-get "session.live") ""))
+    items:
+      - text: ""
+        bind: session.live_words
   - tray_icon: mail
     badge: (state-get "session.dm.count")
     tooltip: Direct messages

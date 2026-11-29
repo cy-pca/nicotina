@@ -209,6 +209,17 @@ menubar:
     tooltip: Direct messages
     on: (open-dms)
     visible_when: (> (int (state-get "slots.signed_in")) 0)
+  # Live updates (docs/COMPONENTS.md 3.9): whether each site signed in to has its live connection
+  # (components/session.ari's session.live). No badge while every one is live; else how many
+  # aren't, those asked every 30 s instead. A click lists each site's.
+  - tray_icon: network
+    badge: (state-get "slots.live_badge")
+    tone: warn
+    tooltip: Live updates
+    visible_when: (> (int (state-get "slots.signed_in")) 0)
+    items:
+      - text: ""
+        bind: slots.live_text
   - bell
 
 # The tray's bell shows even with nothing in it (libcvc 4.0.5; an older host takes it as false).
@@ -237,6 +248,8 @@ init: |
   (state-set "slots.free" (length labels))
   (state-set "slots.dm_total" "")
   (state-set "slots.dm_site" 0)
+  (state-set "slots.live_badge" "")
+  (state-set "slots.live_text" "")
   (for label labels
     (if (net-auth-has? (site-cred (site-url label)) (site-url label))
       (open-site (site-url label))))
@@ -283,6 +296,23 @@ on_tick: |
       (set i (+ i 1))))
   (if (!= sig (state-get "slots.sig"))
     (begin (slot-of-update n) (state-set "slots.sig" sig)))
+  ;; the live icon: how many signed-in sites have no live connection, and each one's, in words
+  (set down 0)
+  (set words (list))
+  (set i 0)
+  (while (< i n)
+    (begin
+      ;; (sets, not a let: a set inside a let changes the let's copy, not these)
+      (if (slot-signed-in i)
+        (begin
+          (set v (text-of (state-get (str-concat "slots." (str i) ".session.live"))))
+          (if (!= v "on") (set down (+ down 1)))
+          (set words (append words (text-of (state-get (str-concat "slots." (str i) ".session.live_words")))))))
+      (set i (+ i 1))))
+  (set badge (if (> down 0) (str down) ""))
+  (if (!= badge (text-of (state-get "slots.live_badge"))) (state-set "slots.live_badge" badge))
+  (set line (string.join words " · "))
+  (if (!= line (text-of (state-get "slots.live_text"))) (state-set "slots.live_text" line))
   (set free (- (length (string.split (state-get "fleet.labels") "\n")) open))
   (if (!= free (int (state-get "slots.free"))) (state-set "slots.free" free))
 

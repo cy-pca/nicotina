@@ -351,6 +351,56 @@ check "... the second served grace alone" "$out/host-two-served5.txt" "valid gra
 check_not "... and never ada" "$out/host-two-served5.txt" " ada "
 kill "$stub4_pid" "$stub5_pid" "$stub6_pid" 2>/dev/null
 
+# Live updates (docs/COMPONENTS.md 3.9), in the terminal, against a stub of its own: signed in, the
+# session opens /ws/events with a single-use ticket and the bar's live icon shows no badge. A DM
+# pushed through the socket shows in the tray at once, not at the next 30 s (the bell: its
+# notification, and the message itself); the stub drops the
+# socket, the session connects again, and the next push shows too.
+if command -v tmux >/dev/null; then
+  host_stub 7 ada
+  base7="http://127.0.0.1:$(cat "$work/port7" 2>/dev/null)"
+  xdg7=$work/xdg-live
+  host_store "$xdg7/nicotina/credentials" "$base7" ada
+  push7() { curl -s -X POST -H 'Content-Type: application/json' -d "$1" "$base7/stub/$2" >/dev/null; }
+  t="live updates (ftxui)"
+  start ftxui "$xdg7" "$base7"
+  step "$t: signed in, the session live" "Signed in to ${base7#http://}" "⇅ "
+  check_not "$t: ... the live icon with no badge" "$out/tmux-$(slug "$t: signed in, the session live").txt" "⇅1"
+  if grep -qF '"path": "/ws/events", "status": 101, "authorization": "ticket", "user": "ada"' "$out/stub7.log"
+  then pass "$t: ... over a single-use ticket, not the session's token"
+  else fail "$t: ... over a single-use ticket, not the session's token" "$out/stub7.log"; fi
+  push7 '{"type": "direct_message", "from": "grace", "conversation_id": 900, "text": "Live, Ada?"}' push
+  STEP_SECONDS=5 step "$t: a DM through the socket, in the tray at once" "✉1" "🔔4"
+  push7 '{}' drop
+  sleep 3 # gone, and back after the first wait (2 s)
+  push7 '{"type": "reply", "message": "Grace Hopper replied to your post", "related_id": 314}' push
+  STEP_SECONDS=5 step "$t: dropped, connected again, the next one in too" "🔔5"
+  if [ "$(grep -c '"path": "/ws/events", "status": 101, "authorization": "ticket"' "$out/stub7.log")" -ge 2 ]
+  then pass "$t: ... on a new ticket"
+  else fail "$t: ... on a new ticket" "$out/stub7.log"; fi
+  # while live, no asking every 30 s: no /notifications/count over 32 s with nothing pushed
+  asked=$(grep -c '"path": "/notifications/count"' "$out/stub7.log")
+  sleep 32
+  if [ "$(grep -c '"path": "/notifications/count"' "$out/stub7.log")" = "$asked" ]
+  then pass "$t: while live, nothing asked every 30 s"
+  else fail "$t: while live, nothing asked every 30 s" "$out/stub7.log"; fi
+  stop
+  kill "$stub7_pid" 2>/dev/null
+fi
+# A site without live updates (no /ws/ticket, as txwtf 0.4.0's sites): the live icon has a badge,
+# its menu says what's new is asked every 30 s, and it is.
+python3 -I -B "$here/stub_txwtf.py" --port 0 --port-file "$work/port8" --log "$out/stub8.log" \
+  --signed-in ada --no-live 2>"$out/stub8.stderr" &
+stub8_pid=$!
+for _ in $(seq 100); do [ -s "$work/port8" ] && break; sleep 0.05; done
+base8="http://127.0.0.1:$(cat "$work/port8" 2>/dev/null)"
+host_store "$work/no-live/credentials" "$base8" ada
+"$ARI" snapshot --width 100 --height 8 --net-allow "$base8" --credential-store "$work/no-live/credentials" \
+  "$main" --instance "$base8" >"$out/snap-no-live.txt" 2>&1
+check "a site without live updates: the live icon has a badge" "$out/snap-no-live.txt" "⇅1"
+check_not "... and no socket was asked for" "$out/stub8.log" '"/ws/events"'
+kill "$stub8_pid" 2>/dev/null
+
 # --- 3. ari snapshot --------------------------------------------------------------------------
 
 snap() { # snap NAME BACKEND STORE [doc args...]
