@@ -4,7 +4,9 @@
 # tests/run.sh snapshots it against tests/stub_txwtf.py with a kept session (--credential-store)
 # and checks that every view drew and that no view signed in again. It also routes as a host
 # routes: once the feed shows, it asks the feed for user:2 (ui.goto, ui.cmd goto), which the feed
-# doesn't show, so the feed asks the host (nav.open), which opens it in the profile.
+# doesn't show, so the feed asks the host (nav.open), which opens it in the profile. And what's new
+# comes to the host with no nicotina posting it: once the session is live, the host has the stub
+# push a DM from grace (POST /stub/push), and shows the counts and the queue's newest item.
 #
 #   ari snapshot --net-allow BASE --credential-store STORE tests/host.ari --instance BASE
 
@@ -30,9 +32,18 @@ init: |
   (state-set "ui.one_profile.screen" "")
   (state-set "test.asked" "")
   (state-set "test.routed" "")
+  (state-set "test.pushed" "")
+  (state-set "test.news" "")
   (state-set "sessions.one.cmd" "resume")
 
 on_tick: |
+  (if (and (= (nic-sget "sessions.one.live") "on") (= (nic-sget "test.pushed") ""))
+    (begin
+      (state-set "test.pushed" "1")
+      (http-request "POST" (str-concat (nic-site "sessions.one") "/stub/push")
+        (dict "headers" (dict "Content-Type" "application/json")
+              "body" (json-encode (dict "type" "direct_message" "from" "grace" "conversation_id" 900
+                                        "text" "Through the socket"))))))
   (if (and (= (nic-sget "sessions.one.state") "in") (= (nic-sget "ui.one_feed.screen") "feed")
            (= (nic-sget "test.asked") ""))
     (begin
@@ -45,6 +56,14 @@ on_tick: |
       (state-set "ui.one_profile.goto" (nic-sget "nav.one.open"))
       (state-set "ui.one_profile.cmd" "goto")
       (state-set "nav.one.open" "")))
+  ;; the queue's newest item (JSON text: a program reads a subtree back as nothing)
+  (try
+    (let ((items (json-parse (nic-sget "sessions.one.news.items"))))
+      (if (and (= (type-of items) "list") (> (length items) 0))
+        (let ((newest (nth items (- (length items) 1))))
+          (state-set "test.news" (str-concat (nic-text (nic-opt newest "kind" "")) " "
+                                             (nic-text (nic-opt newest "text" "")))))))
+    (catch (e) nil))
 
 windows:
   - load: ../share/nicotina/components/session.ari
@@ -61,6 +80,12 @@ windows:
         bind: '(string.join (list (state-get "sessions.one.state") (state-get "sessions.one.me.username")) " ")'
       - text: "routed"
         bind: test.routed
+      - text: "live"
+        bind: sessions.one.live
+      - text: "counts"
+        bind: '(string.join (list "alerts" (state-get "sessions.one.alerts.count") "conversations" (state-get "sessions.one.dm.n") "unread" (state-get "sessions.one.dm.count")) " ")'
+      - text: "newest"
+        bind: test.news
       - separator
       - load: ../share/nicotina/components/profile.ari
         as: one_profile

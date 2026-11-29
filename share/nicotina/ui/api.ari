@@ -59,7 +59,7 @@ functions: |
   ;; Whether the host keeps a notification feed (session.caps.notify), and a key's text, "" when absent.
   (defun feed? () (= (state-get "session.caps.notify") "1"))
   (defun sget (k) (if (state-exists k) (text (state-get k)) ""))
-  ;; A list kept as "a;b;c" in one key (session.dm.unread, session.news.alert_ids), and one more on it.
+  ;; A list kept as "a;b;c" in one key (session.dm.unread, bell.alert_ids), and one more on it.
   (defun id-list (k) (if (= (sget k) "") (list) (string.split (sget k) ";")))
   (defun id-add (k v)
     (if (= (length (collections.filter (id-list k) (lambda (x) (= x (text v))))) 0)

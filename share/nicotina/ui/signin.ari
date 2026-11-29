@@ -264,14 +264,10 @@ functions: |
                                                "files" (list) "focus" "to" "note" ""
                                                "uploading" "" "progress" 0 "draft" ""
                                                "draft_folder" "")))
-      ;; what's new is the next account's: no polling until it signs in, and this one's
+      ;; what's new is the next account's (the session starts it again, ses-out), and this one's
       ;; entries out of the host's notification feed
-      (state-set-tree "session.news" (dict "on" "" "next" 0 "alert_n" "" "alert_max" 0 "alert_ids" ""
-                                   "dm_primed" ""))
-      (state-set "session.dm.unread" "")
-      (state-set-tree "dm.seen" (dict))
+      (state-set "bell.alert_ids" "")
       (state-set-tree "dm.feed" (dict))
-      (state-set "session.dm.count" "")
       (state-set "app.site_emoji" "")
       (state-set "app.site_emoji_id" "")
       (state-set-tree "bar.icon" (dict))
