@@ -126,9 +126,9 @@ root:                        # what's drawn where the load: stands
 - **A host mounts a component with `load:`. It doesn't `import:` one.** An import would merge
   the component's units and functions, and its state keys, into the host's scope, so a host's
   `ui.*` and the component's would be one. `api` is the exception (3.2).
-- **What's new** comes over `session`'s live connection (3.9), whose events every view sees. The
-  requests that follow an event, and the bell they fill, are still nicotina's (`ui.polls`): a host
-  that mounts components alone sees `session.news.kick` count, and makes its own requests.
+- **What's new** is `session`'s (3.9, 3.10): it finds it on its live connection's events, and keeps
+  the counts, the conversations and a queue of what's new for every view and the host. The bell is
+  posted by the view that posts to it (nicotina), from that queue.
 
 ## 3. How a host mounts them
 
@@ -464,6 +464,27 @@ don't have to. Lean on websocket updates").
 - **A host** reads `session.live` and `session.news.kick` the same way. Its own views see an event
   as soon as `session` does.
 
+### 3.10 What's new, for any host
+
+`session` finds what's new itself, on each event of its live connection (3.9), or every 30 s
+without one, while in, and keeps it for every view and the host:
+
+| Key | What |
+|---|---|
+| `session.alerts.count` | the unread notifications |
+| `session.dm.rows` | the conversations: `id`, `peer_id`, `last_message_at`, `encrypted`, `unread` (`dm.n` of them), for a host's own list |
+| `session.dm.unread`, `session.dm.count` | the conversations with a message not read here (`"12;30"`), and how many |
+| `session.news.items`, `session.news.seq` | a queue, JSON text, the newest 50: `{seq, kind: alert, id, text, related_type, related_id}` or `{seq, kind: dm, conversation, encrypted, sender_id, text}` |
+
+- **`session` posts nothing to the host's bell.** What a click on an entry opens is a view's. A view
+  that posts (nicotina: `ui.polls`) takes the items after the last it took (`ui.news_seq`), with the
+  click programs it always had. The conversation it shows takes a new message at once instead, and
+  reads it. A host with no nicotina copy reads the same queue for its own bell, or its own list.
+- A program reads the queue with `json-parse`: a subtree, read back by a program, is nothing, so
+  state keeps lists as trees for binds (`dm.rows`) and as JSON for programs (`news.items`).
+- The views' own refresh after something they did (the unread count after the Alerts view, say)
+  stays theirs.
+
 ## 4. What a host gets, and what it doesn't
 
 - **It gets** the views where it puts them, its own sign-in once for all of them, the published
@@ -570,7 +591,8 @@ Each step is one pull request with tests. nicotina behaves the same at every ste
 | N4.1 | **The controller as functions** (cy-pca/nicotina#51): `nic-init` and `nic-tick` in `ui/controller.ari`; nicotina.ari calls them | run.sh, unchanged |
 | N4.2 | **The views as components:** `signin` (the forms inline, then who is signed in and Sign out), `profile`, `feed`, `dm` and `window` (the whole TX.WTF window), each `nic-init-view` over its own state; `nav.open` for the views a component doesn't show, `ui.goto` and `goto` for a host's; a sign-out elsewhere resets them. `tests/host.ari` and `tests/host_two.ari`, hosts that aren't nicotina. | `ari snapshot` of `tests/host.ari` (its own window; the profile, DMs and feed inside it) against a stub of its own: every view drawn, every request with the one kept session's token, no `/user/login`, the feed's `nav.open` for a profile routed to the profile component; with no session kept, each says it isn't signed in. `tests/host_two.ari` against two stubs: `sessions.<key>` by site, a feed of each side by side, each stub serving only its own account, one site signed out and the other still in. Then run.sh as before. |
 | N4.3a | **Live updates** (3.9): `session`'s `/ws/events` connection on a single-use ticket, reconnecting with backoff; what's new on its events, every 30 s only without it; the bar's live icon; the stub's `/ws/ticket`, `/ws/events` and `--no-live` | `tests/session_test.ari`: live, an event pushed through, a drop and back, a sign-out closing it. tmux, FTXUI: the live icon with no badge, a DM pushed through the socket in the tray at once, the socket dropped and back on a new ticket, no `/notifications/count` over 32 s while live. A site without `/ws/ticket`: the icon's badge, and no socket asked for. |
-| N4.3b | **The rest of N4:** the requests after an event in `session` too, so a host gets the bell, the DM count and `session.dm.rows` with no nicotina; tmux walks and an `arigl snapshot` of `tests/host.ari`; `tests/e2ee.sh --two` | as listed |
+| N4.3b | **What's new in the session** (3.10): `ses-news` finds the unread count, the new notifications and the conversations' new messages, into `session.alerts.count`, `session.dm.rows`, `.unread`, `.count` and the queue `session.news.items`; nicotina's poll goes, and it posts to the bell from the queue | run.sh as before (the tray, the bell, DMs, the live checks); `tests/host.ari` with no nicotina posting: live, the counts, a DM the stub pushes through the socket; the same host in `arigl snapshot --terminal`, and running in tmux in FTXUI and tvision |
+| N4.3c | `tests/e2ee.sh --two` (two sites' encrypted DMs from one store), on a host with the `e2ee-*` verbs | as listed |
 | N4b | **Guests** (3.7): `session.state: guest`, **Browse as a guest** on the sign-in form, the public routes for the feed, posts, replies, tags and search, and **Sign in to ...** in place of what needs an account | `ari snapshot` of the feed, a post and search as a guest in FTXUI and tvision: the stub sees no `Authorization` header on any request; Like reads **Sign in to like**, and opens the sign-in form; signing in from there keeps the post open |
 | N5 | **The packages.** `recipes/nicotina-components/` and `recipes/nicotina/`, the shims, the README's install section. CI builds both from the checkout into a prefix and runs `tests/host.ari` there through `cvc://components/nicotina/...` with no `--component-path`. | that CI job, and run.sh against the installed `nicotina` |
 | N6 | **The pairing code** (3.5) in `signin`, where the host has `oidc.device` and the site has a nicotina client | the stub grows the device endpoints and `/user/login/oidc`. `ari snapshot` shows the code in FTXUI and tvision. A tmux run approves it at the stub and lands signed in. local.sh runs it against a local txwtf with the client registered. |

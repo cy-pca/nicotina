@@ -64,7 +64,8 @@
 #   maximize the main window maximized, or back to its size (tree.app.maximized), as its title
 #            bar's button does: the nicotina menu's item
 #
-# And by itself, every 30 s while signed in (session.news.next):
+# And by itself, as the session (components/session.ari) finds what's new, on its live connection's
+# events or, without one, every 30 s (news-take, after the poll it replaces):
 #   poll     what's new, quietly: the unread count beside Alerts, and TX.WTF's new notifications
 #            into the host's notification feed; the conversations whose last message changed
 #            (GET /social/dm/conversations: txwtf's list carries no unread count, so this client
@@ -131,13 +132,12 @@ functions: |
       ;; What the host can do (session.caps.*) is components/session.ari's, asked once as it starts.
       ;; the bar's custom emoji (nav-icons): none until a sign-in looks them up
       (state-set-tree "bar.icon" (dict))
-      ;; What's new is asked for every 30 s while signed in (session.news.next), and goes to the host's
-      ;; notification feed where it has one (session.caps.notify): TX.WTF's notifications and the
-      ;; direct messages that came while their conversation wasn't shown.
-      (state-set-tree "session.news" (dict "on" "" "next" 0 "alert_n" "" "alert_max" 0 "alert_ids" ""
-                                   "dm_primed" ""))
-      ;; the tray's mail icon (main.ari): how many conversations have a message not yet read here
-      (state-set "session.dm.count" "")
+      ;; What's new is the session's to find (components/session.ari: session.news.items); this
+      ;; copy takes what's new from it, and where it posts to the host's notification feed
+      ;; (ui.polls), keeps the entries it posted: TX.WTF's notifications (bell.alert_ids) and a
+      ;; conversation's messages (dm.feed.<id>).
+      (state-set "bell.alert_ids" "")
+      (state-set "ui.news_seq" "")
       (state-set-tree "feed" (dict "items" (list) "mode" "Following" "mode_pick" "👥 Following"
                                    "source" "home" "tag" "" "title" ""
                                    "more" "" "before" "" "offset" 0 "empty" "" "tail" ""))
@@ -220,7 +220,7 @@ functions: |
   ;; A component's start (docs/COMPONENTS.md 2.1): as a copy's, but its session is the host's, so
   ;; it resumes nothing and waits for session.state to be in (session-changed); home is the view
   ;; it opens (feed, profile, dms, signin), only the views it shows (feed post viewer ...). A view
-  ;; it doesn't show is asked of the host (nav.open). It doesn't poll: nicotina does.
+  ;; it doesn't show is asked of the host (nav.open). It posts nothing to the host's bell: nicotina does.
   (defun nic-init-view (name home only)
     (begin
       (if (= (sget "args.start") "") (state-set "args.start" home))
@@ -239,20 +239,17 @@ functions: |
         (begin (state-set "ui.session_gen" (sget "session.gen")) (state-set "ui.cmd" "session")))
       ;; the windows' titles follow the site's name (session.site_info.name), its host until it answers
       (if (!= (sget "session.site_info.name") (sget "ui.titled")) (site-titles))
-      ;; What's new: when the live connection (session.live, components/session.ari) brings an
-      ;; event (session.news.kick), and only while it isn't on, every 30 s (session.news.next).
-      (if (and (= (state-get "session.news.on") "1") (= (sget "ui.polls") "1")
-               (= (state-get "ui.cmd") "") (!= (state-get "ui.busy") "1")
-               (if (= (sget "session.live") "on")
-                 (!= (sget "session.news.kick") (sget "ui.seen_kick"))
-                 (>= (time-now) (float (state-get "session.news.next")))))
-        (state-set "ui.cmd" "poll"))
+      ;; What's new, once the session has found it (session.news.seq: its live connection's events,
+      ;; or every 30 s without one): news-take.
+      (if (and (= (state-get "ui.cmd") "") (!= (state-get "ui.busy") "1")
+               (!= (sget "session.news.seq") (sget "ui.news_seq")) (not (signin-screen?)))
+        (state-set "ui.cmd" "news-take"))
       (if (and (!= (state-get "ui.cmd") "") (!= (state-get "ui.busy") "1"))
         (begin
           (set cmd (state-get "ui.cmd"))
           (state-set "ui.cmd" "")
           ;; the poll is quiet: the buttons stay as they are, and no spinner turns
-          (if (!= cmd "poll") (state-set "ui.busy" "1"))
+          (if (!= cmd "news-take") (state-set "ui.busy" "1"))
 
           (try
             (begin
@@ -613,13 +610,9 @@ functions: |
               (if (= cmd "dms") (begin (show-window) (go "dms")))
               (if (= cmd "dm-open")
                 (begin (show-window) (go (str-concat "dm|" (text (state-get "dm.want"))))))
-              ;; by itself every 30 s (on_tick, session.news.next): what's new; the unread count beside Alerts,
-              ;; with TX.WTF's new notifications, follows below as after every command
-              (if (= cmd "poll")
-                (begin
-                  (state-set "ui.seen_kick" (sget "session.news.kick"))
-                  (state-set "session.news.next" (+ (time-now) 30))
-                  (if (news-dms) (if (= (state-get "ui.screen") "dms") (load-dms)))))
+              ;; by itself, as the session finds what's new: the host's feed, the conversation open,
+              ;; the counts (news-take)
+              (if (= cmd "news-take") (news-take))
               ;; the nicotina menu's Maximize: the main window filling the screen, or back to its size
               (if (= cmd "maximize")
                 (begin
@@ -992,7 +985,7 @@ functions: |
                           (say (str-concat "Saved the " (string.join saved ", ") "."))))))))
               ;; Signed in still: the unread count again.
               (if (and (!= (state-get "ui.screen") "signin") (!= (state-get "ui.screen") "2fa") (!= (state-get "ui.screen") "register")
-                       (!= (state-get "ui.screen") "boot") (!= cmd "alerts"))
+                       (!= (state-get "ui.screen") "boot") (!= cmd "alerts") (!= cmd "news-take"))
                 (load-badge)))
             ;; Nothing in here may raise: an exception this resident doesn't catch ends it, and the
             ;; buttons with it.

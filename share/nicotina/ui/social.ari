@@ -367,33 +367,12 @@ functions: |
             ;; " 2 new" beside the icons; " 2" beside the words, which fill a terminal's row
             (state-set "alerts.badge" (if (> n 0) (str-concat " " (text n) " new") ""))
             (state-set "alerts.badge_n" (if (> n 0) (str-concat " " (text n)) ""))
-            (news-alerts n))))))
-  ;; TX.WTF's notifications in the host's feed, which the tray's bell shows, as the web app's
-  ;; bar shows them: n, the unread count just read. When it changes, the newest 20 are asked
-  ;; for, and each unread one this run hasn't posted goes in, oldest first, so the newest is
-  ;; on top. Its click opens what it is about (alert-open) and marks it read at the instance.
-  ;; Read elsewhere (the web app, another device), their entries here are read too.
-  (defun news-alerts (n)
-    (if (feed?)
-      (if (> n 0)
-        (if (!= (text n) (sget "session.news.alert_n"))
-          (let ((r (get-query "/notifications/" (dict "limit" "20" "offset" "0"))))
-            (if (ok? r)
-              (let ((rows (opt (reply-json r) "notifications" (list))))
-                (begin
-                  (if (!= (type-of rows) "list") (set rows (list)))
-                  (for x (collections.reverse rows)
-                    (let ((nid (int (opt x "id" 0))))
-                      (if (and (not (opt x "viewed" nil)) (> nid (int (state-get "session.news.alert_max"))))
-                        (begin
-                          (state-set "session.news.alert_max" nid)
-                          (id-add "session.news.alert_ids"
-                            (notify (clip (one-line (opt x "message" "Something new.")) 80) "info"
-                                    (alert-program x)))))))
-                  (state-set "session.news.alert_n" (text n)))))))
-        (begin
-          (alerts-read)
-          (state-set "session.news.alert_n" "0")))))
+            ;; none unread (read in the Alerts view, the web app, another device): their entries too
+            (if (= n 0) (alerts-read)))))))
+  ;; TX.WTF's notifications in the host's feed, which the tray's bell shows, as the web app's bar
+  ;; shows them: the session finds the new ones (components/session.ari's ses-alerts) and
+  ;; news-take (ui/dm.ari) posts each. Its click opens what it is about (alert-open) and marks it
+  ;; read at the instance.
   ;; A notification's click, as a program run in this document: its post or its profile, or
   ;; the Alerts view for one about anything else.
   (defun alert-program (x)
@@ -406,8 +385,8 @@ functions: |
   ;; The feed's entries for TX.WTF's notifications, read: they were seen in the Alerts view.
   (defun alerts-read ()
     (begin
-      (if (feed?) (for f (id-list "session.news.alert_ids") (notify-read (int f))))
-      (state-set "session.news.alert_ids" "")))
+      (if (feed?) (for f (id-list "bell.alert_ids") (notify-read (int f))))
+      (state-set "bell.alert_ids" "")))
   ;; Your notifications, newest first, then all of them marked read (POST
   ;; /notifications/viewed), as the web app marks them when its list opens.
   (defun load-alerts ()

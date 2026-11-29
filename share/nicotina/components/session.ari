@@ -29,6 +29,13 @@
 # Its functions (ses-...) do the work; a document that imports this file (nicotina.ari does) may
 # call them inside its own programs instead of asking.
 #
+#   news.items   what's new, a JSON list: {seq, kind: alert, id, text, related_type, related_id}
+#                or {seq, kind: dm, conversation, encrypted, sender_id, text}; news.seq the last
+#                one's seq. alerts.count the unread notifications; dm.rows the conversations
+#                (id, peer_id, last_message_at, encrypted, unread; dm.n of them), dm.unread ("12;30") and
+#                dm.count. A view that posts to the host's bell takes the items after the last it
+#                took.
+#
 # What it takes, as session.cmd (anyone may set it; it runs on the next frame it isn't busy):
 #
 #   site         session.want's URL becomes the site; its page asked for again; out
@@ -66,6 +73,16 @@ functions: |
   (defun ses-out (reason)
     (begin
       (state-set-tree "session.me" (dict))
+      ;; what's new was the account's: the next one starts again (the queue's numbers go on)
+      (state-set "session.news.alert_n" "")
+      (state-set "session.news.alert_max" 0)
+      (state-set "session.news.dm_primed" "")
+      (state-set "session.news.next" 0)
+      (state-set-tree "session.dm.seen" (dict))
+      (state-set-tree "session.dm.rows" (list))
+      (state-set "session.dm.unread" "")
+      (state-set "session.dm.count" "")
+      (state-set "session.alerts.count" "")
       (ses-state "out" reason)))
   ;; The site as its own sign-in page shows it (GET /social/site-info, no sign-in needed), or its
   ;; title alone (GET /site/title) where it has no site-info. The logo only where the host draws
@@ -209,6 +226,115 @@ functions: |
             (ses-live-connect))))
       (if (or (!= (nic-sget "session.ws") "") (!= (nic-sget "session.live") ""))
         (begin (ses-live-close) (ses-live "") (state-set "session.live_next" 0)))))
+  ;; --- what's new (docs/COMPONENTS.md 3.9, 3.10) -----------------------------------------
+  ;; On each event the live connection brings (session.news.kick), or every 30 s where there is
+  ;; none, while in: the unread count (session.alerts.count), the notifications not seen before,
+  ;; and the conversations whose last message moved (session.dm.rows, .unread, .count). What's
+  ;; new goes on a queue, session.news.items, each with its number (session.news.seq); a view
+  ;; that posts to the host's bell (nicotina) takes the ones after the last it took. The session
+  ;; posts nothing itself: what a click on an entry opens is the view's.
+  (defun ses-int (k) (int (if (= (nic-sget k) "") 0 (nic-sget k))))
+  (defun ses-ids (k) (if (= (nic-sget k) "") (list) (string.split (nic-sget k) ";")))
+  (defun ses-id-add (k v)
+    (if (= (length (collections.filter (ses-ids k) (lambda (x) (= x (nic-text v))))) 0)
+      (state-set k (string.join (append (ses-ids k) (nic-text v)) ";"))))
+  ;; One item more on the queue, the newest 50 kept. The queue is JSON text (a program reads a
+  ;; subtree back as nothing, so state keeps lists for binds and JSON for programs).
+  (defun ses-news-items ()
+    (let ((v (try (json-parse (nic-sget "session.news.items")) (catch (e) (list)))))
+      (if (= (type-of v) "list") v (list))))
+  (defun ses-news-add (item)
+    (let ((seq (+ (ses-int "session.news.seq") 1)))
+      (begin
+        (set items (append (ses-news-items) (collections.dict-merge item (dict "seq" seq))))
+        (if (> (length items) 50) (set items (collections.filter items (lambda (x) (> (get-attr x "seq") (- seq 50))))))
+        (state-set "session.news.items" (json-encode items))
+        (state-set "session.news.seq" seq))))
+  (defun ses-alerts ()
+    (let ((r (nic-get "session" "/notifications/count")))
+      (if (nic-ok? r)
+        (let ((n (int (nic-opt (nic-json r) "unviewed_count" 0))))
+          (begin
+            (if (!= (nic-text n) (nic-sget "session.alerts.count")) (state-set "session.alerts.count" (nic-text n)))
+            (if (and (> n 0) (!= (nic-text n) (nic-sget "session.news.alert_n")))
+              (let ((r2 (nic-get-query "session" "/notifications/" (dict "limit" "20" "offset" "0"))))
+                (if (nic-ok? r2)
+                  (let ((rows (nic-opt (nic-json r2) "notifications" (list))))
+                    (begin
+                      (if (!= (type-of rows) "list") (set rows (list)))
+                      (for x (collections.reverse rows)
+                        (if (and (not (nic-opt x "viewed" nil))
+                                 (> (int (nic-opt x "id" 0)) (ses-int "session.news.alert_max")))
+                          (begin
+                            (state-set "session.news.alert_max" (int (nic-opt x "id" 0)))
+                            (ses-news-add (dict "kind" "alert" "id" (nic-opt x "id" 0)
+                                                "text" (nic-text (nic-opt x "message" "Something new."))
+                                                "related_type" (nic-text (nic-opt x "related_type" ""))
+                                                "related_id" (nic-text (nic-opt x "related_id" "")))))))
+                      (state-set "session.news.alert_n" (nic-text n)))))))
+            (if (= n 0) (state-set "session.news.alert_n" "0"))
+            true))
+        nil)))
+  ;; The conversations (GET /social/dm/conversations): session.dm.rows, and for each whose last
+  ;; message moved since the last look (none on the first: it's where they are), its newest
+  ;; message. Someone else's is unread here and goes on the queue.
+  (defun ses-dms ()
+    (let ((r (nic-get-query "session" "/social/dm/conversations" (dict "limit" "50" "offset" "0"))))
+      (if (nic-ok? r)
+        (let ((convs (nic-json r)) (primed (= (nic-sget "session.news.dm_primed") "1"))
+              (me (nic-sget "session.me.id")))
+          (begin
+            (if (!= (type-of convs) "list") (set convs (list)))
+            (set rows (list))
+            (for c convs
+              (let ((id (nic-text (nic-opt c "id" ""))) (lm (nic-text (nic-opt c "last_message_at" "")))
+                    (enc (if (nic-opt c "is_encrypted" nil) true nil))
+                    (p1 (nic-text (nic-opt c "participant_1_id" ""))) (p2 (nic-text (nic-opt c "participant_2_id" ""))))
+                (begin
+                  (set rows (append rows (dict "id" id "peer_id" (if (= p1 me) p2 p1) "last_message_at" lm
+                                               "encrypted" (if enc "1" "")
+                                               "unread" (if (> (length (collections.filter (ses-ids "session.dm.unread")
+                                                                                            (lambda (x) (= x id)))) 0) "1" ""))))
+                  (if (and (!= id "") (!= lm "") (!= lm (nic-sget (str-concat "session.dm.seen." id))))
+                    (begin
+                      (state-set (str-concat "session.dm.seen." id) lm)
+                      (if primed (ses-dm-news id enc me)))))))
+            (state-set-tree "session.dm.rows" rows)
+            (state-set "session.dm.n" (length rows))
+            (state-set "session.news.dm_primed" "1")
+            (ses-dm-count)
+            true))
+        nil)))
+  (defun ses-dm-news (id enc me)
+    (let ((r (nic-get-query "session" (str-concat (if enc "/e2ee" "/social") "/dm/conversations/" id "/messages")
+                            (dict "limit" "1"))))
+      (if (nic-ok? r)
+        (let ((b (nic-json r)))
+          (let ((msgs (if enc (nic-opt b "messages" (list)) b)))
+            (if (and (= (type-of msgs) "list") (> (length msgs) 0))
+              (let ((m (car msgs)))
+                (if (!= (nic-text (nic-opt m "sender_id" "")) me)
+                  (begin
+                    (ses-id-add "session.dm.unread" id)
+                    (ses-news-add (dict "kind" "dm" "conversation" id "encrypted" (if enc "1" "")
+                                        "sender_id" (nic-text (nic-opt m "sender_id" ""))
+                                        "text" (if enc "" (nic-text (nic-opt m "content" "")))))))))))
+        nil)))
+  (defun ses-dm-count ()
+    (let ((n (length (ses-ids "session.dm.unread"))))
+      (state-set "session.dm.count" (if (> n 0) (nic-text n) ""))))
+  (defun ses-news ()
+    (begin
+      (state-set "session.news.seen_kick" (nic-sget "session.news.kick"))
+      (state-set "session.news.next" (+ (time-now) 30))
+      (ses-alerts)
+      (ses-dms)))
+  ;; Whether it's time to look: an event since the last look, while live; else every 30 s.
+  (defun ses-news-due? ()
+    (and (= (nic-sget "session.state") "in")
+         (if (= (nic-sget "session.live") "on")
+           (!= (nic-sget "session.news.kick") (nic-sget "session.news.seen_kick"))
+           (>= (time-now) (float (if (= (nic-sget "session.news.next") "") 0 (nic-sget "session.news.next")))))))
   ;; One command off session.cmd, while none is out.
   (defun ses-step ()
     (if (and (!= (nic-sget "session.cmd") "") (!= (nic-sget "session.busy") "1"))
@@ -227,7 +353,9 @@ functions: |
               (if (= cmd "guest") (begin (state-set-tree "session.me" (dict)) (ses-state "guest" "")))
               (if (= cmd "signed-out") (ses-out "signed-out"))
               (if (= cmd "expired") (ses-forget-out "expired"))
-              (if (= cmd "signout") (ses-signout)))
+              (if (= cmd "signout") (ses-signout))
+              ;; what's new, asked now (a view did something that changes it)
+              (if (= cmd "news") (ses-news)))
             (catch (e) (ses-out (str-concat "failed: " (str e)))))
           (state-set "session.busy" "")))))
 
@@ -262,5 +390,10 @@ init: |
 on_tick: |
   (ses-step)
   (if (!= (nic-sget "session.busy") "1") (ses-live-step))
+  (if (and (!= (nic-sget "session.busy") "1") (ses-news-due?))
+    (begin
+      (state-set "session.busy" "1")
+      (try (ses-news) (catch (e) nil))
+      (state-set "session.busy" "")))
   (let ((w (ses-live-words)))
     (if (!= w (nic-sget "session.live_words")) (state-set "session.live_words" w)))

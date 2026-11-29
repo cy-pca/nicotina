@@ -505,13 +505,6 @@ functions: |
           (state-set "ui.here" "")
           (state-set "ui.start" "feed")
           (set entry (start-entry start))
-          ;; what's new, from now on: where each conversation is now (news-dms' first look),
-          ;; the first poll at once, then one every 30 s
-          (if (= (sget "ui.polls") "1")
-            (begin
-              (state-set "session.news.on" "1")
-              (state-set "session.news.next" 0)
-              (news-dms)))
           ;; the sign-in component shows who is signed in, and opens nothing (docs/COMPONENTS.md 2)
           (if (= (sget "ui.component") "signin")
             (begin (state-set "ui.screen" "signedin") true)

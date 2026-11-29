@@ -289,7 +289,8 @@ fi
 # own window, a session outside it (components/session.ari), and nicotina's profile, DMs and feed
 # inside it, against stubs of their own, whose logs say what each view asked for. One kept session,
 # no sign-in: every view's requests carry its token. The feed asked for a profile it doesn't show
-# (nav.open), and the host opened it in the profile. Then two sites at once: a feed of each, each
+# (nav.open), and the host opened it in the profile. The session's live connection brought a DM the
+# host had the stub push, and the session's counts and queue have it (3.9, 3.10). Then two sites at once: a feed of each, each
 # stub seeing only its own account, and one site signed out while the other stays in.
 host_stub() { # host_stub N USER: a stub at $work/portN, its log $out/stubN.log
   python3 -I -B "$here/stub_txwtf.py" --port 0 --port-file "$work/port$1" --log "$out/stub$1.log" \
@@ -319,11 +320,33 @@ check "a host's own window holds nicotina's profile, DMs and feed, on its one se
   "3 conversations" "The Difference Engine No. 2, working at last."
 check "... the feed asked the host for a profile (nav.open), which the host opened in the profile" \
   "$out/snap-host.txt" "routed: feed asked for user:2" "@grace@${base4#http://}  Grace Hopper"
+check "... what's new reached the host with no nicotina posting it: live, the counts, a DM pushed" \
+  "$out/snap-host.txt" "live: on" "counts: alerts 3 conversations 3 unread 1" "newest: dm Through the socket"
 check "... every view's requests carry the one session: ada's" "$out/host-served.txt" \
   "valid ada GET /user/" "valid ada GET /social/timeline/home" "valid ada GET /social/dm/conversations" \
   "valid ada GET /user/profile/2"
 check_not "... and none signed in again, or asked without it" "$out/host-served.txt" \
   "POST /user/login" "invalid" "none None GET /user/" "none None GET /social/timeline/home"
+# the same host in arigl (as text: arigl snapshot --terminal), and running, in tmux, in both of ari's
+# terminal backends: the feed's nav.open routed to the profile, and a DM pushed through the socket
+if [ -n "$ARIGL" ] && [ -x "$ARIGL" ]; then
+  "$ARIGL" snapshot --terminal --frames 80 --width 100 --height 70 --net --net-allow "$base4" \
+    --credential-store "$work/host-store/credentials" "$root/tests/host.ari" --instance "$base4" \
+    >"$out/arigl-host.txt" 2>&1
+  check "arigl snapshot --terminal: the same host, its views on the one session" "$out/arigl-host.txt" \
+    "The host's own view: hubs, say." "session: in ada" "routed: feed asked for user:2"
+fi
+if command -v tmux >/dev/null; then
+  for backend in ftxui tvision; do
+    stop
+    tmux -L "$sock" -f /dev/null new-session -d -s app -x 100 -y 50 \
+      "$(printf '%q ' env TERM=xterm-256color "$ARI" run --backend "$backend" --net-allow "$base4" \
+          --credential-store "$work/host-store/credentials" "$root/tests/host.ari" --instance "$base4"); sleep 60"
+    STEP_SECONDS=15 step "tests/host.ari running ($backend): routed, and a DM through the socket" \
+      "routed: feed asked for user:2" "live: on" "newest: dm Through the socket"
+    stop
+  done
+fi
 "$ARI" snapshot --width 100 --height 40 --net-allow "$base4" "$root/tests/host.ari" --instance "$base4" \
   >"$out/snap-host-out.txt" 2>&1
 check "... with no session kept, each view says it isn't signed in" "$out/snap-host-out.txt" \
