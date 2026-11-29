@@ -418,7 +418,7 @@ signs in with the code from the real email. It also checks:
   the txwtf has atx-crypto-club/txwtf#324; an older one refuses it, and that step is skipped).
 
 ```bash
-# once, from a txwtf checkout (atx-crypto-club/txwtf):
+# once, from a txwtf checkout (cy-pca/txwtf):
 cvcpkg install-deps recipes/txwtf-cp312 --prefix ~/txwtf-prefix --fallback-to-source
 cvcpkg build txwtf-client-cp312 --no-deps --prefix ~/txwtf-prefix
 cvcpkg build txwtf-cp312 --no-deps --prefix ~/txwtf-prefix
