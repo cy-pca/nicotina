@@ -327,6 +327,26 @@ check "... every view's requests carry the one session: ada's" "$out/host-served
   "valid ada GET /user/profile/2"
 check_not "... and none signed in again, or asked without it" "$out/host-served.txt" \
   "POST /user/login" "invalid" "none None GET /user/" "none None GET /social/timeline/home"
+# the same host in arigl (as text: arigl snapshot --terminal), and running, in tmux, in both of ari's
+# terminal backends: the feed's nav.open routed to the profile, and a DM pushed through the socket
+if [ -n "$ARIGL" ] && [ -x "$ARIGL" ]; then
+  "$ARIGL" snapshot --terminal --frames 80 --width 100 --height 70 --net --net-allow "$base4" \
+    --credential-store "$work/host-store/credentials" "$root/tests/host.ari" --instance "$base4" \
+    >"$out/arigl-host.txt" 2>&1
+  check "arigl snapshot --terminal: the same host, its views on the one session" "$out/arigl-host.txt" \
+    "The host's own view: hubs, say." "session: in ada" "routed: feed asked for user:2"
+fi
+if command -v tmux >/dev/null; then
+  for backend in ftxui tvision; do
+    stop
+    tmux -L "$sock" -f /dev/null new-session -d -s app -x 100 -y 50 \
+      "$(printf '%q ' env TERM=xterm-256color "$ARI" run --backend "$backend" --net-allow "$base4" \
+          --credential-store "$work/host-store/credentials" "$root/tests/host.ari" --instance "$base4"); sleep 60"
+    STEP_SECONDS=15 step "tests/host.ari running ($backend): routed, and a DM through the socket" \
+      "routed: feed asked for user:2" "live: on" "newest: dm Through the socket"
+    stop
+  done
+fi
 "$ARI" snapshot --width 100 --height 40 --net-allow "$base4" "$root/tests/host.ari" --instance "$base4" \
   >"$out/snap-host-out.txt" 2>&1
 check "... with no session kept, each view says it isn't signed in" "$out/snap-host-out.txt" \
