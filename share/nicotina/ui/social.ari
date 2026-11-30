@@ -455,14 +455,6 @@ functions: |
   ;; txwtf's snippet is its text HTML-escaped, the match marked: one plain line of it.
   (defun snippet-of (h n) (clip (one-line (unescape (text (opt h "snippet" "")))) n))
   (defun n-of (n one many) (str-concat (text n) " " (if (= n 1) one many)))
-  ;; Where a click on a group is its own (outside a terminal) the card is the click; else a
-  ;; button beside it.
-  ;; Text before a button on one line: padded to its column in a terminal, as it is
-  ;; elsewhere (a phone's narrow window would push the button out of reach).
-  (defun col-pad (s n) (if (and (cap "clicks") (not (cap "term"))) s (pad s n)))
-  (defun click-flags ()
-    (dict "v_click" (flag (and (cap "clicks") (not (cap "term"))))
-          "v_btns" (flag (not (and (cap "clicks") (not (cap "term")))))))
   ;; GET /user/profile/ID, or the copy kept (cache.user.ID, POSTTTL seconds): the profile, or
   ;; nil.
   (defun fetch-user (id)

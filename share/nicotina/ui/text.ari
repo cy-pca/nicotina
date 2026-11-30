@@ -1,0 +1,158 @@
+# ui/text.ari — no widgets: how nicotina lays text out in its views, for every view and the
+# components that show one (components/dm.ari imports it alone): a line clipped to one row, a
+# paragraph wrapped, a handle, a header, a column padded, a date as people read it, a post's or a
+# message's :emoji: (the site's own, site-emoji), what the host can draw (cap, flag, click-flags).
+
+meta:
+  name: nicotina text
+  min_libcvc: 4.0.9
+
+functions: |
+  ;; The instance's custom emoji (GET /social/emojis), name to picture, asked once a sign-in
+  ;; and kept as JSON in app.site_emoji: an encrypted message has no content_html to read
+  ;; them from, so its :name:s are looked up here.
+  (defun site-emoji ()
+    (begin
+      (if (= (sget "app.site_emoji") "")
+        (begin
+          ;; pages of 100, at most five: plain sets, so the loop's own counters are what change
+          (set m (dict))
+          (set ids (dict))
+          (set off 0)
+          (set pages 0)
+          (set more true)
+          (while (and more (< pages 5))
+            (set pages (+ pages 1))
+            (set r (get-query "/social/emojis" (dict "limit" "100" "offset" (text off))))
+            (set b (if (ok? r) (reply-json r) (dict)))
+            (set es (opt b "emojis" (list)))
+            (if (!= (type-of es) "list") (set es (list)))
+            (for e es
+              (let ((name (string.lower (string.replace (text (opt e "shortcode" (opt e "name" ""))) ":" "")))
+                    (url (picture-url (text (opt e "url" ""))))
+                    (ch (text (opt e "unicode" ""))))
+                (if (!= name "")
+                  (if (!= url "")
+                    (begin
+                      (set-attr m name url)
+                      ;; its picture as TX.WTF serves it, for the bar (nav-icons)
+                      (set-attr ids name (text (opt e "id" ""))))
+                    (if (!= ch "") (set-attr m name ch))))))
+            (set off (+ off (length es)))
+            (set more (and (> (length es) 0) (< off (int (opt b "total" 0))))))
+          (state-set "app.site_emoji_id" (json-encode ids))
+          (state-set "app.site_emoji" (json-encode m))))
+      (try (json-parse (state-get "app.site_emoji")) (catch (e) (dict)))))
+  ;; A post's emoji, from the content_html txwtf renders (render_emoji_html): a custom one is
+  ;;   <img class="custom-emoji" src="/social/emojis/12/image" alt=":gear:" ...>
+  ;; and a standard one <span class="emoji" title=":100:">💯</span>. A map of their names to
+  ;; the picture's URL or the character, for the text's emoji: (the host draws a picture in
+  ;; the line, or puts the character in place of the shortcode).
+  (defun attr (tag name) ;; the value of name="..." in a tag's text, or ""
+    (let ((parts (string.split tag (str-concat name "=\""))))
+      (if (> (length parts) 1) (car (string.split (nth parts 1) "\"")) "")))
+  (defun cap (k) (= (state-get (str-concat "session.caps." k)) "1"))
+  (defun emoji-of (html)
+    (let ((m (dict))
+          (h (text (if (= (type-of html) "nil") "" html))))
+      (begin
+        (for part (cdr (string.split h "<img class=\"custom-emoji\""))
+          (let ((name (shortcode (attr part "alt")))
+                (src (picture-url (attr part "src"))))
+            (if (and (!= name "") (!= src "")) (set-attr m (string.lower name) src))))
+        (for part (cdr (string.split h "<span class=\"emoji\""))
+          (let ((name (shortcode (attr part "title")))
+                (pieces (string.split part ">")))
+            (if (and (!= name "") (> (length pieces) 1))
+              (let ((ch (car (string.split (nth pieces 1) "<"))))
+                (if (!= ch "") (set-attr m (string.lower name) ch))))))
+        m)))
+  ;; The show/hide decisions, "1" or "" each, from the host's capabilities (app.*, set once
+  ;; by init) and the post: the views' visible_when read them.
+  (defun flag (b) (if b "1" ""))
+  ;; The full handle: @user@host. A brokered (federated) account's username already ends
+  ;; in its home instance (txwtf names it <user>@<home domain>), so it keeps that one.
+  (defun handle (u)
+    (str-concat "@" u (if (string.contains u "@") "" (str-concat "@" (state-get "session.host")))))
+  ;; The card's first row: the handle, then as much of the display name as fits.
+  (defun header (h name)
+    (let ((room (- (CARD) (string.length h) 2)))
+      (if (or (= name "") (< room 4)) (clip h (CARD)) (str-concat h "  " (clip name room)))))
+  ;; Text as txwtf stores it is plain, or the rich editor's HTML (a tag in it, as txwtf
+  ;; tells them apart). One line of it: the tags out, the common entities decoded, every run
+  ;; of white space one space.
+  (defun one-line (s)
+    (begin
+      (set s (text s))
+      (if (string.contains s "<")
+        (begin
+          (set out "")
+          (set in-tag nil)
+          (set i 0)
+          (while (< i (string.length s))
+            (set c (string.char-at s i))
+            (if in-tag
+              (if (= c ">") (set in-tag nil))
+              (if (= c "<") (begin (set in-tag true) (set out (str-concat out " ")))
+                (set out (str-concat out c))))
+            (set i (+ i 1)))
+          (set s out)))
+      (for e (list (list "&nbsp;" " ") (list "&lt;" "<") (list "&gt;" ">")
+                   (list "&quot;" "\"") (list "&#39;" "'") (list "&amp;" "&"))
+        (set s (string.replace s (car e) (car (cdr e)))))
+      (set s (string.replace (string.replace (string.replace s "\r" " ") "\n" " ") "\t" " "))
+      (while (string.contains s "  ") (set s (string.replace s "  " " ")))
+      ;; a tag between a word and its punctuation left a space before it (a colon only where
+      ;; a space follows it: " :smile:" is an emoji's shortcode, kept apart from the word)
+      (for p (list "." "," ";" "!" "?")
+        (set s (string.replace s (str-concat " " p) p)))
+      (set s (string.replace s " : " ": "))
+      (string.trim s)))
+  (defun pad (s n) ;; s cut or filled with spaces to exactly n columns
+    (begin
+      (set s (clip s n))
+      (while (< (string.length s) n) (set s (str-concat s " ")))
+      s))
+  ;; A picture's URL as a request names it: txwtf gives /uploads/... and /static/... from
+  ;; the instance's origin, or a whole URL; "" for none.
+  (defun picture-url (u)
+    (begin
+      (set u (text (if (= (type-of u) "nil") "" u)))
+      (if (or (string.starts-with u "https://") (string.starts-with u "http://")) u
+        (if (string.starts-with u "/") (str-concat (state-get "session.origin") u) ""))))
+  (defun posted-at (iso) ;; 2026-10-30T22:40:00 -> 2026-10-30 22:40 (txwtf's time, UTC)
+    (let ((stamp (text iso)))
+      (if (>= (string.length stamp) 16)
+        (str-concat (string.substring stamp 0 10) " " (string.substring stamp 11 5))
+        stamp)))
+  (defun shortcode (s) ;; ":gear:" -> "gear", else ""
+    (if (and (> (string.length s) 2) (string.starts-with s ":") (string.ends-with s ":"))
+      (string.substring s 1 (- (string.length s) 2))
+      ""))
+  ;; s's words in lines of at most n columns; a longer word is cut.
+  (defun wrap (s n)
+    (begin
+      (set lines (list))
+      (set line "")
+      (for w (string.split s " ")
+        (if (!= w "")
+          (begin
+            (while (> (string.length w) n)
+              (if (!= line "") (begin (set lines (append lines line)) (set line "")))
+              (set lines (append lines (string.substring w 0 n)))
+              (set w (string.substring w n (string.length w))))
+            (if (= line "")
+              (set line w)
+              (if (<= (+ (string.length line) 1 (string.length w)) n)
+                (set line (str-concat line " " w))
+                (begin (set lines (append lines line)) (set line w)))))))
+      (if (!= line "") (set lines (append lines line)))
+      lines))
+  (defun click-flags ()
+    (dict "v_click" (flag (and (cap "clicks") (not (cap "term"))))
+          "v_btns" (flag (not (and (cap "clicks") (not (cap "term")))))))
+  ;; Where a click on a group is its own (outside a terminal) the card is the click; else a
+  ;; button beside it.
+  ;; Text before a button on one line: padded to its column in a terminal, as it is
+  ;; elsewhere (a phone's narrow window would push the button out of reach).
+  (defun col-pad (s n) (if (and (cap "clicks") (not (cap "term"))) s (pad s n)))

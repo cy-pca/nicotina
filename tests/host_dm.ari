@@ -1,0 +1,57 @@
+# tests/host_dm.ari — a host that mounts nicotina's session, sign-in and DMs and nothing else of
+# nicotina's (docs/COMPONENTS.md 2.1), as the sublevels app mounts them for its signed-in users:
+# no view library, no controller, no ui/app.ari. tests/run.sh checks that it loads with no warning
+# where the host keeps keys (--e2ee-store), and with no other than the e2ee-* verbs' optional
+# requirements where it doesn't; and two of these hosts, ada's and grace's, make a plaintext DM
+# round trip through the stub. --goto opens a conversation (ui.goto, ui.cmd goto) once it's in.
+#
+#   ari snapshot --net-allow BASE --credential-store STORE tests/host_dm.ari --instance BASE [--goto dm:900]
+
+meta:
+  name: nicotina DMs test host
+  min_libcvc: 4.0.9
+
+requires: [net, net.auth]
+
+import:
+  - ../share/nicotina/components/api.ari     # nic-sget
+
+args:
+  instance: {type: string, required: true, help: The TX.WTF site}
+  goto: {type: string, default: "", help: "A view to open once in: dm:ID, or dms"}
+
+init: |
+  (state-set "sites.one.instance" (state-get "args.instance"))
+  (state-set "sessions.one.slot" 0)
+  (state-set "ui.one_dm.screen" "")
+  (state-set "test.went" "")
+  (state-set "sessions.one.cmd" "resume")
+
+on_tick: |
+  (if (and (!= (nic-sget "args.goto") "") (= (nic-sget "ui.one_dm.screen") "dms") (= (nic-sget "test.went") ""))
+    (begin
+      (state-set "test.went" "1")
+      (state-set "ui.one_dm.goto" (nic-sget "args.goto"))
+      (state-set "ui.one_dm.cmd" "goto")))
+
+windows:
+  - load: ../share/nicotina/components/session.ari
+    as: one
+    link:
+      session: {to: sessions.one, mode: rw}
+      args: {to: sites.one, mode: ro}
+  - window: The host
+    id: host
+    pos: [0, 1]
+    children:
+      - text: "The host's own view: a hub, say."
+      - load: ../share/nicotina/components/signin.ari
+        as: one_signin
+        link:
+          session: {to: sessions.one, mode: rw}
+      - separator
+      - load: ../share/nicotina/components/dm.ari
+        as: one_dm
+        link:
+          session: {to: sessions.one, mode: rw}
+          ui: {to: ui.one_dm, mode: rw}

@@ -81,6 +81,7 @@ import:
   - components/api.ari       # nic-...: TX.WTF requests with a session, which a host may use too
   - components/session.ari   # its functions (ses-...): this copy's commands do the session's work
   - ui/api.ari               # the controller's requests and helpers; each ui/ file has its views' own
+  - ui/text.ari             # text and layout helpers every view uses
   - ui/card.ari
   - ui/signin.ari
   - ui/app.ari
