@@ -118,6 +118,8 @@ functions: |
       (if (nic-ok? r)
         (begin
           (state-set-tree "session.me" (nic-account-of "session" (nic-json r)))
+          ;; where each conversation is, before any view looks: what comes after is new
+          (if (!= (nic-sget "session.news.dm_primed") "1") (try (ses-dms) (catch (e) nil)))
           (ses-state "in" ""))
         (if (or (= (nic-status r) 401) (= (nic-status r) 403)
                 (and (= (nic-status r) 0) (string.contains (get-attr r "error") "no credential")))
