@@ -480,6 +480,9 @@ without one, while in, and keeps it for every view and the host:
   that posts (nicotina: `ui.polls`) takes the items after the last it took (`ui.news_seq`), with the
   click programs it always had. The conversation it shows takes a new message at once instead, and
   reads it. A host with no nicotina copy reads the same queue for its own bell, or its own list.
+- Its first look at the conversations is where each one is, and makes nothing new. It comes before
+  `session.state` is `in`, so before any view's own first look: a message that comes after that
+  view's list was read is new, never taken as where its conversation already was.
 - A program reads the queue with `json-parse`: a subtree, read back by a program, is nothing, so
   state keeps lists as trees for binds (`dm.rows`) and as JSON for programs (`news.items`).
 - The views' own refresh after something they did (the unread count after the Alerts view, say)

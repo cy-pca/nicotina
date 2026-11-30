@@ -305,10 +305,12 @@ host_store() { # host_store PATH BASE USER...: the site's own credential name (s
   mkdir -p "$(dirname "$path")" && chmod 700 "$(dirname "$path")"
   (umask 077 && for u in "$@"; do printf '%s %s %s\n' "${n//:/-}" "$b" "$(token "$u")"; done >>"$path")
 }
-# who the stub at log FILE served signed in, as "user path" lines, and what it was asked
+# who the stub at log FILE served signed in, as "user path" lines, and what it was asked (its
+# requests: not the lines on a live socket's end, {"ws": ...})
 served() { python3 -I -c 'import json,sys
 for l in open(sys.argv[1]):
-    d=json.loads(l); print(d["authorization"], d["user"], d["method"], d["path"].split("?")[0])' "$1"; }
+    d=json.loads(l)
+    if "method" in d: print(d["authorization"], d["user"], d["method"], d["path"].split("?")[0])' "$1"; }
 host_stub 4 ada
 base4="http://127.0.0.1:$(cat "$work/port4" 2>/dev/null)"
 host_store "$work/host-store/credentials" "$base4" ada
