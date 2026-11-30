@@ -1,0 +1,40 @@
+# tests/host_signin.ari — a host that mounts nicotina's sign-in and nothing else of nicotina's: the
+# session (components/session.ari) and the sign-in (components/signin.ari), with no view, no
+# controller and no ui/app.ari around them, as the sublevels app mounts them. tests/run.sh checks
+# that it loads with no warning (no host verb it lacks is asked for), shows the form, signs in once,
+# and says who is signed in, with Sign out.
+#
+#   ari run --net-allow BASE tests/host_signin.ari --instance BASE
+
+meta:
+  name: nicotina sign-in test host
+  min_libcvc: 4.0.9
+
+requires: [net, net.auth]
+
+args:
+  instance: {type: string, required: true, help: The TX.WTF site}
+
+init: |
+  (state-set "sites.one.instance" (state-get "args.instance"))
+  (state-set "sessions.one.slot" 0)
+  (state-set "sessions.one.cmd" "resume")
+
+windows:
+  - load: ../share/nicotina/components/session.ari
+    as: one
+    link:
+      session: {to: sessions.one, mode: rw}
+      args: {to: sites.one, mode: ro}
+  - window: The host
+    id: host
+    pos: [0, 1]
+    children:
+      - text: "The host's own view: a hub, say."
+      - text: "session"
+        bind: sessions.one.state
+      - separator
+      - load: ../share/nicotina/components/signin.ari
+        as: one_signin
+        link:
+          session: {to: sessions.one, mode: rw}
