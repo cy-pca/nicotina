@@ -269,41 +269,6 @@ functions: |
                   (send-authed "POST" (str-concat "/social/dm/conversations/" (text id) "/read") (dict))
                   (dm-read (text id) (text (opt c "last_message_at" "")))
                   true))))))))
-  ;; What the session found new (components/session.ari: session.news.items after ui.news_seq):
-  ;; each item into the host's feed, where this copy posts to it (ui.polls), and the counts. A
-  ;; new message in the conversation shown is shown at once, and read, instead.
-  (defun news-take ()
-    (let ((seq (int (if (= (sget "session.news.seq") "") 0 (sget "session.news.seq"))))
-          (items (try (json-parse (sget "session.news.items")) (catch (e) (list)))))
-      (begin
-        (set seen (int (if (= (sget "ui.news_seq") "") 0 (sget "ui.news_seq"))))
-        (if (> seen seq) (set seen 0))
-        (if (= (type-of items) "list")
-          (for it items (if (> (int (opt it "seq" 0)) seen) (news-item it))))
-        (state-set "ui.news_seq" (text seq))
-        (if (= (state-get "ui.screen") "dms") (load-dms))
-        (let ((n (int (if (= (sget "session.alerts.count") "") 0 (sget "session.alerts.count")))))
-          (begin
-            (state-set "alerts.badge" (if (> n 0) (str-concat " " (text n) " new") ""))
-            (state-set "alerts.badge_n" (if (> n 0) (str-concat " " (text n)) ""))
-            (if (= n 0) (alerts-read)))))))
-  (defun news-item (it)
-    (if (= (opt it "kind" "") "alert")
-      (if (and (= (sget "ui.polls") "1") (feed?))
-        (id-add "bell.alert_ids"
-          (notify (clip (one-line (opt it "text" "Something new.")) 80) "info" (alert-program it))))
-      (let ((id (text (opt it "conversation" ""))) (enc (= (opt it "encrypted" "") "1")))
-        (if (and (= (state-get "ui.screen") "dm") (= (sget "dm.conv.id") id))
-          (begin (if (load-dm id) (new-view)) (dm-read id ""))
-          (if (and (= (sget "ui.polls") "1") (feed?))
-            (id-add (str-concat "dm.feed." id)
-              (notify (str-concat "Message from "
-                                  (get-attr (dm-who (opt it "sender_id" "")) "handle")
-                                  (if enc ", end-to-end encrypted"
-                                    (str-concat ": " (clip (one-line (opt it "text" "")) 60))))
-                      "info"
-                      (str-concat "(begin (state-set \"dm.want\" \"" id
-                                  "\") (state-set \"ui.cmd\" \"dm-open\"))"))))))))
   (defun dm-unread? (id)
     (> (length (collections.filter (id-list "session.dm.unread") (lambda (x) (= x id)))) 0))
   ;; The tray's mail icon: how many conversations are unread, "" for none.

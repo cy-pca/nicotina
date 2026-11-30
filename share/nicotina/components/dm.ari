@@ -1,19 +1,23 @@
-# components/dm.ari — your direct messages: the conversations, one conversation, plaintext and end-to-end encrypted where the host keeps keys (--e2ee-store), and the key controls (docs/COMPONENTS.md 2, 3). A view of
-# one site's session, drawn where its load: stands, beside the host's own views:
+# components/dm.ari — your direct messages (docs/COMPONENTS.md 2, 3): the conversations, one
+# conversation, plaintext and end-to-end encrypted where the host keeps keys (--e2ee-store), and the
+# key controls, drawn where its load: stands, beside the host's own views:
 #
 #   - load: cvc://components/nicotina/dm.ari         # or its path
 #     as: tx_wtf_dm
 #     link:
 #       session: {to: sessions.tx_wtf, mode: rw}   # components/session.ari's, mounted outside tabs
-#       nav: {to: nav.tx_wtf, mode: rw}            # optional: what it asks the host to open (nav.open)
-#       ui: {to: ui.tx_wtf_dm, mode: rw}               # optional: its view state, and ui.cmd
+#       ui: {to: ui.tx_wtf_dm, mode: rw}           # optional: its view state, and ui.cmd
 #
-# It waits for the session to be in, then opens dms. Until then it says so, with Sign in
-# (nav.open: signin). A view it doesn't show (a post's author's profile, say) is asked of the host:
-# nav.open, in --start's words (user:ID, post:ID, dm:ID, tag:NAME ...); the host opens one of its
-# views with ui.goto and ui.cmd goto.
+# Self-contained: it imports only its own views (ui/dm.ari), the text helpers (ui/text.ari), the
+# sign-in's session functions (ui/signin.ari), the request helpers and the session, never nicotina's
+# controller or its other views. It runs a small controller of its own. It waits for the session to
+# be in, then shows the conversations; a new message (the session's news, session.news.items) in
+# the conversation shown is shown at once, and read. A host opens one with ui.goto "dm:ID" (or
+# "dms") and ui.cmd goto.
 #
-# It doesn't poll for new messages yet (nicotina does): Refresh asks again.
+# The e2ee-* verbs are the host's, with --e2ee-store. They are optional here: without them an
+# encrypted conversation stays locked and says why, plaintext ones work, and a host's ari check
+# names each verb as an optional requirement this host lacks, nothing more.
 
 meta:
   name: TX.WTF messages
@@ -24,18 +28,128 @@ requires:
   - net.auth
   - json-parse
   - state-set-tree
+  - {name: e2ee-seal, optional: true}
+  - {name: e2ee-open, optional: true}
+  - {name: e2ee-status, optional: true}
+  - {name: e2ee-identity, optional: true}
+  - {name: e2ee-create, optional: true}
+  - {name: e2ee-prekeys, optional: true}
+  - {name: "e2ee-session?", optional: true}
+  - {name: e2ee-sent, optional: true}
+  - {name: e2ee-backup, optional: true}
+  - {name: e2ee-restore, optional: true}
+  - {name: e2ee-forget, optional: true}
 
 import:
-  - ../ui/views.ari
+  - ../site.ari              # site-base, site-url, site-label, site-cred ...
+  - api.ari                  # nic-...
+  - session.ari              # ses-...: the session's work
+  - ../ui/api.ari            # say, fail, send-authed, get-query, opt ...
+  - ../ui/text.ari           # one-line, wrap, header, posted-at, emoji-of ...
+  - ../ui/signin.ari         # session-changed, session-over, use-site; the status line
+  - ../ui/dm.ari             # the views, and load-dms, load-dm, dm-send, the keys' functions
 
-init: (nic-init-view "dm" "dms" "dms dm")
-on_tick: (nic-tick)
+functions: |
+  ;; Signed in (ui/signin.ari's session-changed calls it): the conversations.
+  (defun on-signed-in () (dm-list))
+  (defun dm-list ()
+    (begin
+      (say "Loading your messages...")
+      (if (load-dms) (begin (state-set "ui.screen" "dms") (say "") true) nil)))
+  (defun dm-show (id)
+    (begin
+      (say "Opening the conversation...")
+      (if (load-dm id) (begin (state-set "ui.screen" "dm") (say "") true) nil)))
+  ;; The views' state, for the site the session names.
+  (defun dm-init ()
+    (begin
+      (use-site (if (!= (sget "session.site") "") (sget "session.site") (sget "args.instance")))
+      (state-set-tree "dm" (dict "rows" (list) "head" "" "e2ee" "" "keys_line" "" "keys_note" ""
+                                 "pass" "" "want" "" "lines" (list) "draft" "" "send" ""
+                                 "conv" (dict "id" "" "title" "" "sub" "" "note" "" "can_send" ""
+                                              "can_encrypt" "" "encrypted" "")
+                                 "unread" "" "seen" (dict) "feed" (dict)))
+      (state-set "ui.polls" "")
+      (state-set "ui.busy" "")
+      (state-set "ui.msg" "")
+      (state-set "ui.err" "")
+      (state-set "ui.cmd" "")
+      (state-set "ui.news_seq" (sget "session.news.seq"))
+      (state-set "ui.screen" "signin")))
+  ;; What the session found new: a message in the conversation shown, shown and read; the list
+  ;; again while it shows.
+  (defun dm-news ()
+    (let ((items (try (json-parse (sget "session.news.items")) (catch (e) (list))))
+          (seen (int (if (= (sget "ui.news_seq") "") 0 (sget "ui.news_seq")))))
+      (begin
+        (if (= (type-of items) "list")
+          (for it items
+            (if (and (> (int (opt it "seq" 0)) seen) (= (opt it "kind" "") "dm")
+                     (= (sget "ui.screen") "dm") (= (sget "dm.conv.id") (text (opt it "conversation" ""))))
+              (begin (load-dm (sget "dm.conv.id")) (dm-read (sget "dm.conv.id") "")))))
+        (state-set "ui.news_seq" (sget "session.news.seq"))
+        (if (= (sget "ui.screen") "dms") (load-dms)))))
+  (defun dm-cmd (cmd)
+    (begin
+      (if (= cmd "session") (session-changed))
+      (if (= cmd "news") (dm-news))
+      (if (= cmd "dms") (dm-list))
+      (if (= cmd "dm-open") (dm-show (sget "dm.want")))
+      (if (= cmd "goto")
+        (let ((g (sget "ui.goto")))
+          (if (string.starts-with g "dm:") (dm-show (string.substring g 3 (string.length g))) (dm-list))))
+      (if (= cmd "refresh")
+        (if (= (sget "ui.screen") "dm") (dm-show (sget "dm.conv.id")) (dm-list)))
+      (if (= cmd "dm-send")
+        (let ((txt (string.trim (sget "dm.send"))))
+          (if (= txt "") (say "Write something first.")
+            (if (dm-send txt)
+              (begin
+                (state-set "dm.draft" "")
+                (load-dm (sget "dm.conv.id"))
+                (say "Sent."))))))
+      (if (= cmd "dm-encrypt")
+        (if (not (e2ee-here)) (fail (clip (e2ee-why) 60))
+          (let ((keys (e2ee-keys)))
+            (if (= keys "elsewhere") (fail "Your keys are on another device: restore them first.")
+              (if (= keys "ok")
+                (let ((r (send-authed "POST" (str-concat "/e2ee/dm/conversations/" (sget "dm.conv.id") "/encrypt") nil)))
+                  (if (ok? r)
+                    (begin (load-dm (sget "dm.conv.id")) (say "This conversation is end-to-end encrypted now."))
+                    (act-failed r "encrypt it"))))))))
+      (if (= cmd "dm-backup") (if (e2ee-here) (dm-backup) (fail (clip (e2ee-why) 60))))
+      (if (= cmd "dm-restore") (if (e2ee-here) (dm-restore) (fail (clip (e2ee-why) 60))))
+      (if (= cmd "dm-new-keys") (if (e2ee-here) (dm-new-keys) (fail (clip (e2ee-why) 60))))))
+  ;; One frame: the session's changes, what's new, then the command on ui.cmd, if any.
+  (defun dm-tick ()
+    (begin
+      (if (and (= (sget "ui.cmd") "") (!= (sget "ui.busy") "1") (!= (sget "session.busy") "1")
+               (!= (sget "session.gen") (sget "ui.session_gen")))
+        (begin (state-set "ui.session_gen" (sget "session.gen")) (state-set "ui.cmd" "session")))
+      (if (and (= (sget "ui.cmd") "") (!= (sget "ui.busy") "1")
+               (!= (sget "session.news.seq") (sget "ui.news_seq")) (not (signin-screen?)))
+        (state-set "ui.cmd" "news"))
+      (if (and (!= (sget "ui.cmd") "") (!= (sget "ui.busy") "1"))
+        (begin
+          (set cmd (sget "ui.cmd"))
+          (state-set "ui.cmd" "")
+          (if (!= cmd "news") (state-set "ui.busy" "1"))
+          (try (dm-cmd cmd)
+            (catch (e)
+              (fail (str-concat "Something went wrong: "
+                                (try (text (get-attr e "message")) (catch (e2) "no details"))))))
+          (state-set "ui.busy" "")))))
+
+init: (dm-init)
+on_tick: (dm-tick)
 
 root:
   - type: group
     id: tx_wtf_dm
     children:
-      - include: component_out
+      - text: ""
+        bind: '(string.join (list (if (= (state-get "session.state") "boot") "Connecting to" "Not signed in to") (state-get "session.host")) " ")'
+        visible_when: (or (= (state-get "ui.screen") "signin") (= (state-get "ui.screen") "2fa") (= (state-get "ui.screen") "register"))
       - include: status_line
       - type: group
         id: v_dms

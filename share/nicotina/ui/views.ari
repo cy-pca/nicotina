@@ -11,6 +11,7 @@ import:
   - ../components/api.ari    # nic-...
   - ../components/session.ari  # ses-...
   - api.ari
+  - text.ari
   - card.ari
   - signin.ari
   - app.ari

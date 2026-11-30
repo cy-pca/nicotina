@@ -237,7 +237,8 @@ check "ari check with --net-allow: it loads" "$out/check-net.txt" "exit 0"
 # schema` (and refuses validate's flags before the command), and one built without
 # json-schema-validator says so (exit 4): both skip.
 docs=("$root"/share/nicotina/*.ari "$root"/share/nicotina/ui/*.ari "$root"/share/nicotina/components/*.ari
-      "$root"/tests/host.ari "$root"/tests/host_two.ari "$root"/tests/host_signin.ari "$root"/tests/events_test.ari)
+      "$root"/tests/host.ari "$root"/tests/host_two.ari "$root"/tests/host_signin.ari "$root"/tests/events_test.ari
+      "$root"/tests/host_dm.ari)
 if ! "$ARI" schema >/dev/null 2>&1; then
   skip "ari validate (this ari has none: libcvc 4.0.7, transfix/libcvc#1464)"
 else
@@ -429,6 +430,64 @@ if command -v tmux >/dev/null; then
   else fail "... one /user/login" "$out/stub9.log"; fi
 fi
 kill "$stub9_pid" 2>/dev/null
+# The DMs alone (tests/host_dm.ari; docs/COMPONENTS.md 2.1): a host that mounts nicotina's session,
+# sign-in and DMs and nothing else of nicotina's, as the sublevels app mounts them for its signed-in
+# users. ari check: no warning with --e2ee-store, and none but the e2ee-* verbs' optional
+# requirements without it. Then a round trip between two such hosts on one stub, ada's and
+# grace's, in tmux: ada writes in conversation 900, grace's host shows it and she answers, and
+# ada's host shows the answer.
+host_stub 11 ada
+mkdir -p "$work/dm-keys" && chmod 700 "$work/dm-keys"
+base11="http://127.0.0.1:$(cat "$work/port11" 2>/dev/null)"
+"$ARI" check --net-allow "$base11" --e2ee-store "$work/dm-keys/e2ee" "$root/tests/host_dm.ari" \
+  --instance "$base11" >"$out/check-host-dm-keys.txt" 2>&1
+echo "exit $?" >>"$out/check-host-dm-keys.txt"
+check "the DMs mounted alone (session, sign-in, DMs) load with no warning where the host keeps keys" \
+  "$out/check-host-dm-keys.txt" "exit 0"
+check_not "... none at all" "$out/check-host-dm-keys.txt" "warning"
+"$ARI" check --net-allow "$base11" "$root/tests/host_dm.ari" --instance "$base11" \
+  >"$out/check-host-dm.txt" 2>&1
+echo "exit $?" >>"$out/check-host-dm.txt"
+grep "warning" "$out/check-host-dm.txt" | grep -v "optional requirement e2ee-" >"$out/check-host-dm-other.txt"
+check "... where it keeps none, it loads" "$out/check-host-dm.txt" "exit 0" \
+  "optional requirement e2ee-seal"
+check_not "... warning of nothing but the e2ee-* verbs it lacks" "$out/check-host-dm-other.txt" "warning"
+if command -v tmux >/dev/null; then
+  kill "$stub11_pid" 2>/dev/null
+  # ada's and grace's sessions, both live at one stub
+  python3 -I -B "$here/stub_txwtf.py" --port 0 --port-file "$work/port13" --log "$out/stub13.log" \
+    --signed-in ada --signed-in grace 2>"$out/stub13.stderr" &
+  stub13_pid=$!
+  for _ in $(seq 100); do [ -s "$work/port13" ] && break; sleep 0.05; done
+  base13="http://127.0.0.1:$(cat "$work/port13" 2>/dev/null)"
+  host_store "$work/dm-ada/credentials" "$base13" ada
+  host_store "$work/dm-grace/credentials" "$base13" grace
+  dm_host() { # dm_host USER: the DMs host as USER, at conversation 900, in a tmux pane
+    stop
+    tmux -L "$sock" -f /dev/null new-session -d -s app -x 90 -y 30 \
+      "$(printf '%q ' env TERM=xterm-256color "$ARI" run --net-allow "$base13" \
+          --credential-store "$work/dm-$1/credentials" "$root/tests/host_dm.ari" \
+          --instance "$base13" --goto dm:900); sleep 60"
+  }
+  dm_host ada
+  step "DMs alone, ada's host: the conversation" "Lunch on Thursday?" "Message: ["
+  type_text "From ada's host, Grace."
+  keys Enter
+  step "DMs alone, ada's host: sent" "Sent." "  From ada's host, Grace."
+  dm_host grace
+  step "DMs alone, grace's host: ada's message" "  From ada's host, Grace." "Message: ["
+  type_text "Got it, Ada, from mine."
+  keys Enter
+  step "DMs alone, grace's host: her answer sent" "Sent." "  Got it, Ada, from mine."
+  stop
+  "$ARI" snapshot --width 90 --height 30 --net-allow "$base13" --credential-store "$work/dm-ada/credentials" \
+    "$root/tests/host_dm.ari" --instance "$base13" --goto dm:900 >"$out/snap-host-dm-back.txt" 2>&1
+  check "DMs alone, ada's host again: grace's answer" "$out/snap-host-dm-back.txt" \
+    "  From ada's host, Grace." "  Got it, Ada, from mine."
+  kill "$stub13_pid" 2>/dev/null
+else
+  kill "$stub11_pid" 2>/dev/null
+fi
 # Live updates (docs/COMPONENTS.md 3.9), in the terminal, against a stub of its own: signed in, the
 # session opens /ws/events with a single-use ticket and the bar's live icon shows no badge. A DM
 # pushed through the socket shows in the tray at once, not at the next 30 s (the bell: its
