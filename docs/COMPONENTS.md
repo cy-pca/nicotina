@@ -123,6 +123,16 @@ root:                        # what's drawn where the load: stands
   (below).
 - **The views it doesn't show** (a post's author's profile, from the feed) are the host's: `go`
   writes `nav.open` in `--start`'s words (3.4).
+- **The sign-in and the session stand alone** (N5a). `components/session.ari` and
+  `components/signin.ari` import only the sign-in forms (`ui/signin.ari`), the request helpers
+  (`ui/api.ari`, `components/api.ari`) and `site.ari`: no view, no controller, no `ui/app.ari`. So a
+  host that mounts just those two gets no warning and is asked for no host verb it lacks (the
+  `e2ee-*` verbs, which a host has only with `--e2ee-store`). The sign-in runs a small controller
+  of its own over the forms' commands (`signin-cmd`, which nicotina's controller runs too). What
+  follows a sign-in is a hook, `on-signed-in`: nicotina's loads its views, the component's shows
+  who is signed in. A sign-out clears the host's notification feed only where nicotina posted to
+  it (`ui.polls`). The view components (`profile`, `feed`, `dm`, `window`) still import every view
+  library (`ui/views.ari`).
 - **A host mounts a component with `load:`. It doesn't `import:` one.** An import would merge
   the component's units and functions, and its state keys, into the host's scope, so a host's
   `ui.*` and the component's would be one. `api` is the exception (3.2).
@@ -597,6 +607,7 @@ Each step is one pull request with tests. nicotina behaves the same at every ste
 | N4.3b | **What's new in the session** (3.10): `ses-news` finds the unread count, the new notifications and the conversations' new messages, into `session.alerts.count`, `session.dm.rows`, `.unread`, `.count` and the queue `session.news.items`; nicotina's poll goes, and it posts to the bell from the queue | run.sh as before (the tray, the bell, DMs, the live checks); `tests/host.ari` with no nicotina posting: live, the counts, a DM the stub pushes through the socket; the same host in `arigl snapshot --terminal`, and running in tmux in FTXUI and tvision |
 | N4.3c | `tests/e2ee.sh --two` (two sites' encrypted DMs from one store), on a host with the `e2ee-*` verbs | as listed |
 | N4b | **Guests** (3.7): `session.state: guest`, **Browse as a guest** on the sign-in form, the public routes for the feed, posts, replies, tags and search, and **Sign in to ...** in place of what needs an account | `ari snapshot` of the feed, a post and search as a guest in FTXUI and tvision: the stub sees no `Authorization` header on any request; Like reads **Sign in to like**, and opens the sign-in form; signing in from there keeps the post open |
+| N5a | **The sign-in and the session self-contained** (2.1), for the sublevels app (cy-pca/sublevels#74), which mounts them alone | `tests/host_signin.ari`, a host with only the session and the sign-in: `ari check` with no warning at all; the form signed out; with a kept session, who is signed in and Sign out; in tmux, signed in once (one `/user/login`) |
 | N5 | **The packages.** `recipes/nicotina-components/` and `recipes/nicotina/`, the shims, the README's install section. CI builds both from the checkout into a prefix and runs `tests/host.ari` there through `cvc://components/nicotina/...` with no `--component-path`. | that CI job, and run.sh against the installed `nicotina` |
 | N6 | **The pairing code** (3.5) in `signin`, where the host has `oidc.device` and the site has a nicotina client | the stub grows the device endpoints and `/user/login/oidc`. `ari snapshot` shows the code in FTXUI and tvision. A tmux run approves it at the stub and lands signed in. local.sh runs it against a local txwtf with the client registered. |
 | N7 | **Multi-device DMs** (4.1), once txwtf and libcvc have them: `dm` seals for every device of a conversation's people, and lists your own devices beside the key controls | the stub with two devices for one account: a message sent from one is read on both, and on a peer's two |

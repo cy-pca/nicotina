@@ -942,7 +942,6 @@ functions: |
       (for b (list "</p>" "<br>" "<br/>" "<br />") (set s (string.replace s b "\n")))
       (collections.filter (collections.map (string.split s "\n") one-line)
                           (lambda (p) (!= p "")))))
-  (defun nth-or (l k) (if (> (length l) k) (nth l k) ""))
   (defun posted-at (iso) ;; 2026-10-30T22:40:00 -> 2026-10-30 22:40 (txwtf's time, UTC)
     (let ((stamp (text iso)))
       (if (>= (string.length stamp) 16)

@@ -248,3 +248,11 @@ functions: |
   ;; sealed by the host and POSTed there. Where the host can't (no verbs, or its key store
   ;; would not open), an encrypted conversation stays locked and says why.
   (defun DMPAGE () 30)
+  ;; A refusal's detail: txwtf's string, or the first message of pydantic's list.
+  (defun detail-of (r)
+    (let ((d (opt (reply-json r) "detail" "")))
+      (if (is-string d) d
+        (if (= (type-of d) "list")
+          (if (> (length d) 0) (text (opt (nth d 0) "msg" "")) "")
+          ""))))
+  (defun nth-or (l k) (if (> (length l) k) (nth l k) ""))

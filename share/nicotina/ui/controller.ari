@@ -89,21 +89,6 @@ meta:
   min_libcvc: 4.0.9
 
 functions: |
-  ;; The site this copy signs in to (its base URL), and what follows from it: its host, its
-  ;; origin, the credential its session token is kept under, the Site combo's pick, and the
-  ;; windows' titles until GET /site/title answers. ui.site, ui.name (its host) and ui.title are
-  ;; the loader's to read: main.ari names each site's menu by its host, and opens no site twice.
-  (defun use-site (url)
-    (let ((b (site-base url)))
-      (begin
-        (site-use b)
-        (state-set "app.title" (site-host b))
-        (state-set "app.signin_title" (str-concat "Sign in to " (site-host b)))
-        (state-set "ui.site" b)
-        (state-set "ui.site_pick" (site-label b))
-        (state-set "ui.title" (site-host b))
-        (state-set "ui.name" (site-host b))
-        b)))
   ;; A copy's state, as it starts: its site, the views' keys, Back's stack, the first command.
   (defun nic-init ()
     (begin
@@ -274,75 +259,9 @@ functions: |
                   (resume)))
               ;; The sign-in form's Site combo (ui.site_pick, a label): the form signs in there now,
               ;; unless another copy is signed in there (one session a site).
-              (if (= cmd "site")
-                (let ((u (site-url (state-get "ui.site_pick"))))
-                  (if (!= u (base))
-                    (if (open-elsewhere u)
-                      (begin
-                        (state-set "ui.site_pick" (site-label (base)))
-                        (fail (clip (str-concat "Open in another window: " (site-host u)) 60)))
-                      (begin
-                        (use-site u)
-                        (to-signin "" nil)
-                        (ses-site-info)
-                        (site-titles))))))
-              ;; The sign-in form's Close, while another copy is open: this one goes, and main.ari
-              ;; reuses its place for the next site.
-              (if (= cmd "close")
-                (begin
-                  (state-set "login.password" "")
-                  (state-set "ui.msg" "")
-                  (state-set "ui.err" "")
-                  (state-set "ui.screen" "closed")))
-              (if (= cmd "login")
-                (let ((u (string.trim (state-get "login.username")))
-                      (p (state-get "login.password")))
-                  (begin
-                    (state-set "login.password" "")
-                    (if (or (= u "") (= p ""))
-                      (fail "Enter your username and password.")
-                      (log-in u p)))))
-              ;; A new account: the form (the sign-in form's Create an account), back to the sign-in
-              ;; form, and Create account: POST /user/register, then signed in to it, at Settings,
-              ;; where its email address is verified. The passwords leave state as they are sent.
-              (if (= cmd "signup") (signup-form))
-              (if (= cmd "signup-back")
-                (begin
-                  (state-set "reg.password" "")
-                  (state-set "reg.password2" "")
-                  (to-signin "" nil)))
-              (if (= cmd "signup-send")
-                (let ((u (string.trim (state-get "reg.username"))) (n (string.trim (state-get "reg.name")))
-                      (e (string.trim (state-get "reg.email"))) (p (state-get "reg.password"))
-                      (p2 (state-get "reg.password2")) (code (string.trim (state-get "reg.invite"))))
-                  (begin
-                    (state-set "reg.password" "")
-                    (state-set "reg.password2" "")
-                    (if (or (= u "") (= n "") (= e "") (= p ""))
-                      (fail "Fill in your username, name, email and password.")
-                      (if (!= p p2) (fail "The two passwords differ: type them again.")
-                        (if (and (= (state-get "reg.invite_only") "1") (= code ""))
-                          (fail "This site needs an invite code.")
-                          (let ((payload (dict "username" u "name" n "email" e "password" p
-                                               "verify_password" p2)))
-                            (begin
-                              (if (!= code "") (set-attr payload "invite_code" code))
-                              (say "Creating your account...")
-                              (let ((r (post-json "/user/register" payload nil)))
-                                (if (not (ok? r)) (reg-refused r)
-                                  (begin
-                                    ;; signed in to it, at the profile's Settings: the email to verify.
-                                    ;; txwtf emails a code as it makes the account (if it can send
-                                    ;; email); Send code sends a new one.
-                                    (state-set "login.username" u)
-                                    (state-set "ui.start" "settings")
-                                    (log-in u p)
-                                    (if (= (state-get "ui.screen") "profile")
-                                      (begin
-                                        (state-set "set.email_note"
-                                          (clip (str-concat "Sent to " e " at sign-up. Send code sends another.")
-                                                (WIDE)))
-                                        (say "Welcome! Type in the code from your email, then Verify."))))))))))))))
+              ;; the sign-in forms' commands: site, close, login, signup, signup-back, signup-send,
+              ;; verify (ui/signin.ari's signin-cmd, which the sign-in component runs too)
+              (signin-cmd cmd)
               ;; Your email address (the profile's Settings): Send code emails a code (POST
               ;; /email/verify/send; txwtf answers 503 where the site sends no email, 502 when sending
               ;; failed), and Verify sends it back (POST /email/verify), then GET /user/ again.
@@ -371,15 +290,6 @@ functions: |
                           (let ((d (detail-of r)))
                             (fail (clip (string.trim (car (string.split (if (= d "") "That code didn't work." d) "("))) 60)))
                           (act-failed r "verify the code")))))))
-              (if (= cmd "verify")
-                (let ((code (string.trim (state-get "login.code"))))
-                  (if (= code "")
-                    (fail "Enter the code from the email.")
-                    (begin
-                      (say "Checking the code...")
-                      (after-login (post-json "/user/login/2fa"
-                                              (dict "challenge" (state-get "login.challenge") "code" code)
-                                              true))))))
               ;; Back: on the code screen, to the sign-in form; signed in, to the view before, and
               ;; Forward returns to where Back left.
               (if (= cmd "back")

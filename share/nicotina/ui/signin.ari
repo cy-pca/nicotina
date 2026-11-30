@@ -216,6 +216,88 @@ units:
 # resuming a kept session, and a session that ended.
 # nicotina.ari's on_tick calls them; they were defined inside it until 2026-11.
 functions: |
+  ;; The sign-in forms' commands, as nicotina's controller and the sign-in component
+  ;; (components/signin.ari) both run them. Another command is left alone.
+  (defun signin-cmd (cmd)
+    (begin
+      (if (= cmd "site")
+        (let ((u (site-url (state-get "ui.site_pick"))))
+          (if (!= u (base))
+            (if (open-elsewhere u)
+              (begin
+                (state-set "ui.site_pick" (site-label (base)))
+                (fail (clip (str-concat "Open in another window: " (site-host u)) 60)))
+              (begin
+                (use-site u)
+                (to-signin "" nil)
+                (ses-site-info)
+                (site-titles))))))
+      ;; The sign-in form's Close, while another copy is open: this one goes, and main.ari
+      ;; reuses its place for the next site.
+      (if (= cmd "close")
+        (begin
+          (state-set "login.password" "")
+          (state-set "ui.msg" "")
+          (state-set "ui.err" "")
+          (state-set "ui.screen" "closed")))
+      (if (= cmd "login")
+        (let ((u (string.trim (state-get "login.username")))
+              (p (state-get "login.password")))
+          (begin
+            (state-set "login.password" "")
+            (if (or (= u "") (= p ""))
+              (fail "Enter your username and password.")
+              (log-in u p)))))
+      ;; A new account: the form (the sign-in form's Create an account), back to the sign-in
+      ;; form, and Create account: POST /user/register, then signed in to it, at Settings,
+      ;; where its email address is verified. The passwords leave state as they are sent.
+      (if (= cmd "signup") (signup-form))
+      (if (= cmd "signup-back")
+        (begin
+          (state-set "reg.password" "")
+          (state-set "reg.password2" "")
+          (to-signin "" nil)))
+      (if (= cmd "signup-send")
+        (let ((u (string.trim (state-get "reg.username"))) (n (string.trim (state-get "reg.name")))
+              (e (string.trim (state-get "reg.email"))) (p (state-get "reg.password"))
+              (p2 (state-get "reg.password2")) (code (string.trim (state-get "reg.invite"))))
+          (begin
+            (state-set "reg.password" "")
+            (state-set "reg.password2" "")
+            (if (or (= u "") (= n "") (= e "") (= p ""))
+              (fail "Fill in your username, name, email and password.")
+              (if (!= p p2) (fail "The two passwords differ: type them again.")
+                (if (and (= (state-get "reg.invite_only") "1") (= code ""))
+                  (fail "This site needs an invite code.")
+                  (let ((payload (dict "username" u "name" n "email" e "password" p
+                                       "verify_password" p2)))
+                    (begin
+                      (if (!= code "") (set-attr payload "invite_code" code))
+                      (say "Creating your account...")
+                      (let ((r (post-json "/user/register" payload nil)))
+                        (if (not (ok? r)) (reg-refused r)
+                          (begin
+                            ;; signed in to it, at the profile's Settings: the email to verify.
+                            ;; txwtf emails a code as it makes the account (if it can send
+                            ;; email); Send code sends a new one.
+                            (state-set "login.username" u)
+                            (state-set "ui.start" "settings")
+                            (log-in u p)
+                            (if (= (state-get "ui.screen") "profile")
+                              (begin
+                                (state-set "set.email_note"
+                                  (clip (str-concat "Sent to " e " at sign-up. Send code sends another.")
+                                        (WIDE)))
+                                (say "Welcome! Type in the code from your email, then Verify."))))))))))))))
+      (if (= cmd "verify")
+        (let ((code (string.trim (state-get "login.code"))))
+          (if (= code "")
+            (fail "Enter the code from the email.")
+            (begin
+              (say "Checking the code...")
+              (after-login (post-json "/user/login/2fa"
+                                      (dict "challenge" (state-get "login.challenge") "code" code)
+                                      true))))))))
   (defun to-signin (msg is-error)
     (begin
       (state-set "login.password" "")
@@ -271,7 +353,8 @@ functions: |
       (state-set "app.site_emoji" "")
       (state-set "app.site_emoji_id" "")
       (state-set-tree "bar.icon" (dict))
-      (if (feed?) (notify-clear-all))
+      ;; only where this copy posts to the host's feed: a host's own entries aren't nicotina's to clear
+      (if (and (feed?) (= (sget "ui.polls") "1")) (notify-clear-all))
       ;; the next account to sign in may not be an administrator
       (state-set "ui.admin" "")
       (state-set "admin.uq" "")
@@ -374,7 +457,7 @@ functions: |
   (defun session-after (st w)
     (let ((why (sget "session.reason")))
       (if (= st "in")
-        (if (load-home) (say (signed-in-msg)))
+        (if (on-signed-in) (say (signed-in-msg)))
         (if (= why "expired")
           (to-signin "Your session has expired. Sign in again." true)
           (begin
@@ -391,7 +474,7 @@ functions: |
   (defun session-changed ()
     (let ((st (sget "session.state")) (why (sget "session.reason")))
       (if (= st "in")
-        (if (signin-screen?) (if (load-home) (say (signed-in-msg))))
+        (if (signin-screen?) (if (on-signed-in) (say (signed-in-msg))))
         (if (and (or (= st "out") (= st "guest")) (not (signin-screen?))
                  (!= (state-get "ui.screen") "closed"))
           (if (= why "expired") (to-signin "Your session has expired. Sign in again." true)
@@ -405,3 +488,60 @@ functions: |
           (state-set "app.title" t2)
           (state-set "ui.title" t2)
           (state-set "app.signin_title" (str-concat "Sign in to " t2))))))
+  ;; A reply from /user/login or /user/login/2fa.
+  (defun after-login (r)
+    (let ((b (reply-json r)))
+      (if (ok? r)
+        (if (get-attr r "captured")
+          (if (opt b "force_password_change" nil)
+            (begin
+              (http-request "POST" (str-concat (base) "/user/logout") (dict "auth" (cred)))
+              (net-auth-forget (cred))
+              (to-signin (str-concat "Change your password at " (state-get "session.host")
+                                     ", then sign in.")
+                         true))
+            (begin
+              (state-set "login.challenge" "")
+              (state-set "login.code" "")
+              ;; the session reads who it is (GET /user/), then the views load
+              (ses-account)
+              (session-after (session-did) "signin")))
+          (if (opt b "two_factor_required" nil)
+            (begin
+              (state-set "login.challenge" (opt b "challenge" ""))
+              (state-set "login.code" "")
+              (state-set "ui.screen" "2fa")
+              (say (str-concat "We emailed you a code. It expires in "
+                               (str (int (/ (opt b "expires_in" 300) 60))) " minutes.")))
+            (fail (str-concat "The server sent no session: " (get-attr r "error")))))
+        (if (= (status r) 0) (unreachable r)
+          (if (= (status r) 429) (fail "Too many attempts. Wait a minute, then try again.")
+            ;; an administrator turned the account off (txwtf's DisabledUser): after the
+            ;; password, or after the emailed code
+            (if (string.contains (text (opt b "detail" "")) "DisabledUser")
+              (begin
+                (if (= (state-get "ui.screen") "2fa") (to-signin "" nil))
+                (fail "This account is disabled. Ask the site's administrators."))
+              (if (= (state-get "ui.screen") "2fa")
+                (begin
+                  (state-set "login.code" "")
+                  (fail "That code didn't work. Try again, or go Back."))
+                (if (or (= (status r) 400) (= (status r) 401))
+                  (fail "Wrong username or password.")
+                  (fail (str-concat "Sign-in failed (HTTP " (str (status r)) ")."))))))))))
+  (defun signed-in-msg () (str-concat "Signed in to " (state-get "session.host") "."))
+  ;; The site this copy signs in to (its base URL), and what follows from it: its host, its
+  ;; origin, the credential its session token is kept under, the Site combo's pick, and the
+  ;; windows' titles until GET /site/title answers. ui.site, ui.name (its host) and ui.title are
+  ;; the loader's to read: main.ari names each site's menu by its host, and opens no site twice.
+  (defun use-site (url)
+    (let ((b (site-base url)))
+      (begin
+        (site-use b)
+        (state-set "app.title" (site-host b))
+        (state-set "app.signin_title" (str-concat "Sign in to " (site-host b)))
+        (state-set "ui.site" b)
+        (state-set "ui.site_pick" (site-label b))
+        (state-set "ui.title" (site-host b))
+        (state-set "ui.name" (site-host b))
+        b)))

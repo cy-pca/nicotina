@@ -325,13 +325,6 @@ units:
 functions: |
   (defun mbox-path (acct folder)
     (str-concat "/mail/" (word acct) "/folders/" (url-encode folder) "/messages"))
-  ;; A refusal's detail: txwtf's string, or the first message of pydantic's list.
-  (defun detail-of (r)
-    (let ((d (opt (reply-json r) "detail" "")))
-      (if (is-string d) d
-        (if (= (type-of d) "list")
-          (if (> (length d) 0) (text (opt (nth d 0) "msg" "")) "")
-          ""))))
   ;; A mail request failed. txwtf answers 401 "(AccessDenied)" for an account the site gives
   ;; no mail, 402 for a mailbox suspended for its scrip, 403 for one not yours, 404 for one
   ;; gone, 502 when its mail server failed; only another 401 ends the session.

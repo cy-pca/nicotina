@@ -9,7 +9,11 @@
 #       session: {to: sessions.tx_wtf, mode: rw}
 #       ui: {to: ui.tx_wtf_signin, mode: rw}        # optional
 #
-# The pairing code (3.5) comes in step N6.
+# Self-contained: it imports only the sign-in forms (ui/signin.ari), the request helpers and the
+# session, never nicotina's views or its controller, so a host mounts it with nothing of nicotina's
+# app around it, and no host verb it lacks (the e2ee-* ones, say) is asked for. What follows a
+# sign-in is on-signed-in, its own here: it shows who is signed in. The host's own views follow the
+# session (session.state). The pairing code (3.5) comes in step N6.
 
 meta:
   name: TX.WTF sign-in
@@ -22,10 +26,69 @@ requires:
   - state-set-tree
 
 import:
-  - ../ui/views.ari
+  - ../site.ari              # site-base, site-url, site-label, site-cred ...
+  - api.ari                  # nic-...
+  - session.ari              # ses-...: the session's work
+  - ../ui/api.ari            # say, fail, post-json, base, cred, opt ...
+  - ../ui/signin.ari         # the forms, and signin-cmd, log-in, after-login, session-after ...
 
-init: (nic-init-view "signin" "signin" "signin")
-on_tick: (nic-tick)
+functions: |
+  ;; Signed in: who is, and Sign out (ui/signin.ari's session-after and session-changed call it).
+  (defun on-signed-in () (begin (state-set "ui.screen" "signedin") true))
+  ;; The forms' state, as nicotina's controller sets it up, for the site the session names (or
+  ;; args.instance).
+  (defun signin-init ()
+    (begin
+      (use-site (if (!= (sget "session.site") "") (sget "session.site") (sget "args.instance")))
+      (if (not (state-exists "fleet.labels")) (state-set "fleet.labels" (site-label (base))))
+      (state-set-tree "reg" (dict "username" "" "name" "" "email" "" "password" "" "password2" ""
+                                  "invite" "" "invite_only" "" "invite_note" "" "site" ""))
+      (state-set "app.register_title" "Create an account")
+      (state-set "login.username" (if (state-exists "args.user") (state-get "args.user") ""))
+      (state-set "login.password" "")
+      (state-set "login.code" "")
+      (state-set "login.challenge" "")
+      (state-set "login.advanced" 0)
+      (state-set "login.expire" 3600)
+      (state-set "ui.start" "")
+      (state-set "ui.polls" "")
+      (state-set "ui.busy" "")
+      (state-set "ui.msg" "")
+      (state-set "ui.err" "")
+      (state-set "ui.cmd" "")
+      (state-set "ui.screen" "signin")))
+  ;; One frame: the session's changes, the titles, then the command on ui.cmd, if any.
+  (defun signin-tick ()
+    (begin
+      (if (and (= (sget "ui.cmd") "") (!= (sget "ui.busy") "1") (!= (sget "session.busy") "1")
+               (!= (sget "session.gen") (sget "ui.session_gen")))
+        (begin (state-set "ui.session_gen" (sget "session.gen")) (state-set "ui.cmd" "session")))
+      (if (!= (sget "session.site_info.name") (sget "ui.titled")) (site-titles))
+      (if (and (!= (sget "ui.cmd") "") (!= (sget "ui.busy") "1"))
+        (begin
+          (set cmd (sget "ui.cmd"))
+          (state-set "ui.cmd" "")
+          (state-set "ui.busy" "1")
+          (try
+            (begin
+              (if (= cmd "session") (session-changed))
+              (signin-cmd cmd)
+              ;; Back, on the code screen: the sign-in form again
+              (if (and (= cmd "back") (= (sget "ui.screen") "2fa")) (to-signin "" nil))
+              (if (= cmd "signout")
+                (begin
+                  (http-request "POST" (str-concat (base) "/user/logout") (dict "auth" (cred)))
+                  (net-auth-forget (cred))
+                  (ses-out "signed-out")
+                  (session-did)
+                  (to-signin "Signed out." nil))))
+            (catch (e)
+              (fail (str-concat "Something went wrong: "
+                                (try (text (get-attr e "message")) (catch (e2) "no details"))))))
+          (state-set "ui.busy" "")))))
+
+init: (signin-init)
+on_tick: (signin-tick)
 
 root:
   - type: group

@@ -496,6 +496,9 @@ functions: |
                 (str-concat "mail||" (url-encode (nth-or parts 1)) "|0")
                 (str-concat "mailmsg||" (url-encode (nth-or parts 1)) "|" (nth-or parts 2))))
             "feed"))))))))))
+  ;; What follows a sign-in (ui/signin.ari's session-after and session-changed call it): here,
+  ;; nicotina's views load. The sign-in component (components/signin.ari) has its own.
+  (defun on-signed-in () (load-home))
   (defun load-home ()
     (if (load-me)
       (let ((start (state-get "ui.start")))
@@ -513,49 +516,7 @@ functions: |
               (go "feed")))))
       nil))
 
-  (defun signed-in-msg () (str-concat "Signed in to " (state-get "session.host") "."))
 
-  ;; A reply from /user/login or /user/login/2fa.
-  (defun after-login (r)
-    (let ((b (reply-json r)))
-      (if (ok? r)
-        (if (get-attr r "captured")
-          (if (opt b "force_password_change" nil)
-            (begin
-              (http-request "POST" (str-concat (base) "/user/logout") (dict "auth" (cred)))
-              (net-auth-forget (cred))
-              (to-signin (str-concat "Change your password at " (state-get "session.host")
-                                     ", then sign in.")
-                         true))
-            (begin
-              (state-set "login.challenge" "")
-              (state-set "login.code" "")
-              ;; the session reads who it is (GET /user/), then the views load
-              (ses-account)
-              (session-after (session-did) "signin")))
-          (if (opt b "two_factor_required" nil)
-            (begin
-              (state-set "login.challenge" (opt b "challenge" ""))
-              (state-set "login.code" "")
-              (state-set "ui.screen" "2fa")
-              (say (str-concat "We emailed you a code. It expires in "
-                               (str (int (/ (opt b "expires_in" 300) 60))) " minutes.")))
-            (fail (str-concat "The server sent no session: " (get-attr r "error")))))
-        (if (= (status r) 0) (unreachable r)
-          (if (= (status r) 429) (fail "Too many attempts. Wait a minute, then try again.")
-            ;; an administrator turned the account off (txwtf's DisabledUser): after the
-            ;; password, or after the emailed code
-            (if (string.contains (text (opt b "detail" "")) "DisabledUser")
-              (begin
-                (if (= (state-get "ui.screen") "2fa") (to-signin "" nil))
-                (fail "This account is disabled. Ask the site's administrators."))
-              (if (= (state-get "ui.screen") "2fa")
-                (begin
-                  (state-set "login.code" "")
-                  (fail "That code didn't work. Try again, or go Back."))
-                (if (or (= (status r) 400) (= (status r) 401))
-                  (fail "Wrong username or password.")
-                  (fail (str-concat "Sign-in failed (HTTP " (str (status r)) ")."))))))))))
   ;; The instance's custom emoji (GET /social/emojis), name to picture, asked once a sign-in
   ;; and kept as JSON in app.site_emoji: an encrypted message has no content_html to read
   ;; them from, so its :name:s are looked up here.

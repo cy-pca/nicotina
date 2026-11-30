@@ -237,7 +237,7 @@ check "ari check with --net-allow: it loads" "$out/check-net.txt" "exit 0"
 # schema` (and refuses validate's flags before the command), and one built without
 # json-schema-validator says so (exit 4): both skip.
 docs=("$root"/share/nicotina/*.ari "$root"/share/nicotina/ui/*.ari "$root"/share/nicotina/components/*.ari
-      "$root"/tests/host.ari "$root"/tests/host_two.ari)
+      "$root"/tests/host.ari "$root"/tests/host_two.ari "$root"/tests/host_signin.ari)
 if ! "$ARI" schema >/dev/null 2>&1; then
   skip "ari validate (this ari has none: libcvc 4.0.7, transfix/libcvc#1464)"
 else
@@ -376,6 +376,41 @@ check "... the second served grace alone" "$out/host-two-served5.txt" "valid gra
 check_not "... and never ada" "$out/host-two-served5.txt" " ada "
 kill "$stub4_pid" "$stub5_pid" "$stub6_pid" 2>/dev/null
 
+# The sign-in alone (tests/host_signin.ari): a host that mounts nicotina's session and sign-in and
+# nothing else of nicotina's loads with no warning, as the sublevels app mounts them; signed out it
+# shows the form, with a kept session it says who is signed in, and in a terminal it signs in once.
+"$ARI" check --net-allow "$base4" "$root/tests/host_signin.ari" --instance "$base4" \
+  >"$out/check-host-signin.txt" 2>&1
+echo "exit $?" >>"$out/check-host-signin.txt"
+check "the sign-in mounted alone loads with no warning" "$out/check-host-signin.txt" "exit 0"
+check_not "... none at all" "$out/check-host-signin.txt" "warning"
+host_stub 9 ada
+base9="http://127.0.0.1:$(cat "$work/port9" 2>/dev/null)"
+"$ARI" snapshot --width 90 --height 24 --net-allow "$base9" "$root/tests/host_signin.ari" --instance "$base9" \
+  >"$out/snap-host-signin.txt" 2>&1
+check "... signed out: the form, in the host's window" "$out/snap-host-signin.txt" \
+  "The host's own view: a hub, say." "Username: [" "Password: [" "[ Sign in ]"
+host_store "$work/host-signin/credentials" "$base9" ada
+"$ARI" snapshot --width 90 --height 24 --net-allow "$base9" --credential-store "$work/host-signin/credentials" \
+  "$root/tests/host_signin.ari" --instance "$base9" >"$out/snap-host-signin-in.txt" 2>&1
+check "... a kept session: who is signed in, and Sign out" "$out/snap-host-signin-in.txt" \
+  "session: in" "Signed in to ${base9#http://} as ada" "[ Sign out ]"
+if command -v tmux >/dev/null; then
+  stop
+  tmux -L "$sock" -f /dev/null new-session -d -s app -x 90 -y 24 \
+    "$(printf '%q ' env TERM=xterm-256color "$ARI" run --net-allow "$base9" "$root/tests/host_signin.ari" \
+        --instance "$base9"); sleep 60"
+  if wait_for "sign-in alone: the form" "Username: [" 10; then
+    form_focus; type_text ada; keys Tab; type_text "correct horse"; keys Tab; keys Enter
+    STEP_SECONDS=10 step "sign-in alone, in a terminal: signed in" "Signed in to ${base9#http://} as ada" \
+      "session: in"
+  else fail "sign-in alone: the form" "$out/tmux-$(slug "sign-in alone: the form").txt"; fi
+  stop
+  if [ "$(grep -c '"path": "/user/login"' "$out/stub9.log")" = 1 ]
+  then pass "... one /user/login"
+  else fail "... one /user/login" "$out/stub9.log"; fi
+fi
+kill "$stub9_pid" 2>/dev/null
 # Live updates (docs/COMPONENTS.md 3.9), in the terminal, against a stub of its own: signed in, the
 # session opens /ws/events with a single-use ticket and the bar's live icon shows no badge. A DM
 # pushed through the socket shows in the tray at once, not at the next 30 s (the bell: its
