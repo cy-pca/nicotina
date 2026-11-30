@@ -498,6 +498,30 @@ without one, while in, and keeps it for every view and the host:
 - The views' own refresh after something they did (the unread count after the Alerts view, say)
   stays theirs.
 
+### 3.11 Sign-in events: the contract for an outer app
+
+An app that mounts nicotina's session and sign-in (the sublevels app does) learns of a sign-in, a
+sign-out and a switch of account from one place, `sessions.<key>.event`, which `session` writes
+(Joe, 2026-11-30, through the sublevels session: "option 1"):
+
+| Key | What |
+|---|---|
+| `event.kind` | `signed_in` (a sign-in, on the form or a session the host made and handed over with `adopt`), `restored` (a session the host kept, resumed), `switched` (a sign-in as another account than the last one signed in here), `signed_out`, `expired` (the site refused the token) |
+| `event.user` | the account's username (for `expired` of a session never signed in this run, "") |
+| `event.host` | the site's host |
+| `event.seq` | one more for each event, written last: **the key a host watches** |
+
+- A host keeps the last `seq` it saw and, when `event.seq` is past it, reads `kind`, `user` and
+  `host`. `tests/events_test.ari` is such a host: it mounts only the session and the sign-in,
+  reacts to the event alone, and sees each kind in order.
+- `session.state`, `session.reason` and `session.gen` stay readable, as they always were, but they
+  aren't the contract: they say where the session is, not what just happened, and their values may
+  change. An outer app reacts to `event`.
+- A resume that finds nothing kept is no event: nothing happened.
+- **Open, not built (option 2):** letting an outer app replace what the sign-in does after a
+  sign-in by naming an action in a mount argument (`on_signed_in: "<app>.<verb>"`). The ROADMAP's
+  open questions keep it.
+
 ## 4. What a host gets, and what it doesn't
 
 - **It gets** the views where it puts them, its own sign-in once for all of them, the published

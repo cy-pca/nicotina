@@ -237,7 +237,7 @@ check "ari check with --net-allow: it loads" "$out/check-net.txt" "exit 0"
 # schema` (and refuses validate's flags before the command), and one built without
 # json-schema-validator says so (exit 4): both skip.
 docs=("$root"/share/nicotina/*.ari "$root"/share/nicotina/ui/*.ari "$root"/share/nicotina/components/*.ari
-      "$root"/tests/host.ari "$root"/tests/host_two.ari "$root"/tests/host_signin.ari)
+      "$root"/tests/host.ari "$root"/tests/host_two.ari "$root"/tests/host_signin.ari "$root"/tests/events_test.ari)
 if ! "$ARI" schema >/dev/null 2>&1; then
   skip "ari validate (this ari has none: libcvc 4.0.7, transfix/libcvc#1464)"
 else
@@ -283,6 +283,24 @@ if "$ARI" test --help >/dev/null 2>&1 || "$ARI" 2>&1 | grep -q "ari test"; then
   kill "$stub3_pid" 2>/dev/null
   check "ari test: the session component (resume, guest, adopt, no token in state, sign-out)" \
     "$out/session-test.txt" "ok   " "exit 0"
+fi
+
+# ari test: the sign-in events an outer app watches (tests/events_test.ari; docs/COMPONENTS.md
+# 3.11), from a host that mounts only the session and the sign-in and reacts to sessions.one.event
+# alone: none with nothing kept, then signed_in, restored, signed_out, switched and expired, in
+# order. Against a stub of its own: it signs out there.
+if "$ARI" test --help >/dev/null 2>&1 || "$ARI" 2>&1 | grep -q "ari test"; then
+  python3 -I -B "$here/stub_txwtf.py" --port 0 --port-file "$work/port10" --log "$out/stub10.log" \
+    2>"$out/stub10.stderr" &
+  stub10_pid=$!
+  for _ in $(seq 100); do [ -s "$work/port10" ] && break; sleep 0.05; done
+  base10="http://127.0.0.1:$(cat "$work/port10" 2>/dev/null)"
+  "$ARI" test --net-allow "$base10" --set "sites.one.instance=$base10" \
+    "$root/tests/events_test.ari" >"$out/events-test.txt" 2>&1
+  echo "exit $?" >>"$out/events-test.txt"
+  kill "$stub10_pid" 2>/dev/null
+  check "ari test: the sign-in events (signed_in, restored, signed_out, switched, expired)" \
+    "$out/events-test.txt" "ok   " "exit 0"
 fi
 
 # A host that isn't nicotina (tests/host.ari, tests/host_two.ari; docs/COMPONENTS.md 3, 3.6): its

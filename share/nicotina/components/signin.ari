@@ -34,7 +34,12 @@ import:
 
 functions: |
   ;; Signed in: who is, and Sign out (ui/signin.ari's session-after and session-changed call it).
-  (defun on-signed-in () (begin (state-set "ui.screen" "signedin") true))
+  (defun on-signed-in ()
+    (begin
+      (state-set "ui.signed_in_as" (str-concat "Signed in to " (sget "session.host") " as "
+                                               (sget "session.me.username")))
+      (state-set "ui.screen" "signedin")
+      true))
   ;; The forms' state, as nicotina's controller sets it up, for the site the session names (or
   ;; args.instance).
   (defun signin-init ()
@@ -56,6 +61,7 @@ functions: |
       (state-set "ui.msg" "")
       (state-set "ui.err" "")
       (state-set "ui.cmd" "")
+      (state-set "ui.signed_in_as" "")
       (state-set "ui.screen" "signin")))
   ;; One frame: the session's changes, the titles, then the command on ui.cmd, if any.
   (defun signin-tick ()
@@ -117,7 +123,7 @@ root:
         visible_when: (= (state-get "ui.screen") "signedin")
         children:
           - text: ""
-            bind: '(string.join (list "Signed in to" (state-get "session.host") "as" (state-get "session.me.username")) " ")'
+            bind: ui.signed_in_as
           - button: Sign out
             on: (state-set "ui.cmd" "signout")
             enabled_when: (!= (state-get "ui.busy") "1")

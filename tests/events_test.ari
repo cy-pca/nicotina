@@ -1,0 +1,99 @@
+# tests/events_test.ari — the sign-in events an outer app watches (docs/COMPONENTS.md 3.11), as the
+# sublevels app watches them: a host that mounts nicotina's session and sign-in and nothing else of
+# nicotina's, and reacts to sessions.one.event alone (its seq, then kind, user and host), never to
+# the session's state. tests/run.sh runs it against a stub of its own:
+#
+#   ari test --net-allow BASE --set sites.one.instance=BASE tests/events_test.ari
+#
+# In order, sharing the state: a resume with nothing kept (no event), ada signs in on the sign-in
+# form (signed_in), the session is resumed (restored), she signs out (signed_out), mary signs in
+# (switched: another account), and the site drops mary's session (expired).
+
+meta:
+  name: nicotina sign-in events test
+  min_libcvc: 4.0.9
+
+requires: [net, net.auth]
+
+import:
+  - ../share/nicotina/components/api.ari     # nic-sget, nic-site, nic-cred
+
+functions: |
+  ;; Wait until the event's seq is past n, 10 s at most; the events seen, one "kind user host" a line.
+  (defun events-after (n)
+    (begin
+      (set i 0)
+      (while (and (< i 50) (<= (int (if (= (nic-sget "seen.seq") "") 0 (nic-sget "seen.seq"))) n))
+        (begin (sleep 0.2) (set i (+ i 1))))
+      (nic-sget "seen.log")))
+  (defun seq-now () (int (if (= (nic-sget "seen.seq") "") 0 (nic-sget "seen.seq"))))
+  ;; The sign-in form, as a person fills it in: its fields and its command, in the mount's state.
+  (defun sign-in-as (user)
+    (begin
+      (state-set "includes.one_signin.login.username" user)
+      (state-set "includes.one_signin.login.password" "correct horse")
+      (state-set "includes.one_signin.ui.cmd" "login")))
+
+# sites.one.instance comes from the command line (--set).
+init: |
+  (state-set "sessions.one.slot" 0)
+  (state-set "seen.seq" 0)
+  (state-set "seen.log" "")
+  (state-set "sessions.one.cmd" "resume")
+
+# The host's one reaction: each new event, logged. Nothing here reads sessions.one.state.
+on_tick: |
+  (if (and (!= (nic-sget "sessions.one.event.seq") "")
+           (> (int (nic-sget "sessions.one.event.seq")) (int (nic-sget "seen.seq"))))
+    (begin
+      (state-set "seen.log" (str-concat (nic-sget "seen.log")
+                                        (nic-sget "sessions.one.event.kind") " "
+                                        (nic-sget "sessions.one.event.user") " "
+                                        (nic-sget "sessions.one.event.host") "\n"))
+      (state-set "seen.seq" (int (nic-sget "sessions.one.event.seq")))))
+
+windows:
+  - load: ../share/nicotina/components/session.ari
+    as: one
+    link:
+      session: {to: sessions.one, mode: rw}
+      args: {to: sites.one, mode: ro}
+  - window: The host
+    children:
+      - load: ../share/nicotina/components/signin.ari
+        as: one_signin
+        link:
+          session: {to: sessions.one, mode: rw}
+
+tests:
+  nothing_kept_no_event: |
+    (sleep 1)
+    (assert (= (seq-now) 0) (nic-sget "seen.log"))
+  signed_in: |
+    (sign-in-as "ada")
+    (set log (events-after 0))
+    (assert (string.ends-with log (str-concat "signed_in ada " (nic-sget "sessions.one.host") "\n")) log)
+  restored: |
+    (set n (seq-now))
+    (state-set "sessions.one.cmd" "resume")
+    (set log (events-after n))
+    (assert (string.ends-with log (str-concat "restored ada " (nic-sget "sessions.one.host") "\n")) log)
+  signed_out: |
+    (set n (seq-now))
+    (state-set "includes.one_signin.ui.cmd" "signout")
+    (set log (events-after n))
+    (assert (string.ends-with log (str-concat "signed_out ada " (nic-sget "sessions.one.host") "\n")) log)
+  switched: |
+    (set n (seq-now))
+    (sign-in-as "mary")
+    (set log (events-after n))
+    (assert (string.ends-with log (str-concat "switched mary " (nic-sget "sessions.one.host") "\n")) log)
+  expired: |
+    ;; the site ends mary's session (her own sign-out, from elsewhere); the session finds out
+    (http-request "POST" (str-concat (nic-site "sessions.one") "/user/logout") (dict "auth" (nic-cred "sessions.one")))
+    (set n (seq-now))
+    (state-set "sessions.one.cmd" "adopt")
+    (set log (events-after n))
+    (assert (string.ends-with log (str-concat "expired mary " (nic-sget "sessions.one.host") "\n")) log)
+  every_kind_in_order: |
+    (assert (= (length (string.split (string.trim (nic-sget "seen.log")) "\n")) 5) (nic-sget "seen.log"))
