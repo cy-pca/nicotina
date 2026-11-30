@@ -131,7 +131,17 @@ root:                        # what's drawn where the load: stands
   of its own over the forms' commands (`signin-cmd`, which nicotina's controller runs too). What
   follows a sign-in is a hook, `on-signed-in`: nicotina's loads its views, the component's shows
   who is signed in. A sign-out clears the host's notification feed only where nicotina posted to
-  it (`ui.polls`). The view components (`profile`, `feed`, `dm`, `window`) still import every view
+  it (`ui.polls`).
+- **The DMs stand alone too** (N5c). `components/dm.ari` imports only its views (`ui/dm.ari`), the
+  text helpers (`ui/text.ari`: the layout functions every view shares), the sign-in's session
+  functions (`ui/signin.ari`), the request helpers and the session, and runs a small controller of
+  its own: the conversations once the session is in, a conversation (`ui.goto` `dm:ID`), sending,
+  the keys' controls, and a new message in the conversation shown (the session's news queue) shown
+  at once and read. The `e2ee-*` verbs are optional requirements: with `--e2ee-store` a host that
+  mounts the session, sign-in and DMs loads with no warning; without, its `ari check` names each
+  verb as one it lacks, nothing else, and an encrypted conversation stays locked and says why. (A
+  fully quiet check without the store would need libcvc to let an optional requirement go
+  unannounced.) The view components left (`profile`, `feed`, `window`) still import every view
   library (`ui/views.ari`).
 - **A host mounts a component with `load:`. It doesn't `import:` one.** An import would merge
   the component's units and functions, and its state keys, into the host's scope, so a host's
@@ -640,6 +650,7 @@ Each step is one pull request with tests. nicotina behaves the same at every ste
 | N4.3c | `tests/e2ee.sh --two` (two sites' encrypted DMs from one store), on a host with the `e2ee-*` verbs | as listed |
 | N4b | **Guests** (3.7): `session.state: guest`, **Browse as a guest** on the sign-in form, the public routes for the feed, posts, replies, tags and search, and **Sign in to ...** in place of what needs an account | `ari snapshot` of the feed, a post and search as a guest in FTXUI and tvision: the stub sees no `Authorization` header on any request; Like reads **Sign in to like**, and opens the sign-in form; signing in from there keeps the post open |
 | N5a | **The sign-in and the session self-contained** (2.1), for the sublevels app (cy-pca/sublevels#74), which mounts them alone | `tests/host_signin.ari`, a host with only the session and the sign-in: `ari check` with no warning at all; the form signed out; with a kept session, who is signed in and Sign out; in tmux, signed in once (one `/user/login`) |
+| N5c | **The DMs self-contained** (2.1), for the sublevels app's signed-in users (cy-pca/sublevels#93) | `tests/host_dm.ari`, a host with only the session, the sign-in and the DMs: `ari check` with no warning given `--e2ee-store`, and none but the `e2ee-*` optional requirements without; a round trip between two such hosts on one stub, in tmux |
 | N5 | **The packages.** `recipes/nicotina-components/` and `recipes/nicotina/`, the `cvc://` copies, the README's install section, `publish-nicotina.yml`. CI builds both from the checkout into a prefix, packs them, and runs `tests/host_cvc.ari` there through `cvc://components/nicotina/...` with no `--component-path`. | CI's `packages` job (`ci/check-packages.sh`): every file installed; `cvc://` resolving with no warning; a kept session through `cvc://`; the installed launcher, `main.ari` loading, a kept session opening the window |
 | N6 | **The pairing code** (3.5) in `signin`, where the host has `oidc.device` and the site has a nicotina client | the stub grows the device endpoints and `/user/login/oidc`. `ari snapshot` shows the code in FTXUI and tvision. A tmux run approves it at the stub and lands signed in. local.sh runs it against a local txwtf with the client registered. |
 | N7 | **Multi-device DMs** (4.1), once txwtf and libcvc have them: `dm` seals for every device of a conversation's people, and lists your own devices beside the key controls | the stub with two devices for one account: a message sent from one is read on both, and on a peer's two |
