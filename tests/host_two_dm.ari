@@ -1,0 +1,62 @@
+# tests/host_two_dm.ari — two TX.WTF sites' encrypted conversations at once, in one app with one
+# key store (docs/COMPONENTS.md 3.6, 4.1): a session and a DMs component for each site, side by
+# side, each opening conversation 902 (the host's ui.goto), the host's e2ee-* verbs opening each
+# site's messages under that site's handle. tests/e2ee.sh snapshots it with --e2ee-store.
+#
+#   ari snapshot --net-allow BASE1 --net-allow BASE2 --credential-store STORE --e2ee-store KEYS \
+#       tests/host_two_dm.ari --one BASE1 --two BASE2
+
+meta:
+  name: nicotina two sites' DMs test host
+  min_libcvc: 4.0.9
+
+requires: [net, net.auth]
+
+import:
+  - ../share/nicotina/components/api.ari     # nic-sget
+
+args:
+  one: {type: string, required: true, help: The first TX.WTF site}
+  two: {type: string, required: true, help: The second}
+
+init: |
+  (state-set "sites.one.instance" (state-get "args.one"))
+  (state-set "sites.two.instance" (state-get "args.two"))
+  (state-set "sessions.one.slot" 0)
+  (state-set "sessions.two.slot" 1)
+  (state-set "ui.one_dm.screen" "")
+  (state-set "ui.two_dm.screen" "")
+  (state-set "test.one" "")
+  (state-set "test.two" "")
+  (state-set "sessions.one.cmd" "resume")
+  (state-set "sessions.two.cmd" "resume")
+
+# Each DMs view, once it shows the conversations: conversation 902, once.
+on_tick: |
+  (for k (list "one" "two")
+    (if (and (= (nic-sget (str-concat "ui." k "_dm.screen")) "dms") (= (nic-sget (str-concat "test." k)) ""))
+      (begin
+        (state-set (str-concat "test." k) "1")
+        (state-set (str-concat "ui." k "_dm.goto") "dm:902")
+        (state-set (str-concat "ui." k "_dm.cmd") "goto"))))
+
+windows:
+  - load: ../share/nicotina/components/session.ari
+    as: one
+    link: {session: {to: sessions.one, mode: rw}, args: {to: sites.one, mode: ro}}
+  - load: ../share/nicotina/components/session.ari
+    as: two
+    link: {session: {to: sessions.two, mode: rw}, args: {to: sites.two, mode: ro}}
+  - window: Two sites
+    id: host
+    pos: [0, 1]
+    children:
+      - type: group
+        layout: {kind: horizontal}
+        children:
+          - load: ../share/nicotina/components/dm.ari
+            as: one_dm
+            link: {session: {to: sessions.one, mode: rw}, ui: {to: ui.one_dm, mode: rw}}
+          - load: ../share/nicotina/components/dm.ari
+            as: two_dm
+            link: {session: {to: sessions.two, mode: rw}, ui: {to: ui.two_dm, mode: rw}}
