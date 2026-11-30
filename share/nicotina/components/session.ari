@@ -14,6 +14,9 @@
 #
 #   site host origin key cred   the site (site.ari's site-use); cred names the credential the
 #                               host keeps the token under. The token itself is never in state.
+#   event.*   the sign-in events, the contract an outer app watches (docs/COMPONENTS.md 3.11):
+#             kind (signed_in, restored, switched, signed_out, expired), user, host, and seq, one
+#             more each time. state, reason and gen below stay readable, but aren't the contract.
 #   state     boot | out | guest | in
 #   reason    why it is out: none (no session kept), signed-out, expired, unreachable: ...,
 #             failed: HTTP n
@@ -64,6 +67,16 @@ import:
   - api.ari                  # nic-get, nic-ok?, nic-json, nic-account-of ...
 
 functions: |
+  ;; A sign-in event (docs/COMPONENTS.md 3.11), the contract for an outer app: session.event's kind
+  ;; (signed_in, restored, switched, signed_out, expired), its account (user) and site (host), then
+  ;; its seq, one more each time, written last: the one key a host watches.
+  (defun ses-event (kind user)
+    (begin
+      (state-set "session.event.kind" kind)
+      (state-set "session.event.user" user)
+      (state-set "session.event.host" (nic-sget "session.host"))
+      (state-set "session.event.seq"
+                 (+ (int (if (= (nic-sget "session.event.seq") "") 0 (nic-sget "session.event.seq"))) 1))))
   ;; A change of state: its reason, and gen counted on, so the views see it.
   (defun ses-state (st reason)
     (begin
@@ -72,6 +85,11 @@ functions: |
       (state-set "session.gen" (+ (int (if (state-exists "session.gen") (state-get "session.gen") 0)) 1))))
   (defun ses-out (reason)
     (begin
+      ;; the event: signed_out after a sign-in here; expired whenever the site refused the token
+      (let ((user (nic-sget "session.me.username")) (was (nic-sget "session.state")))
+        (begin
+          (if (and (= reason "signed-out") (= was "in")) (ses-event "signed_out" user))
+          (if (= reason "expired") (ses-event "expired" user))))
       (state-set-tree "session.me" (dict))
       ;; what's new was the account's: the next one starts again (the queue's numbers go on)
       (state-set "session.news.alert_n" "")
@@ -116,13 +134,21 @@ functions: |
   ;; Before it says in, the conversations' first look (ses-dms: where each is now), so that it
   ;; comes before any view's own first look at them: a message that comes between the two is
   ;; then new, not taken as where its conversation already was.
-  (defun ses-account ()
+  ;; The event kind follows: signed_in (a sign-in, or a session the host made and handed over), or
+  ;; restored (a session the host kept, resumed); signed_in as an account other than the last one
+  ;; signed in here is switched.
+  (defun ses-account () (ses-account-as "signed_in"))
+  (defun ses-account-as (kind)
     (let ((r (nic-get "session" "/user/")))
       (if (nic-ok? r)
         (begin
           (state-set-tree "session.me" (nic-account-of "session" (nic-json r)))
           (if (!= (nic-sget "session.news.dm_primed") "1") (try (ses-dms) (catch (e) nil)))
-          (ses-state "in" ""))
+          (ses-state "in" "")
+          (let ((user (nic-sget "session.me.username")) (prev (nic-sget "session.event_last_user")))
+            (begin
+              (state-set "session.event_last_user" user)
+              (ses-event (if (and (= kind "signed_in") (!= prev "") (!= prev user)) "switched" kind) user))))
         (if (or (= (nic-status r) 401) (= (nic-status r) 403)
                 (and (= (nic-status r) 0) (string.contains (get-attr r "error") "no credential")))
           (ses-forget-out "expired")
@@ -135,7 +161,7 @@ functions: |
   (defun ses-resume ()
     (begin
       (ses-site-info)
-      (if (net-auth-has? (nic-cred "session") (nic-site "session")) (ses-account) (ses-out "none"))))
+      (if (net-auth-has? (nic-cred "session") (nic-site "session")) (ses-account-as "restored") (ses-out "none"))))
   (defun ses-signout ()
     (begin
       (http-request "POST" (str-concat (nic-site "session") "/user/logout") (dict "auth" (nic-cred "session")))

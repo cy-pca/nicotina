@@ -151,3 +151,14 @@ on TX.WTF is tracked as T-items in the TX.WTF repository.
   with an end-to-end smoke test in CI against a development instance.
 - **M5, apps on TX.WTF:** the instance's app launcher lists this client and
   other Ariadne apps, all signing in with TX.WTF.
+
+## Open questions
+
+- **An outer app's own action after a sign-in (option 2, not built; Joe, 2026-11-30).** An app that
+  mounts nicotina's sign-in (the sublevels app) might replace what the sign-in does after a sign-in
+  by naming an action in a mount argument: `on_signed_in: "<app>.<verb>"`. Today it watches the
+  sign-in events instead (`sessions.<key>.event`, docs/COMPONENTS.md 3.11, option 1). Open:
+  - whether libcvc's application shell can dispatch an action named in a mount argument, from inside
+    the mounted document. Unverified; it would be a libcvc ask, as every L-item is;
+  - whether the events make it unnecessary: an app that reacts to `signed_in` does the same thing a
+    moment later, with no new contract.
