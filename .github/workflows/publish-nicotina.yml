@@ -1,0 +1,80 @@
+name: publish-nicotina
+
+# Publish the nicotina-components and nicotina recipes to cvcpkg.org, under the cy-pca organisation.
+# Started by hand, on main only: bump upstream_version in both recipes (recipes/*/recipe.yaml; they
+# move together, nicotina depending on its own version of nicotina-components) or cvc_revision for a
+# packaging-only change, merge, then run this. Both are documents (platform any, arch noarch), so one
+# GitHub-hosted runner packs the one bundle of each that every platform installs.
+#
+# The token is the CVCPKG_PUBLISHER_TOKEN repository secret: a cvcpkg.org publisher that is a member
+# of the cy-pca organisation. Only the publish step sees it. Without it the run packs and checks the
+# bundles, then fails before publishing anything. cvcpkg publish skips a bundle the registry already
+# has, so a second run is harmless.
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: nicotina-publish
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: pack and publish
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-cvcpkg
+
+      - name: Pack
+        run: |
+          set -euo pipefail
+          for r in nicotina-components nicotina; do
+            cvcpkg pack "$r" --recipes-dir recipes --no-default-recipes --platform any --output-dir dist/
+          done
+          ls -l dist/
+          for r in nicotina-components nicotina; do
+            n=$(find dist -maxdepth 1 -name "$r-[0-9]*-any-noarch-*.tar.gz" | wc -l)
+            [ "$n" = 1 ] || { echo "::error::expected one $r any/noarch bundle, packed $n"; exit 1; }
+          done
+
+      # Before publishing: the packed recipes built into a prefix beside the packaged hosts, and used
+      # as an installed host uses them.
+      - name: Check
+        run: |
+          set -euo pipefail
+          bash ci/install-hosts.sh ~/nicotina-ci
+          for r in nicotina-components nicotina; do
+            cvcpkg build "$r" --local --platform any --prefix ~/nicotina-ci/deps
+          done
+          bash ci/check-packages.sh ~/nicotina-ci/deps
+
+      - name: Publish
+        env:
+          CVCPKG_TOKEN: ${{ secrets.CVCPKG_PUBLISHER_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CVCPKG_TOKEN:-}" ]; then
+            echo "::error::no CVCPKG_PUBLISHER_TOKEN secret: the bundles packed but were not published"
+            exit 1
+          fi
+          # nicotina-components first: nicotina depends on it
+          for r in nicotina-components nicotina; do
+            cvcpkg publish dist/"$r"-[0-9]*-any-noarch-*.tar.gz --server https://cvcpkg.org --org cy-pca
+            cvcpkg recipe push "$r" --recipes-dir recipes --no-default-recipes \
+              --server https://cvcpkg.org --org cy-pca
+          done
+
+      # As a person installs it: from the registry, then the installed launcher.
+      - name: Install it from cvcpkg.org
+        run: |
+          set -euo pipefail
+          check="$RUNNER_TEMP/check"
+          cvcpkg install nicotina --prefix "$check" --config release --link shared --no-fallback-to-source
+          test -f "$check/share/libcvc/ariadne/components/nicotina/session.ari"
+          sh "$check/bin/nicotina" --dry-run --terminal --instance https://tx.wtf

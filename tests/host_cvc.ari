@@ -1,0 +1,45 @@
+# tests/host_cvc.ari — a host that finds nicotina's components as an installed host finds them,
+# by cvc://components/nicotina/<name>.ari (the nicotina-components package's copies under
+# share/libcvc/ariadne/components/nicotina), with no path of nicotina's own and no --component-path:
+# the session, the sign-in and the feed, all on one session. The packages job in .github/workflows
+# runs it with the ari of a prefix both recipes were built into.
+#
+#   ari check --net-allow BASE tests/host_cvc.ari --instance BASE
+
+meta:
+  name: nicotina cvc:// test host
+  min_libcvc: 4.0.9
+
+requires: [net, net.auth]
+
+args:
+  instance: {type: string, required: true, help: The TX.WTF site}
+
+init: |
+  (state-set "sites.one.instance" (state-get "args.instance"))
+  (state-set "sessions.one.slot" 0)
+  (state-set "sessions.one.cmd" "resume")
+
+windows:
+  - load: cvc://components/nicotina/session.ari
+    as: one
+    link:
+      session: {to: sessions.one, mode: rw}
+      args: {to: sites.one, mode: ro}
+  - window: The host
+    id: host
+    pos: [0, 1]
+    children:
+      - text: "Installed: the components by cvc://."
+      - text: "session"
+        bind: sessions.one.state
+      - separator
+      - load: cvc://components/nicotina/signin.ari
+        as: one_signin
+        link:
+          session: {to: sessions.one, mode: rw}
+      - separator
+      - load: cvc://components/nicotina/feed.ari
+        as: one_feed
+        link:
+          session: {to: sessions.one, mode: rw}

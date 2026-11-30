@@ -23,9 +23,18 @@ cvcpkg install nicotina
 nicotina --instance https://tx.wtf
 ```
 
-The `nicotina` package depends on `ari` and `arigl`. It installs:
+Two packages, both documents only (their recipes are in `recipes/`; the `packages` job in CI
+builds, packs and checks them, and `publish-nicotina` publishes them to cvcpkg.org by hand):
 
-- `share/nicotina/`: the documents and components (`main.ari`, `ui/*.ari`).
+- **`nicotina-components`**, nicotina's TX.WTF views as components another app mounts
+  ([docs/COMPONENTS.md](docs/COMPONENTS.md)): one site's session, the sign-in, a profile, the
+  feed, DMs and the whole window, in `share/nicotina/components/`, with the libraries they import
+  (`share/nicotina/ui/`, `site.ari`). A stock ari or arigl in the same prefix finds each as
+  `cvc://components/nicotina/<name>.ari`, with no flag. It depends on `ari`.
+- **`nicotina`**, the app, which depends on `nicotina-components`, `ari` and `arigl`. It installs:
+
+- `share/nicotina/`: the app's documents (`main.ari`, `nicotina.ari`) and the fleet's network
+  policy (`fleet.policy`).
 - `bin/nicotina` (`nicotina.cmd` on Windows): a launcher script. It runs the
   client's main document in a stock host, with the host flags the client needs: the
   network for the chosen instance's origin and the TX.WTF fleet's sites (`fleet.policy`) and

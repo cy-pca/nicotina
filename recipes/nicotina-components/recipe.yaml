@@ -1,0 +1,50 @@
+schema_version: 1
+recipe:
+  name: nicotina-components
+  upstream_version: "0.0.1"
+  cvc_revision: 1
+  maintainer: "cvcpkg group"
+  maintainer_email: "info@cvcpkg.org"
+  maintainer_url: "https://cvcpkg.org"
+  homepage: https://github.com/cy-pca/nicotina
+  license: MIT
+  tags: [client, txwtf, ariadne, components]
+  description: >-
+    nicotina's TX.WTF views as Ariadne components another app mounts beside its own
+    (docs/COMPONENTS.md): one site's session (live updates, what's new), the sign-in, a profile, the
+    feed and posts, direct messages (end-to-end encrypted where the host keeps keys), and the whole
+    TX.WTF window. A stock ari or arigl in the same prefix finds them as
+    cvc://components/nicotina/<name>.ari. Documents only; no launcher, no network policy.
+
+# Documents, nothing compiled, so one build serves every platform ari runs on. The components and
+# the libraries they import install under share/nicotina/ (where nicotina's own documents import
+# them by relative path, from an install, a checkout, or a web page alike), and each component again
+# under share/libcvc/ariadne/components/nicotina/, its imports pointed back at share/nicotina/, which
+# is how a host addresses it as cvc://components/nicotina/<name>.ari.
+source:
+  # This repository: recipes/nicotina-components/../.. is its root.
+  type: vendored
+  path: ../..
+
+patches: []
+
+depends:
+  build: []
+  runtime:
+    - name: ari
+      version: ">=4.0.9"
+  host_tools: []
+
+build:
+  build_type_independent: true
+  matrix:
+    - platform: any
+      script: build.sh
+
+package:
+  files:
+    - share/nicotina/components/
+    - share/nicotina/ui/
+    - share/nicotina/site.ari
+    - share/libcvc/ariadne/components/nicotina/
+    - share/doc/nicotina-components/
