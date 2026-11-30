@@ -113,11 +113,15 @@ functions: |
                       "logo" logo))))))))
   ;; Who the credential is: GET /user/. In with the account; out, and why, without it. A refused
   ;; token is dropped, as a session that ended.
+  ;; Before it says in, the conversations' first look (ses-dms: where each is now), so that it
+  ;; comes before any view's own first look at them: a message that comes between the two is
+  ;; then new, not taken as where its conversation already was.
   (defun ses-account ()
     (let ((r (nic-get "session" "/user/")))
       (if (nic-ok? r)
         (begin
           (state-set-tree "session.me" (nic-account-of "session" (nic-json r)))
+          (if (!= (nic-sget "session.news.dm_primed") "1") (try (ses-dms) (catch (e) nil)))
           (ses-state "in" ""))
         (if (or (= (nic-status r) 401) (= (nic-status r) 403)
                 (and (= (nic-status r) 0) (string.contains (get-attr r "error") "no credential")))
