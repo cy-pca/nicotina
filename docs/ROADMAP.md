@@ -149,12 +149,19 @@ on TX.WTF is tracked as T-items in the TX.WTF repository.
   browser, and the metered prompt chat.
 - **M4, ship:** publish the cvcpkg recipe for linux-x86_64, macOS and Windows,
   with an end-to-end smoke test in CI against a development instance.
+- **Components, for other apps (docs/COMPONENTS.md):** nicotina's views as components another
+  Ariadne app mounts beside its own, the sublevels app first: the session, the sign-in, a profile,
+  the feed, DMs and the whole window, and the nicotina-components package. Steps N1 to N6 there.
+  - **Sign-in events (N5b; the sublevels plan's N6):** `sessions.<key>.event` = {kind, user, host,
+    seq}, kind one of `signed_in`, `restored`, `switched`, `signed_out`, `expired`, the contract an
+    outer app watches (COMPONENTS.md 3.11; cy-pca/nicotina#59).
 - **M5, apps on TX.WTF:** the instance's app launcher lists this client and
   other Ariadne apps, all signing in with TX.WTF.
 
 ## Open questions
 
-- **An outer app's own action after a sign-in (option 2, not built; Joe, 2026-11-30).** An app that
+- **An outer app's own action after a sign-in (option 2, not built; Joe, 2026-11-30; the sublevels
+  side: cy-pca/sublevels#83).** An app that
   mounts nicotina's sign-in (the sublevels app) might replace what the sign-in does after a sign-in
   by naming an action in a mount argument: `on_signed_in: "<app>.<verb>"`. Today it watches the
   sign-in events instead (`sessions.<key>.event`, docs/COMPONENTS.md 3.11, option 1). Open:
