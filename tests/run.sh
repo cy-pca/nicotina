@@ -237,7 +237,8 @@ check "ari check with --net-allow: it loads" "$out/check-net.txt" "exit 0"
 # schema` (and refuses validate's flags before the command), and one built without
 # json-schema-validator says so (exit 4): both skip.
 docs=("$root"/share/nicotina/*.ari "$root"/share/nicotina/ui/*.ari "$root"/share/nicotina/components/*.ari
-      "$root"/tests/host.ari "$root"/tests/host_two.ari "$root"/tests/host_signin.ari "$root"/tests/events_test.ari)
+      "$root"/tests/host.ari "$root"/tests/host_two.ari "$root"/tests/host_signin.ari "$root"/tests/events_test.ari
+      "$root"/tests/host_two_dm.ari)
 if ! "$ARI" schema >/dev/null 2>&1; then
   skip "ari validate (this ari has none: libcvc 4.0.7, transfix/libcvc#1464)"
 else

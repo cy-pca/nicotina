@@ -11,6 +11,10 @@
 #  3. ada opens it again: the host opens mary's message.
 #  4. ada answers in a tmux pane, as a person types (bin/nicotina --terminal): the host seals it.
 #  5. mary (e2ee.js) opens ada's answer.
+#  6. A second site (another stub), the same key store (docs/COMPONENTS.md 4.1): ada opens its
+#     conversation 902 and the store holds a handle for each site; mary writes there with e2ee.js;
+#     one nicotina signed in to both sites opens both sites' messages; ada answers on the second
+#     site in a tmux pane, and mary there opens it; the second server holds ciphertext only.
 # And what may never happen: the stub (the server) holding either text, an output or the screen
 # showing a private key or a token, the key store open to others.
 #
@@ -104,6 +108,71 @@ stop
 # 5. mary opens it.
 peer recv 902 >"$out/e2ee-peer-recv.txt" 2>&1
 check "e2ee: mary (e2ee.js) opens ada's answer" "$out/e2ee-peer-recv.txt" "ok $first" "ok $answer"
+
+# 6. a second site, the same key store
+stub2_pid=
+stop_stub2() { [ -z "$stub2_pid" ] || kill "$stub2_pid" 2>/dev/null; }
+on_exit stop_stub2
+python3 -I -B "$here/stub_txwtf.py" --port 0 --port-file "$work/port2" --log "$out/stub2.log" \
+  --signed-in ada --signed-in mary 2>"$out/stub2.stderr" &
+stub2_pid=$!
+for _ in $(seq 100); do [ -s "$work/port2" ] && break; sleep 0.05; done
+[ -s "$work/port2" ] || { echo "tests: the second stub did not start" >&2; exit 2; }
+base2="http://127.0.0.1:$(cat "$work/port2")"
+hostport2=${base2#http://}
+# the second site's session under its own name (site.ari's site-cred-name: txwtf.<host>, a : made
+# -), as nicotina keeps each site's: both stubs issue the same tokens, so the names keep them apart
+name2="txwtf.${hostport2//:/-}"
+(umask 077 && printf '%s %s %s\n' "$name2" "$base2" "$(cat "$(token_file ada)")" \
+  >>"$xdg/nicotina/credentials")
+dm_snap2() { # dm_snap2 NAME: ada's conversation 902 on the second site
+  "$ARI" snapshot --width 80 --height 40 --net-allow "$base2" \
+    --credential-store "$xdg/nicotina/credentials" --e2ee-store "$keys" "$main" \
+    --instance "$base2" --start dm:902 >"$out/e2ee-$1.txt" 2>&1
+}
+peer2() { # peer2 ARGS...: mary on the second site, through e2ee.js, with keys of her own there
+  node "$here/e2ee_peer.js" --base "$base2" --token-file "$(token_file mary)" --js "$TXWTF_JS" \
+    --state "$work/mary2-e2ee.json" "$@"
+}
+dm_snap2 two-empty
+check "e2ee, a second site: ada opens its encrypted conversation: empty, with a box" \
+  "$out/e2ee-two-empty.txt" "@mary@$hostport2" "No messages yet." "Message: ["
+check "e2ee, a second site: ... the host published her keys there" "$out/stub2.log" \
+  '"path": "/e2ee/keys", "status": 200'
+handles=$(python3 -I -B -c 'import json, sys; print(" ".join(sorted(json.load(open(sys.argv[1]))["handles"])))' "$keys")
+h1="txwtf.${hostport//:/-}.1" h2="txwtf.${hostport2//:/-}.1" # ada's handle at each (site-name)
+if printf '%s\n' $handles | grep -qxF "$h1" && printf '%s\n' $handles | grep -qxF "$h2"; then
+  pass "e2ee, a second site: one key store, a handle for each site ($handles)"
+else
+  fail "e2ee, a second site: the store's handles are [$handles], not $h1 and $h2"
+fi
+second="Hello Ada, from the second site."
+peer2 send 902 1 "$second" >"$out/e2ee-two-peer-send.txt" 2>&1
+check "e2ee, a second site: mary (e2ee.js) seals and sends there" "$out/e2ee-two-peer-send.txt" "sent "
+# both sites at once, in one app with the one store: a DMs component a site, side by side
+"$ARI" snapshot --width 160 --height 40 --net-allow "$base" --net-allow "$base2" \
+  --credential-store "$xdg/nicotina/credentials" --e2ee-store "$keys" "$root/tests/host_two_dm.ari" \
+  --one "$base" --two "$base2" >"$out/e2ee-two-both.txt" 2>&1
+check "e2ee, both sites in one app: each site's message opened, from one store" \
+  "$out/e2ee-two-both.txt" "Hello Ada, sealed by TX.WTF's own e2ee.js." "$second"
+check_not "e2ee, both sites: ... nothing it could not open" "$out/e2ee-two-both.txt" \
+  "could not be decrypted" "another device" "is in use by another process"
+answer2="Hi Mary, on the second site too."
+start ftxui "$xdg" "$base2" -- --start dm:902
+step "e2ee, a second site: nicotina in a terminal, its conversation" "$second" "Message: ["
+type_text "$answer2"
+keys Enter
+step "e2ee, a second site: ada's answer, sealed and sent" "Sent." "  $answer2"
+stop
+peer2 recv 902 >"$out/e2ee-two-peer-recv.txt" 2>&1
+check "e2ee, a second site: mary (e2ee.js) opens ada's answer there" "$out/e2ee-two-peer-recv.txt" \
+  "ok $second" "ok $answer2"
+curl -s -H "Authorization: Bearer $(cat "$(token_file mary)")" \
+  "$base2/e2ee/dm/conversations/902/messages" >"$out/e2ee-two-server-view.json"
+check "e2ee, a second site: its server holds the conversation as ciphertext only" \
+  "$out/e2ee-two-server-view.json" '"ciphertext"'
+check_not "e2ee, a second site: ... never the text" "$out/e2ee-two-server-view.json" \
+  "Hello Ada" "Hi Mary"
 
 # The server never had either text, and no key or token was shown anywhere.
 curl -s -H "Authorization: Bearer $(cat "$(token_file mary)")" \
