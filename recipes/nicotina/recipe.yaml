@@ -1,0 +1,52 @@
+schema_version: 1
+recipe:
+  name: nicotina
+  upstream_version: "0.0.1"
+  cvc_revision: 1
+  maintainer: "cvcpkg group"
+  maintainer_email: "info@cvcpkg.org"
+  maintainer_url: "https://cvcpkg.org"
+  homepage: https://github.com/cy-pca/nicotina
+  license: MIT
+  tags: [client, txwtf, ariadne, social]
+  description: >-
+    nicotina, a client for TX.WTF sites written as Ariadne documents: the feed and posts, profiles,
+    hashtags, notifications, search, end-to-end encrypted direct messages, mail, and the admin
+    screens, live over each site's /ws/events, several sites at once. In a window (arigl) or a
+    terminal (ari, FTXUI or tvision), over SSH too. `nicotina --instance https://tx.wtf` starts it.
+
+# The app around nicotina-components: its main document, its copy of the client per site, the TX.WTF
+# fleet's network policy and the launcher, which runs the stock ari or arigl in the same prefix.
+# Documents and a shell script, nothing compiled.
+source:
+  # This repository: recipes/nicotina/../.. is its root.
+  type: vendored
+  path: ../..
+
+patches: []
+
+depends:
+  build: []
+  runtime:
+    - name: nicotina-components
+      version: "==0.0.1"
+    - name: ari
+      version: ">=4.0.9"
+    - name: arigl  # a window; in a terminal only ari is needed
+      version: ">=4.0.9"
+  host_tools: []
+
+build:
+  build_type_independent: true
+  matrix:
+    - platform: any
+      script: build.sh
+
+package:
+  files:
+    - bin/nicotina
+    - bin/nicotina.cmd
+    - share/nicotina/main.ari
+    - share/nicotina/nicotina.ari
+    - share/nicotina/fleet.policy
+    - share/doc/nicotina/

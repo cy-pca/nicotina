@@ -591,6 +591,14 @@ documents only and one build for every platform:
   example a TX.WTF instance's `/apps/nicotina/components/`, or stages its own copy beside its page.
 - Publishing is Joe's call: the versions, the cvcpkg organisation (cy-pca, as sublevels), and a
   publish workflow like cy-pca/sublevels' `publish-sublevels.yml`.
+- **As built (N5):** `recipes/nicotina-components` and `recipes/nicotina`, version 0.0.1, `source:
+  vendored`. The `cvc://` copies under `share/libcvc/ariadne/components/nicotina/` are whole copies
+  of the components, their imports rewritten to point back at `share/nicotina/` (a mounted
+  document needs its own `init:`, `on_tick:` and `root:`, which a one-line `import:` wouldn't carry).
+  CI's `packages` job builds both into a prefix of packaged hosts, packs both, and runs
+  `ci/check-packages.sh`: the components by `cvc://` with no `--component-path` (`tests/host_cvc.ari`,
+  no warning given `--e2ee-store`), and the installed app and launcher. `publish-nicotina.yml`
+  (dispatch, main only) packs, checks, publishes both to cy-pca and installs from cvcpkg.org.
 
 ## 6. The work, in pull requests
 
@@ -608,7 +616,7 @@ Each step is one pull request with tests. nicotina behaves the same at every ste
 | N4.3c | `tests/e2ee.sh --two` (two sites' encrypted DMs from one store), on a host with the `e2ee-*` verbs | as listed |
 | N4b | **Guests** (3.7): `session.state: guest`, **Browse as a guest** on the sign-in form, the public routes for the feed, posts, replies, tags and search, and **Sign in to ...** in place of what needs an account | `ari snapshot` of the feed, a post and search as a guest in FTXUI and tvision: the stub sees no `Authorization` header on any request; Like reads **Sign in to like**, and opens the sign-in form; signing in from there keeps the post open |
 | N5a | **The sign-in and the session self-contained** (2.1), for the sublevels app (cy-pca/sublevels#74), which mounts them alone | `tests/host_signin.ari`, a host with only the session and the sign-in: `ari check` with no warning at all; the form signed out; with a kept session, who is signed in and Sign out; in tmux, signed in once (one `/user/login`) |
-| N5 | **The packages.** `recipes/nicotina-components/` and `recipes/nicotina/`, the shims, the README's install section. CI builds both from the checkout into a prefix and runs `tests/host.ari` there through `cvc://components/nicotina/...` with no `--component-path`. | that CI job, and run.sh against the installed `nicotina` |
+| N5 | **The packages.** `recipes/nicotina-components/` and `recipes/nicotina/`, the `cvc://` copies, the README's install section, `publish-nicotina.yml`. CI builds both from the checkout into a prefix, packs them, and runs `tests/host_cvc.ari` there through `cvc://components/nicotina/...` with no `--component-path`. | CI's `packages` job (`ci/check-packages.sh`): every file installed; `cvc://` resolving with no warning; a kept session through `cvc://`; the installed launcher, `main.ari` loading, a kept session opening the window |
 | N6 | **The pairing code** (3.5) in `signin`, where the host has `oidc.device` and the site has a nicotina client | the stub grows the device endpoints and `/user/login/oidc`. `ari snapshot` shows the code in FTXUI and tvision. A tmux run approves it at the stub and lands signed in. local.sh runs it against a local txwtf with the client registered. |
 | N7 | **Multi-device DMs** (4.1), once txwtf and libcvc have them: `dm` seals for every device of a conversation's people, and lists your own devices beside the key controls | the stub with two devices for one account: a message sent from one is read on both, and on a peer's two |
 

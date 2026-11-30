@@ -7,6 +7,10 @@ name: ci
 #                (text, and a PNG under Xvfb), and bin/nicotina typed at in tmux. Once with the
 #                plain ari and once with ari-media, the ari with a player, which is the one that
 #                runs the cards' video and audio checks.
+#   packages     the nicotina-components and nicotina recipes (recipes/), built from this checkout
+#                into a prefix beside the packaged hosts and packed, then used as an installed host
+#                uses them (ci/check-packages.sh): the components by cvc://components/nicotina/...
+#                with no --component-path, and the installed app and its launcher.
 #   integration  tests/local.sh: the client against a real txwtf server it starts on a fresh
 #                SQLite database. txwtf-cp312 is installed from cvcpkg.org, where cy-pca/txwtf
 #                publishes it to the public cy-pca organization on v* tags, so no token is needed
@@ -86,6 +90,40 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: unit-outputs-${{ matrix.ari }}
+          path: ${{ runner.temp }}/out
+          retention-days: 7
+
+  packages:
+    needs: plan
+    if: needs.plan.outputs.tests == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-cvcpkg
+      - name: Install ari, ari-media and arigl (cvcpkg)
+        run: bash ci/install-hosts.sh ~/nicotina-ci
+      # The recipes as cvcpkg builds them, from this checkout (source: vendored), into the hosts'
+      # prefix; and packed on their own (cvcpkg pack builds each in isolation), which checks each
+      # recipe's package.files against what its build installs.
+      - name: Build and pack the recipes
+        run: |
+          set -euo pipefail
+          for r in nicotina-components nicotina; do
+            cvcpkg build "$r" --local --platform any --prefix ~/nicotina-ci/deps
+            cvcpkg pack "$r" --recipes-dir recipes --no-default-recipes --platform any \
+              --output-dir "$RUNNER_TEMP/dist"
+          done
+          ls -l "$RUNNER_TEMP/dist"
+      - name: ci/check-packages.sh
+        env:
+          NICOTINA_TEST_OUT: ${{ runner.temp }}/out
+        run: bash ci/check-packages.sh ~/nicotina-ci/deps
+      - name: Keep the outputs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: packages-outputs
           path: ${{ runner.temp }}/out
           retention-days: 7
 
