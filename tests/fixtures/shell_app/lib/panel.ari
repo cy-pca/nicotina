@@ -1,0 +1,11 @@
+# tests/fixtures/shell_app's window: its dataset's status, and what its credential probe found.
+units:
+  panel:
+    window: Orrery
+    size: [680, 140]
+    children:
+      - text: Mercury Venus Earth Mars
+      - text: Sun
+        bind: data.sun.status
+      - text: Probe
+        bind: probe

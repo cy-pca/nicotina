@@ -407,6 +407,28 @@ ARI=$NICOTINA_ARI ARIGL=$NICOTINA_ARIGL tests/run.sh
 TXWTF_JS=~/src/txwtf/txwtf/static/js NODE_PATH=... ARI=$NICOTINA_ARI tests/e2ee.sh
 ```
 
+**`tests/shell.sh`: nicotina in libcvc's application shell** (libcvc's ARIADNE_SHELL.md 4.12, the
+nicotina golden, nicotina's half; about 10 s, no tmux).
+- **The setup.** The shell (`cvc://components/shell.ari`) opens nicotina from its catalog with a
+  network policy and a credential store of its own, as `bin/nicotina` runs it, signed in as ada.
+  A post at the top of her feed links to a page and to an application
+  ([tests/fixtures/shell_app](tests/fixtures/shell_app)) that the test packs with `ari pack`,
+  signed with a key made for the run, and the stub serves.
+- **The steps.** `ari snapshot --click` clicks the post's links in nicotina's card, as the mouse
+  does: the page is not a document, so nicotina copies it; the application opens at once, beside
+  nicotina, with the shell's badge (the stub's origin, pinned by the link, signed), its dataset
+  loaded from the pack.
+- **The checks.** The opened application asks the stub who is signed in with nicotina's
+  credential name and finds none (the shell keeps credentials per principal), while nicotina's
+  own requests carry ada's token; the pack is fetched once; no output shows a token.
+- **What it needs.** An `ari` whose shell grants `request.open` and whose `snapshot` clicks
+  (libcvc's SH14 and SH15). With an older one it skips. A libcvc build's `ari` finds the shell
+  with `COMPONENTS` (its `src/cvc/ariadne`).
+
+```bash
+ARI=~/src/libcvc/build/bin/ari COMPONENTS=~/src/libcvc/src/cvc/ariadne tests/shell.sh
+```
+
 **`tests/local.sh`: a real txwtf instance it starts itself** (about 70 s). It uses txwtf's
 own server from a cvcpkg prefix, on a fresh SQLite database.
 [tests/txwtf_local.py](tests/txwtf_local.py) makes the accounts with txwtf's core functions:
@@ -449,7 +471,8 @@ test instance and an account made for it, never a person's account.
 NICOTINA_LIVE_ENV=~/.config/nicotina/dev.tx.wtf-test-account.env tests/live.sh
 ```
 
-**CI.** [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs `tests/run.sh` (`unit`)
+**CI.** [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs `tests/run.sh` and
+`tests/shell.sh` (`unit`; the second skips until a released `ari` has libcvc's SH15)
 and `tests/local.sh` (`integration`, with txwtf from cvcpkg) on GitHub-hosted runners, for every
 pull request and every push to `main`. [ci/README.md](ci/README.md) has the details and the same
 steps to run locally. Both jobs install the `ari` and `arigl` packages from cvcpkg.org, as a

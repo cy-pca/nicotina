@@ -83,6 +83,13 @@ jobs:
           # SDL's dummy sound: a runner has no sound device, and the checks need none.
           SDL_AUDIO_DRIVER: dummy
         run: ARI=~/nicotina-ci/deps/bin/${{ matrix.ari }} ARIGL=~/nicotina-ci/deps/bin/arigl bash tests/run.sh
+      # nicotina in libcvc's application shell (libcvc's ARIADNE_SHELL.md 4.12): it skips until
+      # the released ari's snapshot clicks (--click, libcvc SH15).
+      - name: tests/shell.sh
+        if: success() || failure()
+        env:
+          NICOTINA_TEST_OUT: ${{ runner.temp }}/out
+        run: ARI=~/nicotina-ci/deps/bin/${{ matrix.ari }} bash tests/shell.sh
       # The tests search every output for the session tokens and fail if one is there, so what
       # is uploaded holds none.
       - name: Keep the outputs

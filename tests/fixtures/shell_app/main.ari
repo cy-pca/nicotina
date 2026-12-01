@@ -1,0 +1,39 @@
+# The application a post links to in tests/shell.sh (nicotina in an Ariadne shell): a document
+# with a scene, an import and a dataset, which the test packs with `ari pack` (signed with a key
+# made for the run) for the stub to serve. @ORIGIN@ is the stub's origin, written in by the test.
+#
+# Opened by the shell from nicotina's post, it runs as the stub's origin's principal, sandboxed.
+# Its init: asks the stub for the signed-in account with nicotina's credential name (txwtf): the
+# shell keeps credentials per principal, so it finds none, and says so in its window.
+
+meta: { name: Orrery, description: Planets around a sun, version: 1.0.0, min_libcvc: "0.0.0" }
+
+requires:
+  - net
+  - {name: gl.scene, optional: true}   # its scene where the host draws one; its panel anywhere
+
+import: lib/panel.ari
+
+data:
+  sun: data/sun.off
+
+init: |
+  (set r (try (http-get "@ORIGIN@/user/" (dict "auth" "txwtf"))
+              (catch (e) (dict "status" -1 "error" (get-attr e "message")))))
+  (state-set "probe" (if (= (get-attr r "status") 200) "it read nicotina's session"
+                       (str-concat "no session: " (get-attr r "error"))))
+
+scene:
+  chrome: false
+  background: { top: [0.12, 0.14, 0.26], bottom: [0.02, 0.02, 0.05] }
+  cameras:
+    - { camera: main, position: [4.5, -5.5, 3.5], target: [0.2, -0.1, 0.0], fov: 40 }
+  nodes:
+    - { node: sun, source: { data: sun }, material: { color: [1.0, 0.72, 0.18] } }
+    - { node: earth, type: geometry, source: { sphere: 0.35 },
+        transform: { position: [1.7, 0.4, -0.3] }, material: { color: [0.20, 0.50, 0.92] } }
+  lights:
+    - rig: three_point
+
+windows:
+  - include: panel
