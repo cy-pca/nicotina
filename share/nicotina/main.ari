@@ -322,14 +322,14 @@ on_tick: |
 # A copy of the client per slot, each with its own view state (ui: slots.<i>.ui, where its menu's
 # items set ui.cmd), the arguments, the fleet's sites, and the other slots (peers, read-only). Its
 # menu in the bar is named by its site's host (name:, libcvc 4.0.7; an older host names them
-# "nicotina 1", "nicotina 2" ...). It may hold what every loaded document does (its tray icon, its
-# settings page) and request.open, when this document holds it (in a shell that grants it).
+# "nicotina 1", "nicotina 2" ...). A repeated load: answers (has? ...) as this document does (libcvc
+# registers no grants of its own for one), so each copy holds request.open when this document holds
+# it, in a shell that grants it, and asks that shell to open the links nicotina does not follow.
 windows:
   - load: nicotina.ari
     as: nicotina
     repeat: (int (state-get "slots.n"))
     name: slots.{i}.ui.name
-    grants: [extend.tray, extend.settings, request.open]
     link:
       args: {to: args, mode: ro}
       ui: {to: "slots.{i}.ui", mode: rw}
