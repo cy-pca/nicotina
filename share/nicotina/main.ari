@@ -32,10 +32,13 @@ args:
           help: "The first view once signed in: feed, profile, settings, tags, alerts, search, compose, dms, mail, post:ID, dm:ID, tag:NAME, user:ID, view:ID[:N], search:TEXT, mail:FOLDER[:UID] (in the first mailbox) or mail:new; for an administrator also admin[:users|groups|invites|site|log], auser:ID, agroup:ID or agperm:ID. With no session kept, signup opens a new account's form instead of the sign-in form"}
 
 # Without --net (or --net-allow) the host has no http-request and keeps no credentials, and the
-# load fails here, naming what is missing. (nicotina.ari lists the rest.)
+# load fails here, naming what is missing. (nicotina.ari lists the rest.) request.open is the
+# shell's (libcvc's components/shell.ari): held here, it is passed on to each site's copy below,
+# which asks the shell to open the links nicotina does not follow itself.
 requires:
   - net
   - net.auth
+  - {name: request.open, optional: true}
 
 import:
   - site.ari                 # site-base, site-label, site-url, site-cred ...
@@ -319,7 +322,9 @@ on_tick: |
 # A copy of the client per slot, each with its own view state (ui: slots.<i>.ui, where its menu's
 # items set ui.cmd), the arguments, the fleet's sites, and the other slots (peers, read-only). Its
 # menu in the bar is named by its site's host (name:, libcvc 4.0.7; an older host names them
-# "nicotina 1", "nicotina 2" ...).
+# "nicotina 1", "nicotina 2" ...). A repeated load: answers (has? ...) as this document does (libcvc
+# registers no grants of its own for one), so each copy holds request.open when this document holds
+# it, in a shell that grants it, and asks that shell to open the links nicotina does not follow.
 windows:
   - load: nicotina.ari
     as: nicotina

@@ -63,6 +63,19 @@ requires:
   - {name: ui.fullscreen, optional: true}  # the viewer's Full screen; without it, the window
   - {name: image.badge, optional: true}  # "+N" over the grid's last tile; else a line under it
   - {name: e2ee-seal, optional: true}  # end-to-end encrypted DMs; without it they stay locked
+  # ... and the rest of the e2ee-* verbs the DMs call, each behind (has? "e2ee-seal"): listed, so
+  # a shell on a host that keeps no keys mounts nicotina (a mount is refused for a function a
+  # program calls that the host lacks and requires: does not name)
+  - {name: e2ee-status, optional: true}
+  - {name: e2ee-identity, optional: true}
+  - {name: e2ee-create, optional: true}
+  - {name: e2ee-prekeys, optional: true}
+  - {name: "e2ee-session?", optional: true}
+  - {name: e2ee-open, optional: true}
+  - {name: e2ee-sent, optional: true}
+  - {name: e2ee-forget, optional: true}
+  - {name: e2ee-backup, optional: true}
+  - {name: e2ee-restore, optional: true}
   - {name: file-pick, optional: true}  # Attach on a new post; without it, a post is text only
   - {name: http-upload, optional: true}  # ... and the upload of what Attach picked
   - {name: file-forget, optional: true}  # ... and Remove, letting go of a picked file
@@ -73,6 +86,12 @@ requires:
   - {name: notify, optional: true}
   - {name: notify-read, optional: true}
   - {name: notify-clear-all, optional: true}
+  # A shell that opens documents (libcvc's components/shell.ari, ARIADNE_SHELL.md 4.12): a link
+  # in a post that nicotina does not follow itself is handed to it with (app-open URL), and an
+  # Ariadne document opens beside nicotina, sandboxed, as its own application. Without it (on
+  # its own, or in a host that grants no such thing) the link is copied, as before.
+  - {name: request.open, optional: true}
+  - {name: app-open, optional: true}
   - json-parse
   - state-set-tree
 

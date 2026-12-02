@@ -154,6 +154,12 @@ path, status and whether the request carried a valid bearer token; an upload's
 file, once whole, gets a line of its own with its name, size and sha256.
 
   python3 stub_txwtf.py --port 0 --port-file PORTFILE --log LOG
+
+For tests/shell.sh (nicotina in an Ariadne shell): --apps DIR serves DIR's files at
+GET /apps/NAME, public, an .aria as application/vnd.cvc.aria+zip and an .html as a page, as a
+site serves an application's download; --post-html-file FILE puts a post of charles's at the top
+of the home feed once FILE exists, its text FILE's HTML (a link to one of them, which the test can
+write once it knows the stub's port).
 """
 
 import argparse
@@ -182,6 +188,19 @@ import stub_mail  # noqa: E402
 
 PASSWORD = "correct horse"
 NO_LIVE = False  # --no-live
+APPS = None  # --apps DIR: GET /apps/NAME serves DIR/NAME
+POST_HTML_FILE = None  # --post-html-file FILE: charles's post at the top of the feed, once it exists
+
+
+def post_from_file():
+    """--post-html-file: once its file exists, its HTML becomes a post of charles's at the top of
+    the home feed (once; the caller holds the state's lock)."""
+    global POST_HTML_FILE
+    if POST_HTML_FILE and os.path.isfile(POST_HTML_FILE):
+        with open(POST_HTML_FILE, encoding="utf-8") as f:
+            html = f.read().strip()
+        POST_HTML_FILE = None
+        FEED.insert(0, post("charles", 390, "2026-10-31T09:00:00", html, None, (0, 0, 1, 12)))
 TOP_LEVEL = ("/user/", "/billing/", "/social/", "/uploads/", "/static/", "/notifications", "/ws/",
              "/stub/",
              "/search/", "/site/", "/group/", "/invite/", "/logs/", "/perms/", "/e2ee/",
@@ -1148,6 +1167,8 @@ def make_handler(state):
             return status
 
         def handle_one(self, method):
+            with state.lock:
+                post_from_file()
             path, _, query = self.path.partition("?")
             query = parse_qs(query)
             # The instance may sit below a path: start at the first known top-level segment.
@@ -1156,6 +1177,19 @@ def make_handler(state):
                 path = path[min(starts):]
             if method == "POST" and path == "/user/login":
                 return self.login(), None
+            if method == "GET" and APPS and self.path.startswith("/apps/"):
+                # --apps: an application's pack or a page, public, as a site serves a download
+                name = unquote(self.path[len("/apps/"):].partition("?")[0])
+                full = os.path.join(APPS, name)
+                if ("/" in name or "\\" in name or name.startswith(".")
+                        or not os.path.isfile(full)):
+                    return self.reply(404, {"detail": "Not Found"}), None
+                with open(full, "rb") as f:
+                    data = f.read()
+                mime = ("application/vnd.cvc.aria+zip" if name.endswith(".aria")
+                        else "text/html; charset=utf-8" if name.endswith(".html")
+                        else "application/octet-stream")
+                return self.reply_bytes(200, data, mime), None
             if method == "POST" and path == "/stub/push":
                 return self.push(self.json_body() or {}), None
             if method == "POST" and path == "/stub/drop":
@@ -1990,10 +2024,17 @@ def main():
     )
     ap.add_argument("--no-live", action="store_true",
                     help="no /ws/ticket (404), as a txwtf without live updates for clients")
+    ap.add_argument("--apps", metavar="DIR",
+                    help="serve DIR's files at GET /apps/NAME (an .aria as an application's pack)")
+    ap.add_argument("--post-html-file", metavar="FILE",
+                    help="once FILE exists, a post of charles's at the top of the home feed, its "
+                    "text FILE's HTML")
     args = ap.parse_args()
 
-    global LIVE, ADMIN, MAIL, NO_LIVE
+    global LIVE, ADMIN, MAIL, NO_LIVE, APPS, POST_HTML_FILE
     NO_LIVE = args.no_live
+    APPS = os.path.abspath(args.apps) if args.apps else None
+    POST_HTML_FILE = os.path.abspath(args.post_html_file) if args.post_html_file else None
     state = State(args.log)
     LIVE = state
 

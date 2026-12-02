@@ -153,7 +153,12 @@ units:
         runs: post.runs
         emoji: post.emoji
         size: 592
-        on_link: (begin (state-set "link.href" (get-attr event "href")) (state-set "ui.cmd" "link"))
+        on_link: |
+          (begin
+            (state-set "link.href" (get-attr event "href"))
+            (state-set "link.from" (str-concat "posted by " (state-get "post.author_handle") ", "
+                                               (state-get "post.web")))
+            (state-set "ui.cmd" "link"))
         visible_when: (= (state-get "post.v_runs") "1")
       - type: group
         repeat: (state-get "post.lines")
@@ -455,6 +460,8 @@ functions: |
               "reposted" (if (opt p "user_has_reposted" nil) "1" "")
               "my_repost" (text (opt p "user_repost_id" ""))
               "web" (web-of p)
+              ;; whose post it is: what the card's on_link: tells a shell it opens a link for
+              "by" (handle (text (opt a "username" "?")))
               "note" (repost-note q)
               "tags" tags
               "tag_pick" ""

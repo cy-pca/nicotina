@@ -422,12 +422,33 @@ functions: |
   ;; app shows: a hashtag's posts (/tag/NAME), a person's profile (/user/NAME, the account
   ;; GET /user/by-username/{name} names), a post or a profile by id (/app/post/ID,
   ;; /app/profile/ID), on this instance whether the href is a path or a whole URL. nicotina
-  ;; never opens a browser: any other link is copied (Copy link), or shown where the host
-  ;; has no clipboard.
+  ;; never opens a browser: any other link goes to open-in-shell, which copies it (Copy link),
+  ;; or shows it where the host has no clipboard.
   (defun copy-link (url)
     (if (= (state-get "session.caps.clip") "1")
       (begin (clipboard-set url) (say (str-concat "Link copied: " url)))
       (say (str-concat "Link: " url))))
+  ;; A link nicotina does not follow itself. Inside a shell that opens documents
+  ;; (request.open: libcvc's components/shell.ari, ARIADNE_SHELL.md 4.12), the shell is asked
+  ;; to open it beside nicotina, as an application of its own: it looks at what the link is
+  ;; (app-open's kind) and opens an Ariadne document (.ari, .aria) sandboxed, as its origin's,
+  ;; with its badge, saying who asked (link.from: the post's author and address, which the
+  ;; card's on_link: sets). A link that is not a document (kind other) is copied, as before;
+  ;; so is one the shell would not open, saying why; and every link where there is no shell to
+  ;; ask (no request.open), so nicotina runs the same on its own and in the shell.
+  (defun open-in-shell (url)
+    (if (has? "request.open")
+      (begin
+        (set asked (app-open url (dict "from" (text (state-get "link.from")))))
+        (set why (get-attr asked "error"))
+        (if (get-attr asked "opened")
+          (say (str-concat "Opening " url))
+          (begin
+            (copy-link url)
+            (if (and (!= (text (get-attr asked "kind")) "other") (not (is-null why))
+                     (!= (text why) ""))
+              (fail (str-concat "Not opened: " (text why)))))))
+      (copy-link url)))
   (defun open-link (href)
     (let ((h (text href)))
       (begin
@@ -454,8 +475,9 @@ functions: |
                     (fail (str-concat "Couldn't find @" arg " (HTTP " (str (status r)) ")."))))))
             (if (and (or (= kind "post") (= kind "profile")) (!= arg ""))
               (go (str-concat kind "|" arg))
-              (copy-link (if (string.starts-with h "/") (str-concat (state-get "session.origin") h)
-                           h))))))))
+              (open-in-shell (if (string.starts-with h "/")
+                                (str-concat (state-get "session.origin") h)
+                                h))))))))
 
   ;; After signing in: who it is, then the feed, the first view (as the web app's home), or
   ;; the first time, the view --start names (profile, settings, tags, alerts, search, compose, post:ID,
