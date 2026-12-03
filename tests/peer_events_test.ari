@@ -1,0 +1,99 @@
+# tests/peer_events_test.ari — the sign-in events of an app that shares the host's credentials with
+# nicotina but none of its state (docs/COMPONENTS.md 3.12), as the sublevels app beside nicotina in
+# a shell does: two sessions for one site, "one" with nicotina's sign-in and "two" with none, which
+# only watches the credential. tests/run.sh runs it against a stub of its own:
+#
+#   ari test --net-allow BASE --set sites.one.instance=BASE tests/peer_events_test.ari
+#
+# In order, sharing the state: ada signs in on one's form (two: signed_in), one signs out (two:
+# signed_out), mary signs in (two: switched), and the site refuses mary's token, which one finds
+# out and forgets (two: signed_out; a peer can't tell an expiry from a sign-out).
+
+meta:
+  name: nicotina peer sign-in events test
+  min_libcvc: 4.0.9
+
+requires: [net, net.auth]
+
+import:
+  - ../share/nicotina/components/api.ari     # nic-sget, nic-site, nic-cred
+
+functions: |
+  ;; Wait until two's event seq is past n, 10 s at most; two's events, one "kind user" a line.
+  (defun events-after (n)
+    (begin
+      (set i 0)
+      (while (and (< i 50) (<= (seq-now) n))
+        (begin (sleep 0.2) (set i (+ i 1))))
+      (nic-sget "seen.log")))
+  (defun seq-now () (int (if (= (nic-sget "seen.seq") "") 0 (nic-sget "seen.seq"))))
+  (defun sign-in-as (user)
+    (begin
+      (state-set "includes.one_signin.login.username" user)
+      (state-set "includes.one_signin.login.password" "correct horse")
+      (state-set "includes.one_signin.ui.cmd" "login")))
+
+init: |
+  (state-set "sessions.one.slot" 0)
+  (state-set "sessions.two.slot" 1)
+  (state-set "seen.seq" 0)
+  (state-set "seen.log" "")
+  (state-set "sessions.one.cmd" "resume")
+  (state-set "sessions.two.cmd" "resume")
+
+# The peer's one reaction: each of two's events, logged.
+on_tick: |
+  (if (and (!= (nic-sget "sessions.two.event.seq") "")
+           (> (int (nic-sget "sessions.two.event.seq")) (seq-now)))
+    (begin
+      (state-set "seen.log" (str-concat (nic-sget "seen.log") (nic-sget "sessions.two.event.kind") " "
+                                        (nic-sget "sessions.two.event.user") "\n"))
+      (state-set "seen.seq" (int (nic-sget "sessions.two.event.seq")))))
+
+windows:
+  - load: ../share/nicotina/components/session.ari
+    as: one
+    link:
+      session: {to: sessions.one, mode: rw}
+      args: {to: sites.one, mode: ro}
+  - load: ../share/nicotina/components/session.ari
+    as: two
+    link:
+      session: {to: sessions.two, mode: rw}
+      args: {to: sites.one, mode: ro}
+  - window: The host
+    children:
+      - load: ../share/nicotina/components/signin.ari
+        as: one_signin
+        link:
+          session: {to: sessions.one, mode: rw}
+
+tests:
+  nothing_kept_no_event: |
+    (sleep 1)
+    (assert (= (seq-now) 0) (nic-sget "seen.log"))
+  signed_in_elsewhere: |
+    (sign-in-as "ada")
+    (set log (events-after 0))
+    (assert (string.ends-with log "signed_in ada\n") log)
+    (assert (= (nic-sget "sessions.two.state") "in") (nic-sget "sessions.two.state"))
+  signed_out_elsewhere: |
+    (set n (seq-now))
+    (state-set "includes.one_signin.ui.cmd" "signout")
+    (set log (events-after n))
+    (assert (string.ends-with log "signed_out ada\n") log)
+  switched_elsewhere: |
+    (set n (seq-now))
+    (sign-in-as "mary")
+    (set log (events-after n))
+    (assert (string.ends-with log "switched mary\n") log)
+  expired_elsewhere: |
+    ;; the site ends mary's session; one finds out and forgets the token; two sees it go
+    (http-request "POST" (str-concat (nic-site "sessions.one") "/user/logout") (dict "auth" (nic-cred "sessions.one")))
+    (set n (seq-now))
+    (state-set "sessions.one.cmd" "adopt")
+    (set log (events-after n))
+    (assert (string.ends-with log "signed_out mary\n") log)
+  four_events_no_more: |
+    (sleep 1)
+    (assert (= (length (string.split (string.trim (nic-sget "seen.log")) "\n")) 4) (nic-sget "seen.log"))

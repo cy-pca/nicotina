@@ -50,6 +50,13 @@
 #   signed-out   someone posted /user/logout and dropped the credential: out
 #   expired      someone saw the site refuse the token: the credential dropped, out
 #   signout      this posts /user/logout and drops the credential itself: out
+#
+# It also watches the credential itself, each frame it isn't busy (docs/COMPONENTS.md 3.12):
+# another application of the same host (a shell's sibling app, which shares the host's
+# credentials) may bind it or forget it. Bound while this session is out or a guest, it asks the
+# site who that is, as adopt does (signed_in, or switched for another account); forgotten while
+# it's in, it goes out (signed_out). Only a change counts: a credential the site can't be reached
+# with is asked about once, not every frame.
 
 meta:
   name: TX.WTF session
@@ -148,7 +155,13 @@ functions: |
           (let ((user (nic-sget "session.me.username")) (prev (nic-sget "session.event_last_user")))
             (begin
               (state-set "session.event_last_user" user)
-              (ses-event (if (and (= kind "signed_in") (!= prev "") (!= prev user)) "switched" kind) user))))
+              ;; a sign-in the last event already told (the watch's and the sign-in's own
+              ;; ses-account may both run for one sign-in, ses-watch): no second event
+              (if (not (and (= kind "signed_in") (= prev user)
+                            (or (= (nic-sget "session.event.kind") "signed_in")
+                                (= (nic-sget "session.event.kind") "switched")
+                                (= (nic-sget "session.event.kind") "restored"))))
+                (ses-event (if (and (= kind "signed_in") (!= prev "") (!= prev user)) "switched" kind) user)))))
         (if (or (= (nic-status r) 401) (= (nic-status r) 403)
                 (and (= (nic-status r) 0) (string.contains (get-attr r "error") "no credential")))
           (ses-forget-out "expired")
@@ -162,6 +175,16 @@ functions: |
     (begin
       (ses-site-info)
       (if (net-auth-has? (nic-cred "session") (nic-site "session")) (ses-account-as "restored") (ses-out "none"))))
+  ;; The credential, as another app of this host binds or forgets it (the top of this file):
+  ;; session.cred_had is what the last frame saw, "1" or "0".
+  (defun ses-watch ()
+    (let ((st (nic-sget "session.state")) (cred (nic-cred "session")) (site (nic-site "session")))
+      (if (and (!= cred "") (!= site "") (or (= st "in") (= st "out") (= st "guest")))
+        (let ((have (if (net-auth-has? cred site) "1" "0")) (had (nic-sget "session.cred_had")))
+          (begin
+            (if (!= have had) (state-set "session.cred_had" have))
+            (if (and (= have "1") (= had "0") (!= st "in")) (state-set "session.cmd" "credential"))
+            (if (and (= have "0") (= had "1") (= st "in")) (state-set "session.cmd" "credential-gone")))))))
   (defun ses-signout ()
     (begin
       (http-request "POST" (str-concat (nic-site "session") "/user/logout") (dict "auth" (nic-cred "session")))
@@ -380,6 +403,9 @@ functions: |
                 (begin (ses-site-info) (ses-state (nic-sget "session.state") (nic-sget "session.reason"))))
               (if (= cmd "resume") (ses-resume))
               (if (or (= cmd "signin-done") (= cmd "adopt")) (ses-account))
+              ;; the credential, bound or forgotten by another app of this host (ses-watch)
+              (if (= cmd "credential") (if (!= (nic-sget "session.state") "in") (ses-account)))
+              (if (= cmd "credential-gone") (if (= (nic-sget "session.state") "in") (ses-out "signed-out")))
               (if (= cmd "guest") (begin (state-set-tree "session.me" (dict)) (ses-state "guest" "")))
               (if (= cmd "signed-out") (ses-out "signed-out"))
               (if (= cmd "expired") (ses-forget-out "expired"))
@@ -419,6 +445,7 @@ init: |
 
 on_tick: |
   (ses-step)
+  (if (and (!= (nic-sget "session.busy") "1") (= (nic-sget "session.cmd") "")) (ses-watch))
   (if (!= (nic-sget "session.busy") "1") (ses-live-step))
   (if (and (!= (nic-sget "session.busy") "1") (ses-news-due?))
     (begin

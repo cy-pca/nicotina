@@ -239,7 +239,8 @@ check "ari check with --net-allow: it loads" "$out/check-net.txt" "exit 0"
 docs=("$root"/share/nicotina/*.ari "$root"/share/nicotina/ui/*.ari "$root"/share/nicotina/components/*.ari
       "$root"/tests/host.ari "$root"/tests/host_two.ari "$root"/tests/host_signin.ari "$root"/tests/events_test.ari
       "$root"/tests/host_two_dm.ari "$root"/tests/host_dm.ari "$root"/tests/host_feed.ari
-      "$root"/tests/host_profile.ari)
+      "$root"/tests/host_profile.ari
+      "$root"/tests/peer_events_test.ari)
 if ! "$ARI" schema >/dev/null 2>&1; then
   skip "ari validate (this ari has none: libcvc 4.0.7, transfix/libcvc#1464)"
 else
@@ -303,6 +304,23 @@ if "$ARI" test --help >/dev/null 2>&1 || "$ARI" 2>&1 | grep -q "ari test"; then
   kill "$stub10_pid" 2>/dev/null
   check "ari test: the sign-in events (signed_in, restored, signed_out, switched, expired)" \
     "$out/events-test.txt" "ok   " "exit 0"
+fi
+# ... and from an app that shares the host's credentials but none of nicotina's state, as an app
+# beside nicotina in a shell does (tests/peer_events_test.ari; docs/COMPONENTS.md 3.12): its own
+# session watches the credential, and sees ada sign in, sign out, mary sign in (switched) and her
+# token refused (signed_out), with nothing more.
+if "$ARI" test --help >/dev/null 2>&1 || "$ARI" 2>&1 | grep -q "ari test"; then
+  python3 -I -B "$here/stub_txwtf.py" --port 0 --port-file "$work/port15" --log "$out/stub15.log" \
+    2>"$out/stub15.stderr" &
+  stub15_pid=$!
+  for _ in $(seq 100); do [ -s "$work/port15" ] && break; sleep 0.05; done
+  base15="http://127.0.0.1:$(cat "$work/port15" 2>/dev/null)"
+  "$ARI" test --net-allow "$base15" --set "sites.one.instance=$base15" \
+    "$root/tests/peer_events_test.ari" >"$out/peer-events-test.txt" 2>&1
+  echo "exit $?" >>"$out/peer-events-test.txt"
+  kill "$stub15_pid" 2>/dev/null
+  check "ari test: a peer's sign-in events, from the shared credential alone" \
+    "$out/peer-events-test.txt" "ok   " "exit 0"
 fi
 
 # A host that isn't nicotina (tests/host.ari, tests/host_two.ari; docs/COMPONENTS.md 3, 3.6): its
@@ -603,6 +621,35 @@ host_store "$work/no-live/credentials" "$base8" ada
 check "a site without live updates: the live icon has a badge" "$out/snap-no-live.txt" "⇅1"
 check_not "... and no socket was asked for" "$out/stub8.log" '"/ws/events"'
 kill "$stub8_pid" 2>/dev/null
+
+# nicotina as an application of libcvc's shell (docs/COMPONENTS.md 3.12), as a page or a package
+# runs it: a catalog entry whose doc is main.ari, with its own credential store. libcvc 4.0.11's
+# shell passes it no argv and applies no args: defaults, so main.ari takes the site from
+# shell_entry.json beside it, and its defaults for the rest, with no warning. Without the file,
+# tx.wtf. The shell is the host's own (cvc://components/shell.ari, installed beside ari).
+shell_doc=$(dirname "$ARI")/../share/libcvc/ariadne/components/shell.ari
+if [ -f "$shell_doc" ]; then
+  sa=$work/shell-app
+  mkdir -p "$sa" && cp -R "$root/share/nicotina" "$sa/nicotina"
+  printf '{"instance": "%s"}\n' "$base" >"$sa/nicotina/shell_entry.json"
+  host_store "$sa/store/credentials" "$base" ada
+  printf '{"demos": [{"slug": "nicotina", "title": "nicotina", "desc": "a TX.WTF client", "doc": "nicotina/main.ari", "credential_store": "%s"}]}\n' \
+    "$sa/store/credentials" >"$sa/apps.json"
+  shell_app() { # shell_app NAME: the shell with nicotina open, as text
+    (cd "$sa" && "$ARI" snapshot --width 100 --height 30 --frames 60 --net-allow "$base" --set tree.launcher.open=0 \
+      "$shell_doc" --catalog apps.json --open nicotina) >"$out/snap-shell-app-$1.txt" 2>&1
+  }
+  shell_app entry
+  check "a shell's application, no argv: shell_entry.json's site, signed in from the entry's store" \
+    "$out/snap-shell-app-entry.txt" "Signed in to ${base#http://}"
+  check_not "... and no warning" "$out/snap-shell-app-entry.txt" "warning"
+  rm "$sa/nicotina/shell_entry.json"
+  shell_app none
+  check "... without shell_entry.json: tx.wtf's sign-in" "$out/snap-shell-app-none.txt" "Sign in to tx.wtf"
+  check_not "... and no warning" "$out/snap-shell-app-none.txt" "warning"
+else
+  skip "nicotina as a shell's application (no shell.ari beside this ari: $shell_doc)"
+fi
 
 # --- 3. ari snapshot --------------------------------------------------------------------------
 
