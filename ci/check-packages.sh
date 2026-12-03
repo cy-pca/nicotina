@@ -9,7 +9,9 @@
 #     under share/libcvc/ariadne/components/nicotina, and the app with its launcher;
 #  2. tests/host_cvc.ari, a host that names the components only by cvc://components/nicotina/...,
 #     run by PREFIX's ari with no --component-path: it resolves them and loads with no warning
-#     (given --e2ee-store, as the views' DMs need), and with a kept session against the stub it
+#     but the optional requirements a component lists that this host lacks (request.open, which
+#     only a shell grants: docs/COMPONENTS.md 2.1), given --e2ee-store as the views' DMs need; with
+#     a kept session against the stub it
 #     shows the session in, the sign-in's who, and the feed;
 #  3. the installed app: bin/nicotina --dry-run runs PREFIX's host on PREFIX's main.ari and
 #     fleet.policy; ari check of it is clean; a kept session opens the TX.WTF window.
@@ -60,7 +62,9 @@ mkdir -p "$work/keys" && chmod 700 "$work/keys"
 echo "exit $?" >>"$out/check-cvc.txt"
 check "packages: cvc://components/nicotina/... resolve in the prefix, with no --component-path" \
   "$out/check-cvc.txt" "exit 0"
-check_not "packages: ... and load with no warning" "$out/check-cvc.txt" "warning" "not found"
+grep -v "optional requirement " "$out/check-cvc.txt" >"$out/check-cvc-warnings.txt"
+check_not "packages: ... and load with no warning but optional ones" "$out/check-cvc-warnings.txt" \
+  "warning" "not found"
 "$ARI" snapshot --width 100 --height 24 --net-allow "$base" --credential-store "$store" \
   "$repo/tests/host_cvc.ari" --instance "$base" >"$out/snap-cvc.txt" 2>&1
 check "packages: ... a kept session: the session in, the sign-in's who, the feed" "$out/snap-cvc.txt" \
