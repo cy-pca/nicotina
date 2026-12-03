@@ -1,0 +1,180 @@
+# ui/nav.ari — going between views, for nicotina's window and for a component that shows some of its
+# views (docs/COMPONENTS.md 2.1): where the window is and the views before it (Back's stack), going to
+# a view (go), asking the host for one this copy doesn't show (nav.open), --start's words, and the
+# links in a post's text. It needs ui/api.ari and ui/signin.ari, nothing else.
+#
+# show-entry is the importer's: it loads what an entry shows, and shows it (show-screen). nicotina's
+# (ui/app.ari) knows every view; a component's knows its own.
+
+meta:
+  name: nicotina navigation
+  min_libcvc: 4.0.9
+
+units:
+  # A component while its session isn't in (docs/COMPONENTS.md 3.2): the site it waits for, and
+  # Sign in, which asks the host for the sign-in form (nav.open) where the host linked nav.
+  component_out:
+    type: group
+    visible_when: (or (= (state-get "ui.screen") "boot") (= (state-get "ui.screen") "signin")
+                      (= (state-get "ui.screen") "2fa") (= (state-get "ui.screen") "register"))
+    children:
+      - text: ""
+        bind: '(if (= (state-get "session.state") "boot") (string.join (list "Connecting to" (state-get "session.host") "...") " ") (string.join (list "Not signed in to" (state-get "session.host")) " "))'
+      - button: Sign in
+        on: (nav-open "signin")
+        visible_when: (and (!= (state-get "session.state") "boot") (state-exists "nav"))
+
+functions: |
+  ;; --- going between views --------------------------------------------------------
+  ;; Where the window is: an entry, a view and what it shows (feed, tag|engines, post|312,
+  ;; profile|7, tags, alerts, search, compose, viewer|312|0). ui.back holds the entries
+  ;; before it, ";" between them, the newest last; it keeps thirty.
+  (defun back-list ()
+    (let ((s (state-get "ui.back"))) (if (= s "") (list) (string.split s ";"))))
+  (defun push-back (entry)
+    (let ((l (append (back-list) entry)))
+      (state-set "ui.back"
+        (string.join (if (> (length l) 30) (slice l (- (length l) 30) (length l)) l) ";"))))
+  (defun pop-back ()
+    (let ((l (back-list)))
+      (if (= (length l) 0) ""
+        (begin
+          (state-set "ui.back" (string.join (slice l 0 (- (length l) 1)) ";"))
+          (nth l (- (length l) 1))))))
+  (defun show-screen (s)
+    (begin
+      (state-set "ui.screen" s)
+      ;; the profile's page background, behind the window while a profile is shown
+      (state-set "prof.bg_pic_shown" (if (= s "profile") (state-get "prof.bg_pic") ""))))
+  ;; A new view: the other copy of the bar, whose Back takes the focus (ui/app.ari).
+  (defun new-view () (state-set "ui.nav" (if (= (state-get "ui.nav") "a") "b" "a")))
+  ;; Go to an entry: load it, then remember where the window was, for Back.
+  ;; An entry (go's) in --start's words, for a host (nav.open): profile|ID is user:ID, or profile
+  ;; when it's yours; viewer|ID|N is view:ID:N; the others' | is :.
+  (defun entry-start (entry)
+    (let ((p (string.split entry "|")))
+      (if (= (car p) "profile")
+        (if (= (nth-or p 1) (text (state-get "session.me.id"))) "profile" (str-concat "user:" (nth-or p 1)))
+        (if (= (car p) "viewer") (str-concat "view:" (nth-or p 1) ":" (nth-or p 2))
+          (string.replace entry "|" ":")))))
+  ;; Whether this copy shows entry's view: every view, unless it's a component that shows only
+  ;; some (ui.only).
+  (defun shows? (entry)
+    (or (= (sget "ui.only") "")
+        (> (length (collections.filter (string.split (sget "ui.only") " ")
+                                       (lambda (v) (= v (car (string.split entry "|")))))) 0)))
+  ;; Ask the host to open what this component doesn't show (docs/COMPONENTS.md 3.4): nav.open, in
+  ;; --start's words, and nav.from, who asked. Without a nav hole there's no one to ask.
+  (defun nav-open (start)
+    (if (state-exists "nav")
+      (begin
+        (state-set "nav.from" (sget "ui.component"))
+        (state-set "nav.open" start)
+        true)
+      nil))
+  (defun go (entry)
+    (if (not (shows? entry)) (nav-open (entry-start entry))
+      (go-here entry)))
+  (defun go-here (entry)
+    (let ((was (state-get "ui.here")))
+      (if (show-entry entry)
+        (begin
+          (if (and (!= was "") (!= was entry)) (push-back was))
+          (state-set "ui.fwd" "")
+          (state-set "ui.here" entry)
+          (new-view)
+          true)
+        nil)))
+  ;; A link in a post's text (text.runs), followed in the app where it leads somewhere the
+  ;; app shows: a hashtag's posts (/tag/NAME), a person's profile (/user/NAME, the account
+  ;; GET /user/by-username/{name} names), a post or a profile by id (/app/post/ID,
+  ;; /app/profile/ID), on this instance whether the href is a path or a whole URL. nicotina
+  ;; never opens a browser: any other link goes to open-in-shell, which copies it (Copy link),
+  ;; or shows it where the host has no clipboard.
+  (defun copy-link (url)
+    (if (= (state-get "session.caps.clip") "1")
+      (begin (clipboard-set url) (say (str-concat "Link copied: " url)))
+      (say (str-concat "Link: " url))))
+  ;; A link nicotina does not follow itself. Inside a shell that opens documents
+  ;; (request.open: libcvc's components/shell.ari, ARIADNE_SHELL.md 4.12), the shell is asked
+  ;; to open it beside nicotina, as an application of its own: it looks at what the link is
+  ;; (app-open's kind) and opens an Ariadne document (.ari, .aria) sandboxed, as its origin's,
+  ;; with its badge, saying who asked (link.from: the post's author and address, which the
+  ;; card's on_link: sets). A link that is not a document (kind other) is copied, as before;
+  ;; so is one the shell would not open, saying why; and every link where there is no shell to
+  ;; ask (no request.open), so nicotina runs the same on its own and in the shell.
+  (defun open-in-shell (url)
+    (if (has? "request.open")
+      (begin
+        (set asked (app-open url (dict "from" (text (state-get "link.from")))))
+        (set why (get-attr asked "error"))
+        (if (get-attr asked "opened")
+          (say (str-concat "Opening " url))
+          (begin
+            (copy-link url)
+            (if (and (!= (text (get-attr asked "kind")) "other") (not (is-null why))
+                     (!= (text why) ""))
+              (fail (str-concat "Not opened: " (text why)))))))
+      (copy-link url)))
+  (defun open-link (href)
+    (let ((h (text href)))
+      (begin
+        (set path h)
+        (for pre (list (base) (state-get "session.origin"))
+          (if (and (!= pre "") (string.starts-with path (str-concat pre "/")))
+            (set path (string.substring path (string.length pre)
+                                        (- (string.length path) (string.length pre))))))
+        (if (string.starts-with path "/app/")
+          (set path (string.substring path 4 (- (string.length path) 4))))
+        (set seg (if (string.starts-with path "/")
+                   (string.split (car (string.split (car (string.split path "?")) "#")) "/")
+                   (list)))
+        (set kind (if (= (length seg) 3) (nth seg 1) ""))
+        (set arg (if (= (length seg) 3) (nth seg 2) ""))
+        (if (and (= kind "tag") (!= arg ""))
+          (go (str-concat "tag|" (string.lower arg)))
+          (if (and (= kind "user") (!= arg ""))
+            (let ((r (get-authed (str-concat "/user/by-username/" arg))))
+              (if (ok? r)
+                (go (str-concat "profile|" (text (opt (reply-json r) "id" ""))))
+                (if (session-over? r) (session-over)
+                  (if (= (status r) 0) (unreachable r)
+                    (fail (str-concat "Couldn't find @" arg " (HTTP " (str (status r)) ")."))))))
+            (if (and (or (= kind "post") (= kind "profile")) (!= arg ""))
+              (go (str-concat kind "|" arg))
+              (open-in-shell (if (string.starts-with h "/")
+                                (str-concat (state-get "session.origin") h)
+                                h))))))))
+  ;; Where --start (or a host's goto, docs/COMPONENTS.md 3.4) opens, for every view but Mail's
+  ;; (ui/app.ari's start-entry adds those): its view's entry (go's). profile, settings, tags,
+  ;; alerts, search, compose, dms, post:ID, tag:NAME, user:ID, dm:ID, view:ID[:N], search:TEXT;
+  ;; for an administrator admin[:PART], auser:ID, agroup:ID, agperm:ID. Anything else is the feed.
+  (defun view-start-entry (start)
+    (if (= start "profile") (str-concat "profile|" (text (state-get "session.me.id")))
+    (if (= start "settings")
+      (begin (state-set "ui.tab" "Settings") (str-concat "profile|" (text (state-get "session.me.id"))))
+      (if (string.starts-with start "user:") (str-concat "profile|" (string.substring start 5 (string.length start)))
+        (if (or (string.starts-with start "post:") (string.starts-with start "tag:")
+                (= start "tags") (= start "alerts") (= start "search") (= start "compose")
+                (= start "dms") (string.starts-with start "dm:")
+                (= start "admin") (string.starts-with start "admin:")
+                (string.starts-with start "auser:") (string.starts-with start "agroup:")
+                (string.starts-with start "agperm:"))
+          (string.replace start ":" "|")
+          ;; view:ID or view:ID:N, the viewer at a post's Nth attachment; search:TEXT,
+          ;; the search view, searching for TEXT
+          (if (string.starts-with start "search:")
+            (begin
+              (state-set "search.q" (string.substring start 7 (string.length start)))
+              "search")
+          (if (string.starts-with start "view:")
+            (let ((parts (string.split start ":")))
+              (str-concat "viewer|" (nth-or parts 1) "|"
+                          (if (= (nth-or parts 2) "") "0" (nth-or parts 2))))
+            "feed")))))))
+  ;; The commands every view's links and cards set: link, a link in a post's text (link.href);
+  ;; copied, a card's Copy link done.
+  (defun nav-cmd (cmd)
+    (begin
+      (if (= cmd "copied") (say "Link copied."))
+      (if (= cmd "link") (open-link (state-get "link.href")))))

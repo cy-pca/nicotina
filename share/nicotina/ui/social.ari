@@ -659,3 +659,57 @@ functions: |
             (set i (+ i 1))))
         (state-set "compose.uploading" "")
         ids)))
+
+  ;; A new post's and the viewer's commands (nicotina's controller and the feed component run
+  ;; them): post, attach, detach; view, a post's media in the viewer, view-prev, view-next.
+  (defun social-cmd (cmd)
+    (begin
+      ;; a post's attachment (view.post its id), or the message shown's (view.post "mail")
+      (if (= cmd "view")
+        (go (if (= (text (state-get "view.post")) "mail")
+              (str-concat "mailview|" (sget "mail.msg.acct") "|" (url-encode (sget "mail.msg.folder"))
+                          "|" (sget "mail.msg.uid") "|" (text (state-get "view.i")))
+              (str-concat "viewer|" (text (state-get "view.post")) "|" (text (state-get "view.i"))))))
+      (if (= cmd "view-prev") (viewer-at (- (int (state-get "viewer.i")) 1)))
+      (if (= cmd "view-next") (viewer-at (+ (int (state-get "viewer.i")) 1)))
+      (if (= cmd "post")
+        (let ((txt (string.trim (text (state-get "compose.send"))))
+              (files (compose-files)))
+          (if (and (= txt "") (= (length files) 0)) (say "Write something first.")
+            (let ((ids (upload-all files)))
+              (if (!= (type-of ids) "nil")
+                (let ((id (publish txt "" (string.lower (state-get "compose.visibility")) ids)))
+                  (if id
+                    (begin
+                      (feeds-forget)
+                      (state-set "compose.text" "")
+                      (state-set-tree "compose.files" (list))
+                      ;; the new post takes the composer's place: Back goes where it was opened
+                      (state-set "ui.here" "")
+                      (if (go (str-concat "post|" id)) (say "Posted."))))))))))
+      ;; The host's file picker (the system's dialog, a browser's, or in a terminal an Open
+      ;; file window): the files picked join the post's. The program waits while it is open.
+      (if (= cmd "attach")
+        (let ((picked (file-pick (dict "multiple" true "title" "Attach to the post")))
+              (files (compose-files)))
+          (if (= (length picked) 0) (say "")
+            (begin
+              (for f picked
+                (set files (append files
+                             (dict "handle" (get-attr f "handle") "name" (get-attr f "name")
+                                   "size" (get-attr f "size") "type" (get-attr f "type")
+                                   "label" (str-concat (get-attr f "name") " · "
+                                                       (human-size (get-attr f "size")))))))
+              (state-set-tree "compose.files" files)
+              (compose-refocus)
+              (say (str-concat (text (length files))
+                               (if (= (length files) 1) " file" " files") " to attach."))))))
+      (if (= cmd "detach")
+        (let ((drop (int (state-get "compose.drop"))) (files (compose-files)) (kept (list)))
+          (begin
+            (for i (range (length files))
+              (if (= i drop) (file-forget (get-attr (nth files i) "handle"))
+                (set kept (append kept (nth files i)))))
+            (state-set-tree "compose.files" kept)
+            (compose-refocus)
+            (say ""))))))

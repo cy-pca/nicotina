@@ -266,65 +266,22 @@ units:
         children:
           - include: agperm_view
 
-# The window's functions: the Back and Forward stacks, going to a view, links, Home, after a
-# sign-in, and the bar's custom emoji.
+# The window's functions: what each view's entry loads (show-entry: going between views, Back's
+# stack and links are ui/nav.ari's), --start's Mail words, Home, after a sign-in, the bar's custom
+# emoji, and what's new.
 # nicotina.ari's on_tick calls them; they were defined inside it until 2026-11.
 functions: |
-  ;; --- going between views --------------------------------------------------------
-  ;; Where the window is: an entry, a view and what it shows (feed, tag|engines, post|312,
-  ;; profile|7, tags, alerts, search, compose, viewer|312|0). ui.back holds the entries
-  ;; before it, ";" between them, the newest last; it keeps thirty.
-  (defun back-list ()
-    (let ((s (state-get "ui.back"))) (if (= s "") (list) (string.split s ";"))))
-  (defun push-back (entry)
-    (let ((l (append (back-list) entry)))
-      (state-set "ui.back"
-        (string.join (if (> (length l) 30) (slice l (- (length l) 30) (length l)) l) ";"))))
-  (defun pop-back ()
-    (let ((l (back-list)))
-      (if (= (length l) 0) ""
-        (begin
-          (state-set "ui.back" (string.join (slice l 0 (- (length l) 1)) ";"))
-          (nth l (- (length l) 1))))))
-  (defun show-screen (s)
-    (begin
-      (state-set "ui.screen" s)
-      ;; the profile's page background, behind the window while a profile is shown
-      (state-set "prof.bg_pic_shown" (if (= s "profile") (state-get "prof.bg_pic") ""))))
-  ;; Load what an entry shows, and show it. True when it loaded.
+  ;; Load what an entry shows, and show it, for every view (ui/nav.ari's go and Back call it; a
+  ;; component has its own, for its views). True when it loaded.
   (defun show-entry (entry)
     (let ((parts (string.split entry "|")))
       (let ((view (car parts))
             (arg (nth-or parts 1)))
         (begin
           (set ok nil)
-          (if (= view "feed")
-            (begin
-              (state-set "feed.source" "home")
-              ;; the copy kept of this choice's posts, while it's kept; else txwtf's
-              (set ok (feed-from-cache))
-              (if (not ok)
-                (begin
-                  (say (str-concat "Loading " (if (= (state-get "feed.mode") "Everyone")
-                                                "everyone's posts..."
-                                                (if (= (state-get "feed.mode") "Friends")
-                                                  "your friends' posts..." "your feed..."))))
-                  (set ok (load-feed true))))))
-          (if (= view "tag")
-            (begin
-              (state-set "feed.source" "tag")
-              (state-set "feed.tag" arg)
-              (state-set "feed.title" (str-concat "#" arg))
-              (say (str-concat "Loading #" arg "..."))
-              (set ok (load-feed true))))
-          (if (= view "post")
-            (begin (say "Opening the post...") (set ok (load-post arg))))
-          (if (= view "profile")
-            (if (= arg (text (state-get "session.me.id")))
-              (begin
-                (say "Loading your profile...")
-                (set ok (if (load-me-into true) (load-profile) nil)))
-              (begin (say "Loading the profile...") (set ok (load-user arg)))))
+          ;; the feed, a hashtag's posts, a post (ui/feed.ari); a profile (ui/home.ari)
+          (if (or (= view "feed") (= view "tag") (= view "post")) (set ok (feed-entry view arg)))
+          (if (= view "profile") (set ok (profile-entry arg)))
           (if (= view "tags")
             (begin (say "Loading the hashtags...") (set ok (load-tags true))))
           (if (= view "alerts")
@@ -373,151 +330,28 @@ functions: |
               (show-screen (if (= view "tag") "feed" (if (= view "mailview") "viewer" view)))
               (say "")))
           ok))))
-  ;; A new view: the other copy of the bar, whose Back takes the focus (ui/app.ari).
-  (defun new-view () (state-set "ui.nav" (if (= (state-get "ui.nav") "a") "b" "a")))
-  ;; Go to an entry: load it, then remember where the window was, for Back.
-  ;; An entry (go's) in --start's words, for a host (nav.open): profile|ID is user:ID, or profile
-  ;; when it's yours; viewer|ID|N is view:ID:N; the others' | is :.
-  (defun entry-start (entry)
-    (let ((p (string.split entry "|")))
-      (if (= (car p) "profile")
-        (if (= (nth-or p 1) (text (state-get "session.me.id"))) "profile" (str-concat "user:" (nth-or p 1)))
-        (if (= (car p) "viewer") (str-concat "view:" (nth-or p 1) ":" (nth-or p 2))
-          (string.replace entry "|" ":")))))
-  ;; Whether this copy shows entry's view: every view, unless it's a component that shows only
-  ;; some (ui.only).
-  (defun shows? (entry)
-    (or (= (sget "ui.only") "")
-        (> (length (collections.filter (string.split (sget "ui.only") " ")
-                                       (lambda (v) (= v (car (string.split entry "|")))))) 0)))
-  ;; Ask the host to open what this component doesn't show (docs/COMPONENTS.md 3.4): nav.open, in
-  ;; --start's words, and nav.from, who asked. Without a nav hole there's no one to ask.
-  (defun nav-open (start)
-    (if (state-exists "nav")
-      (begin
-        (state-set "nav.from" (sget "ui.component"))
-        (state-set "nav.open" start)
-        true)
-      nil))
-  (defun go (entry)
-    (if (not (shows? entry)) (nav-open (entry-start entry))
-      (go-here entry)))
-  (defun go-here (entry)
-    (let ((was (state-get "ui.here")))
-      (if (show-entry entry)
-        (begin
-          (if (and (!= was "") (!= was entry)) (push-back was))
-          (state-set "ui.fwd" "")
-          (state-set "ui.here" entry)
-          (new-view)
-          true)
-        nil)))
   (defun go-home ()
     (begin
       (state-set "ui.back" "")
       (state-set "ui.fwd" "")
       (state-set "ui.here" "")
       (go "feed")))
-  ;; A link in a post's text (text.runs), followed in the app where it leads somewhere the
-  ;; app shows: a hashtag's posts (/tag/NAME), a person's profile (/user/NAME, the account
-  ;; GET /user/by-username/{name} names), a post or a profile by id (/app/post/ID,
-  ;; /app/profile/ID), on this instance whether the href is a path or a whole URL. nicotina
-  ;; never opens a browser: any other link goes to open-in-shell, which copies it (Copy link),
-  ;; or shows it where the host has no clipboard.
-  (defun copy-link (url)
-    (if (= (state-get "session.caps.clip") "1")
-      (begin (clipboard-set url) (say (str-concat "Link copied: " url)))
-      (say (str-concat "Link: " url))))
-  ;; A link nicotina does not follow itself. Inside a shell that opens documents
-  ;; (request.open: libcvc's components/shell.ari, ARIADNE_SHELL.md 4.12), the shell is asked
-  ;; to open it beside nicotina, as an application of its own: it looks at what the link is
-  ;; (app-open's kind) and opens an Ariadne document (.ari, .aria) sandboxed, as its origin's,
-  ;; with its badge, saying who asked (link.from: the post's author and address, which the
-  ;; card's on_link: sets). A link that is not a document (kind other) is copied, as before;
-  ;; so is one the shell would not open, saying why; and every link where there is no shell to
-  ;; ask (no request.open), so nicotina runs the same on its own and in the shell.
-  (defun open-in-shell (url)
-    (if (has? "request.open")
-      (begin
-        (set asked (app-open url (dict "from" (text (state-get "link.from")))))
-        (set why (get-attr asked "error"))
-        (if (get-attr asked "opened")
-          (say (str-concat "Opening " url))
-          (begin
-            (copy-link url)
-            (if (and (!= (text (get-attr asked "kind")) "other") (not (is-null why))
-                     (!= (text why) ""))
-              (fail (str-concat "Not opened: " (text why)))))))
-      (copy-link url)))
-  (defun open-link (href)
-    (let ((h (text href)))
-      (begin
-        (set path h)
-        (for pre (list (base) (state-get "session.origin"))
-          (if (and (!= pre "") (string.starts-with path (str-concat pre "/")))
-            (set path (string.substring path (string.length pre)
-                                        (- (string.length path) (string.length pre))))))
-        (if (string.starts-with path "/app/")
-          (set path (string.substring path 4 (- (string.length path) 4))))
-        (set seg (if (string.starts-with path "/")
-                   (string.split (car (string.split (car (string.split path "?")) "#")) "/")
-                   (list)))
-        (set kind (if (= (length seg) 3) (nth seg 1) ""))
-        (set arg (if (= (length seg) 3) (nth seg 2) ""))
-        (if (and (= kind "tag") (!= arg ""))
-          (go (str-concat "tag|" (string.lower arg)))
-          (if (and (= kind "user") (!= arg ""))
-            (let ((r (get-authed (str-concat "/user/by-username/" arg))))
-              (if (ok? r)
-                (go (str-concat "profile|" (text (opt (reply-json r) "id" ""))))
-                (if (session-over? r) (session-over)
-                  (if (= (status r) 0) (unreachable r)
-                    (fail (str-concat "Couldn't find @" arg " (HTTP " (str (status r)) ")."))))))
-            (if (and (or (= kind "post") (= kind "profile")) (!= arg ""))
-              (go (str-concat kind "|" arg))
-              (open-in-shell (if (string.starts-with h "/")
-                                (str-concat (state-get "session.origin") h)
-                                h))))))))
-
   ;; After signing in: who it is, then the feed, the first view (as the web app's home), or
-  ;; the first time, the view --start names (profile, settings, tags, alerts, search, compose, post:ID,
-  ;; tag:NAME, user:ID, view:ID[:N], search:TEXT, mail, mail:FOLDER, mail:FOLDER:UID,
-  ;; mail:new; for an administrator admin[:PART], auser:ID, agroup:ID); a view that won't
-  ;; load leaves the feed.
+  ;; the first time, the view --start names (ui/nav.ari's view-start-entry, and mail,
+  ;; mail:FOLDER, mail:FOLDER:UID, mail:new); a view that won't load leaves the feed.
   ;; Where --start (or a host's goto, docs/COMPONENTS.md 3.4) opens: its view's entry (go's).
   (defun start-entry (start)
-    (if (= start "profile") (str-concat "profile|" (text (state-get "session.me.id")))
-    (if (= start "settings")
-      (begin (state-set "ui.tab" "Settings") (str-concat "profile|" (text (state-get "session.me.id"))))
-      (if (string.starts-with start "user:") (str-concat "profile|" (string.substring start 5 (string.length start)))
-        (if (or (string.starts-with start "post:") (string.starts-with start "tag:")
-                (= start "tags") (= start "alerts") (= start "search") (= start "compose")
-                (= start "dms") (string.starts-with start "dm:")
-                (= start "admin") (string.starts-with start "admin:")
-                (string.starts-with start "auser:") (string.starts-with start "agroup:")
-                (string.starts-with start "agperm:"))
-          (string.replace start ":" "|")
-          ;; view:ID or view:ID:N, the viewer at a post's Nth attachment; search:TEXT,
-          ;; the search view, searching for TEXT
-          (if (string.starts-with start "search:")
-            (begin
-              (state-set "search.q" (string.substring start 7 (string.length start)))
-              "search")
-          (if (string.starts-with start "view:")
-            (let ((parts (string.split start ":")))
-              (str-concat "viewer|" (nth-or parts 1) "|"
-                          (if (= (nth-or parts 2) "") "0" (nth-or parts 2))))
-          ;; mail, the first mailbox's inbox; mail:FOLDER (mail:sent, mail:drafts),
-          ;; mail:FOLDER:UID one message there; mail:new, an email to write
-          (if (= start "mail") "mail"
-          (if (= start "mail:new")
-            (if (mail-accounts) (begin (mail-new) "mailnew") "feed")
-          (if (string.starts-with start "mail:")
-            (let ((parts (string.split start ":")))
-              (if (= (nth-or parts 2) "")
-                (str-concat "mail||" (url-encode (nth-or parts 1)) "|0")
-                (str-concat "mailmsg||" (url-encode (nth-or parts 1)) "|" (nth-or parts 2))))
-            "feed"))))))))))
+    ;; mail, the first mailbox's inbox; mail:FOLDER (mail:sent, mail:drafts),
+    ;; mail:FOLDER:UID one message there; mail:new, an email to write
+    (if (= start "mail") "mail"
+    (if (= start "mail:new")
+      (if (mail-accounts) (begin (mail-new) "mailnew") "feed")
+    (if (string.starts-with start "mail:")
+      (let ((parts (string.split start ":")))
+        (if (= (nth-or parts 2) "")
+          (str-concat "mail||" (url-encode (nth-or parts 1)) "|0")
+          (str-concat "mailmsg||" (url-encode (nth-or parts 1)) "|" (nth-or parts 2))))
+      (view-start-entry start)))))
   ;; What follows a sign-in (ui/signin.ari's session-after and session-changed call it): here,
   ;; nicotina's views load. The sign-in component (components/signin.ari) has its own.
   (defun on-signed-in () (load-home))

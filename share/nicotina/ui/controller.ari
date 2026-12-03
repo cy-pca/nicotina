@@ -1,6 +1,7 @@
 # ui/controller.ari — nicotina's controller, as functions: (nic-init) sets a copy's state up and
-# (nic-tick) runs one frame of it. nicotina.ari calls them from its init: and on_tick:, and so may
-# a component (docs/COMPONENTS.md section 2) that shows some of nicotina's views.
+# (nic-tick) runs one frame of it. nicotina.ari calls them from its init: and on_tick:, and so does
+# components/window.ari. The view components (feed, profile, dm, signin) run small controllers of
+# their own over the same commands (docs/COMPONENTS.md 2.1).
 #
 # The controller. Buttons and menu items only set ui.cmd; this resident runs the command on the
 # next frame, so the requests and the replies' handling live in one place. A resident has no
@@ -202,10 +203,10 @@ functions: |
           (state-set "ui.msg" "The instance must be an http:// or https:// URL.")
           (state-set "ui.err" "1")
           (state-set "ui.cmd" "")))))
-  ;; A component's start (docs/COMPONENTS.md 2.1): as a copy's, but its session is the host's, so
-  ;; it resumes nothing and waits for session.state to be in (session-changed); home is the view
-  ;; it opens (feed, profile, dms, signin), only the views it shows (feed post viewer ...). A view
-  ;; it doesn't show is asked of the host (nav.open). It posts nothing to the host's bell: nicotina does.
+  ;; A component's start (docs/COMPONENTS.md 2.1; components/window.ari's): as a copy's, but its
+  ;; session is the host's, so it resumes nothing and waits for session.state to be in
+  ;; (session-changed); home is the view it opens, only the views it shows ("" for all). A view it
+  ;; doesn't show is asked of the host (nav.open). It posts nothing to the host's bell: nicotina does.
   (defun nic-init-view (name home only)
     (begin
       (if (= (sget "args.start") "") (state-set "args.start" home))
@@ -262,34 +263,14 @@ functions: |
               ;; the sign-in forms' commands: site, close, login, signup, signup-back, signup-send,
               ;; verify (ui/signin.ari's signin-cmd, which the sign-in component runs too)
               (signin-cmd cmd)
-              ;; Your email address (the profile's Settings): Send code emails a code (POST
-              ;; /email/verify/send; txwtf answers 503 where the site sends no email, 502 when sending
-              ;; failed), and Verify sends it back (POST /email/verify), then GET /user/ again.
-              (if (= cmd "email-send")
-                (let ((r (send-authed "POST" "/email/verify/send" nil)))
-                  (if (ok? r)
-                    (begin
-                      (state-set "set.email_note"
-                        (clip (str-concat "A code went to " (sget "session.me.email") ": type it in, then Verify.") (WIDE)))
-                      (say "Code sent. It's in your email."))
-                    (if (= (status r) 503) (fail "This site sends no email: ask its administrators.")
-                      (if (= (status r) 502) (fail "The email couldn't be sent. Try again later.")
-                        (if (= (status r) 429) (fail "Too many tries. Wait a minute, then try again.")
-                          (act-failed r "send the code")))))))
-              (if (= cmd "email-verify")
-                (let ((code (string.trim (sget "set.email_code"))))
-                  (if (= code "") (fail "Type in the code from the email first.")
-                    (let ((r (send-authed "POST" "/email/verify" (dict "code" code))))
-                      (if (ok? r)
-                        (begin
-                          (state-set "set.email_code" "")
-                          (state-set "set.email_note" "")
-                          (if (load-me-into true) (email-settings))
-                          (say "Your email address is verified."))
-                        (if (= (status r) 400)
-                          (let ((d (detail-of r)))
-                            (fail (clip (string.trim (car (string.split (if (= d "") "That code didn't work." d) "("))) 60)))
-                          (act-failed r "verify the code")))))))
+              ;; the views' own commands: links (ui/nav.ari's nav-cmd), the feed and a post
+              ;; (ui/feed.ari's feed-cmd), a profile (ui/home.ari's profile-cmd), a new post and
+              ;; the viewer (ui/social.ari's social-cmd), which the feed and profile components
+              ;; run too
+              (nav-cmd cmd)
+              (feed-cmd cmd)
+              (profile-cmd cmd)
+              (social-cmd cmd)
               ;; Back: on the code screen, to the sign-in form; signed in, to the view before, and
               ;; Forward returns to where Back left.
               (if (= cmd "back")
@@ -320,36 +301,12 @@ functions: |
               (if (= cmd "home") ;; on the feed already: it again, newest first
                 (let ((again (and (= (state-get "ui.screen") "feed") (= (state-get "feed.source") "home"))))
                   (if (go-home) (if again (say (str-concat "Updated. " (signed-in-msg)))))))
-              (if (= cmd "feed") ;; Following, Everyone or Friends: the feed's first page, here
-                (if (show-entry "feed") (state-set "ui.here" "feed")))
-              (if (= cmd "tag")
-                (let ((tg (string.lower (string.trim (string.replace (text (state-get "tag.want")) "#" "")))))
-                  (if (= tg "") (say "Pick a hashtag first.") (go (str-concat "tag|" tg)))))
-              (if (= cmd "open")
-                (begin
-                  (if (= (state-get "post.focus_reply") "1") (state-set "post.reply_text" ""))
-                  (go (str-concat "post|" (text (state-get "post.want"))))))
-              (if (= cmd "profile") (go (str-concat "profile|" (text (state-get "session.me.id")))))
-              (if (= cmd "user")
-                (if (= (text (state-get "user.want")) "") (say "No one to show.")
-                  (go (str-concat "profile|" (text (state-get "user.want"))))))
               (if (= cmd "tags") (go "tags"))
               ;; the main window again, after its X closed it (a menu's "Show the window")
               (if (= cmd "show-window") (show-window))
-              (if (= cmd "copied") (say "Link copied."))
-              ;; a link in a post's text: link.href (open-link)
-              (if (= cmd "link") (open-link (state-get "link.href")))
               (if (= cmd "alerts") (go "alerts"))
               (if (= cmd "search-view") (go "search"))
               (if (= cmd "compose") (go "compose"))
-              ;; a post's attachment (view.post its id), or the message shown's (view.post "mail")
-              (if (= cmd "view")
-                (go (if (= (text (state-get "view.post")) "mail")
-                      (str-concat "mailview|" (sget "mail.msg.acct") "|" (url-encode (sget "mail.msg.folder"))
-                                  "|" (sget "mail.msg.uid") "|" (text (state-get "view.i")))
-                      (str-concat "viewer|" (text (state-get "view.post")) "|" (text (state-get "view.i"))))))
-              (if (= cmd "view-prev") (viewer-at (- (int (state-get "viewer.i")) 1)))
-              (if (= cmd "view-next") (viewer-at (+ (int (state-get "viewer.i")) 1)))
               (if (= cmd "refresh") ;; the view it was pressed in, again, asked of txwtf (not the cache)
                 (begin
                   (say "Refreshing...")
@@ -361,146 +318,7 @@ functions: |
                     (if (show-entry (if (= (state-get "ui.here") "") "feed" (state-get "ui.here")))
                       (say (str-concat "Updated. " (signed-in-msg)))))
                   (state-set "cache.bypass" "")))
-              (if (= cmd "more")
-                (if (= (state-get "feed.more") "1")
-                  (begin
-                    (say "Loading more...")
-                    (state-set "feed.tail" "  Loading more...")
-                    (if (load-feed nil) (say "")))
-                  (say (if (= (state-get "feed.source") "tag") "That's every post with this hashtag."
-                         "That's the whole feed."))))
-              (if (= cmd "more-replies") (begin (say "Loading more replies...") (if (load-replies nil) (say ""))))
               (if (= cmd "more-tags") (begin (say "Loading more hashtags...") (if (load-tags nil) (say ""))))
-              (if (or (= cmd "tab") (= cmd "older") (= cmd "newer"))
-                (let ((step (if (= (state-get "ui.tab") "Posts") (PAGE) 20))
-                      (off (int (state-get "tab.offset"))))
-                  (begin
-                    (state-set "tab.offset" (if (= cmd "tab") 0
-                                              (if (= cmd "older") (+ off step) (math.max 0 (- off step)))))
-                    (if (!= (state-get "ui.tab") "Balances")
-                      (begin
-                        (say (str-concat "Loading " (string.lower (state-get "ui.tab")) "..."))
-                        (if (load-tab) (say "")))))))
-              ;; The Settings tab's level: PUT /social/settings/read-level, then the note again.
-              (if (= cmd "read-level")
-                (let ((v (int (state-get "set.level"))))
-                  (let ((r (send-authed "PUT" "/social/settings/read-level" (dict "read_level" v))))
-                    (if (ok? r)
-                      (let ((got (int (opt (reply-json r) "read_level" v))))
-                        (begin
-                          (state-set "set.note" (read-level-note got))
-                          (say (str-concat "Content filter: " (level-name got) "."))))
-                      (act-failed r "change your content filter")))))
-              ;; On a card: act.list and act.i name it (the feed's, a hashtag's or a profile's).
-              (if (= cmd "like")
-                (let ((key (str-concat (card-list) "." (text (state-get "act.i")))))
-                  (if (toggle-like (state-get (str-concat key ".pid")) (text (state-get (str-concat key ".liked"))))
-                    (refresh-card (card-list) (state-get "act.i")))))
-              (if (= cmd "dislike")
-                (let ((key (str-concat (card-list) "." (text (state-get "act.i")))))
-                  (if (toggle-dislike (state-get (str-concat key ".pid"))
-                                      (text (state-get (str-concat key ".disliked"))))
-                    (refresh-card (card-list) (state-get "act.i")))))
-              (if (= cmd "repost")
-                (let ((key (str-concat (card-list) "." (text (state-get "act.i")))))
-                  (if (toggle-repost (state-get (str-concat key ".pid"))
-                                     (text (state-get (str-concat key ".reposted")))
-                                     (text (state-get (str-concat key ".my_repost"))))
-                    (refresh-card (card-list) (state-get "act.i")))))
-              ;; On the post shown.
-              (if (= cmd "post-like")
-                (if (toggle-like (state-get "post.pid") (text (state-get "post.liked")))
-                  (begin (cache-forget (state-get "post.id")) (load-post (state-get "post.id")))))
-              (if (= cmd "post-dislike")
-                (if (toggle-dislike (state-get "post.pid") (text (state-get "post.disliked")))
-                  (begin (cache-forget (state-get "post.id")) (load-post (state-get "post.id")))))
-              (if (= cmd "post-repost")
-                (if (toggle-repost (state-get "post.pid") (text (state-get "post.reposted"))
-                                   (text (state-get "post.my_repost")))
-                  (begin (cache-forget (state-get "post.id")) (load-post (state-get "post.id")))))
-              ;; Delete: your own post at once. Someone else's, for an administrator, once asked:
-              ;; txwtf records it as deleted by an administrator.
-              (if (= cmd "delete")
-                (if (= (state-get "post.mine") "1")
-                  (delete-shown "Deleted.")
-                  (if (admin?)
-                    (begin
-                      (state-set "post.confirm" "1")
-                      ;; (60 columns: txwtf records it as deleted by an administrator)
-                      (say (str-concat "Delete " (state-get "post.author_handle")
-                                       "'s post as an administrator?")))
-                    (say "Only its author can delete this post."))))
-              (if (= cmd "delete-yes")
-                (begin
-                  (state-set "post.confirm" "")
-                  (delete-shown (str-concat "Deleted " (state-get "post.author_handle") "'s post."))))
-              (if (= cmd "delete-keep")
-                (begin (state-set "post.confirm" "") (say "Kept.")))
-              (if (= cmd "reply")
-                (let ((txt (string.trim (text (state-get "post.reply_send")))))
-                  (if (= txt "") (say "Write something first.")
-                    (let ((id (publish txt (text (state-get "post.pid")) "public" (list))))
-                      (if id
-                        (begin
-                          (state-set "post.reply_text" "")
-                          (state-set "post.focus_reply" "")
-                          (cache-forget (state-get "post.id"))
-                          (changed-post (state-get "post.pid"))
-                          (load-post (state-get "post.id"))
-                          (new-view) ;; the post again, its reply below: the focus back on Back
-                          (say "Replied.")))))))
-              (if (= cmd "post")
-                (let ((txt (string.trim (text (state-get "compose.send"))))
-                      (files (compose-files)))
-                  (if (and (= txt "") (= (length files) 0)) (say "Write something first.")
-                    (let ((ids (upload-all files)))
-                      (if (!= (type-of ids) "nil")
-                        (let ((id (publish txt "" (string.lower (state-get "compose.visibility")) ids)))
-                          (if id
-                            (begin
-                              (feeds-forget)
-                              (state-set "compose.text" "")
-                              (state-set-tree "compose.files" (list))
-                              ;; the new post takes the composer's place: Back goes where it was opened
-                              (state-set "ui.here" "")
-                              (if (go (str-concat "post|" id)) (say "Posted."))))))))))
-              ;; The host's file picker (the system's dialog, a browser's, or in a terminal an Open
-              ;; file window): the files picked join the post's. The program waits while it is open.
-              (if (= cmd "attach")
-                (let ((picked (file-pick (dict "multiple" true "title" "Attach to the post")))
-                      (files (compose-files)))
-                  (if (= (length picked) 0) (say "")
-                    (begin
-                      (for f picked
-                        (set files (append files
-                                     (dict "handle" (get-attr f "handle") "name" (get-attr f "name")
-                                           "size" (get-attr f "size") "type" (get-attr f "type")
-                                           "label" (str-concat (get-attr f "name") " · "
-                                                               (human-size (get-attr f "size")))))))
-                      (state-set-tree "compose.files" files)
-                      (compose-refocus)
-                      (say (str-concat (text (length files))
-                                       (if (= (length files) 1) " file" " files") " to attach."))))))
-              (if (= cmd "detach")
-                (let ((drop (int (state-get "compose.drop"))) (files (compose-files)) (kept (list)))
-                  (begin
-                    (for i (range (length files))
-                      (if (= i drop) (file-forget (get-attr (nth files i) "handle"))
-                        (set kept (append kept (nth files i)))))
-                    (state-set-tree "compose.files" kept)
-                    (compose-refocus)
-                    (say ""))))
-              (if (or (= cmd "follow") (= cmd "unfollow"))
-                (let ((id (text (state-get "prof.id"))))
-                  (let ((r (if (= cmd "follow")
-                             (send-authed "POST" "/social/follow" (dict "user_id" (int id)))
-                             (send-authed "DELETE" (str-concat "/social/follow/" id) nil))))
-                    (if (ok? r)
-                      (begin
-                        (state-set "prof.following" (if (= cmd "follow") "1" ""))
-                        (say (str-concat (if (= cmd "follow") "Following " "Stopped following ")
-                                         (state-get "prof.handle") ".")))
-                      (act-failed r cmd)))))
               (if (= cmd "search")
                 (begin
                   (say "Searching...")
@@ -528,11 +346,6 @@ functions: |
                 (begin
                   (state-set "tree.app.maximized" (if (= (sget "tree.app.maximized") "1") 0 1))
                   (show-window)))
-              (if (= cmd "dm-with")
-                (let ((r (send-authed "POST" (str-concat "/social/dm/conversations?other_user_id="
-                                                         (text (state-get "prof.id"))) nil)))
-                  (if (ok? r) (go (str-concat "dm|" (text (opt (reply-json r) "id" ""))))
-                    (act-failed r "start the conversation"))))
               (if (= cmd "dm-send")
                 (let ((txt (string.trim (text (state-get "dm.send")))))
                   (if (= txt "") (say "Write something first.")

@@ -8,10 +8,18 @@
 #       nav: {to: nav.tx_wtf, mode: rw}            # optional: what it asks the host to open (nav.open)
 #       ui: {to: ui.tx_wtf_feed, mode: rw}               # optional: its view state, and ui.cmd
 #
-# It waits for the session to be in, then opens feed. Until then it says so, with Sign in
-# (nav.open: signin). A view it doesn't show (a post's author's profile, say) is asked of the host:
-# nav.open, in --start's words (user:ID, post:ID, dm:ID, tag:NAME ...); the host opens one of its
-# views with ui.goto and ui.cmd goto.
+# Self-contained: it imports only its own views (ui/feed.ari, ui/card.ari, and ui/social.ari's new
+# post and viewer), the text helpers (ui/text.ari), going between views (ui/nav.ari), the sign-in's
+# session functions (ui/signin.ari), the request helpers and the session, never nicotina's
+# controller or its other views. It runs a small controller of its own (feed-init, feed-tick,
+# feed-cmd's commands with the views' own).
+#
+# It waits for the session to be in, then opens the feed. Until then it says so, with Sign in
+# (nav.open: signin). A host opens one of its views with ui.goto, in --start's words (feed, tag:NAME,
+# post:ID, view:ID[:N], compose), and ui.cmd goto; a view it doesn't show (a post's author's
+# profile, say) it asks of the host: nav.open, in the same words (user:ID, dm:ID ...). What the
+# session finds new (session.news.items) about the post shown (a reply, a like) shows that post
+# again.
 
 meta:
   name: TX.WTF feed
@@ -22,12 +30,140 @@ requires:
   - net.auth
   - json-parse
   - state-set-tree
+  - {name: clipboard-set, optional: true}  # Copy link; without it, the link as text
+  - {name: file-pick, optional: true}  # Attach on a new post; without it, a post is text only
+  - {name: http-upload, optional: true}  # ... and the upload of what Attach picked
+  - {name: file-forget, optional: true}  # ... and Remove, letting go of a picked file
+  - {name: request.open, optional: true}  # a link to an Ariadne document opened in the shell
+  - {name: app-open, optional: true}
+  - {name: notify-read, optional: true}  # nicotina's own; this component posts nothing to the bell
+  - {name: notify-clear-all, optional: true}
 
 import:
-  - ../ui/views.ari
+  - ../site.ari              # site-base, site-url, site-label, site-cred ...
+  - api.ari                  # nic-...
+  - session.ari              # ses-...: the session's work
+  - ../ui/api.ari            # say, fail, send-authed, get-query, opt, admin? ...
+  - ../ui/text.ari           # one-line, wrap, header, posted-at, emoji-of ...
+  - ../ui/signin.ari         # session-changed, session-over, use-site; the status line
+  - ../ui/nav.ari            # go, nav-open, view-start-entry, open-link; component_out
+  - ../ui/card.ari           # the post cards
+  - ../ui/feed.ari           # the views, and feed-entry, feed-cmd
+  - ../ui/social.ari         # the new post and the viewer, and social-cmd
 
-init: (nic-init-view "feed" "feed" "feed tag post viewer compose")
-on_tick: (nic-tick)
+functions: |
+  ;; The views this component shows (go's entries), and what it opens once in.
+  (defun feed-views () "feed tag post viewer compose")
+  ;; Load what an entry shows, and show it (ui/nav.ari's go and the feed's Delete call it). True
+  ;; when it loaded.
+  (defun show-entry (entry)
+    (let ((parts (string.split entry "|")))
+      (let ((view (car parts)) (arg (nth-or parts 1)))
+        (let ((ok (if (or (= view "feed") (= view "tag") (= view "post")) (feed-entry view arg)
+                    (if (= view "viewer")
+                      (load-viewer arg (int (if (= (nth-or parts 2) "") "0" (nth-or parts 2))))
+                      (= view "compose")))))
+          (begin
+            (if ok (begin (show-screen (if (= view "tag") "feed" view)) (say "")))
+            ok)))))
+  ;; Signed in (ui/signin.ari's session-changed calls it): the view ui.start names (the first
+  ;; time, args.start), else the feed.
+  (defun on-signed-in ()
+    (let ((start (sget "ui.start")))
+      (begin
+        (state-set "ui.admin" (sget "session.me.is_admin"))
+        (state-set "ui.back" "")
+        (state-set "ui.here" "")
+        (state-set "ui.start" "feed")
+        (if (go (view-start-entry start)) true (go "feed")))))
+  ;; The views' state, for the site the session names.
+  (defun feed-init ()
+    (begin
+      (use-site (if (!= (sget "session.site") "") (sget "session.site") (sget "args.instance")))
+      (state-set "ui.component" "feed")
+      (state-set "ui.only" (feed-views))
+      (state-set "ui.start" (if (= (sget "args.start") "") "feed" (string.lower (string.trim (sget "args.start")))))
+      (state-set "ui.here" "")
+      (state-set "ui.back" "")
+      (state-set "ui.fwd" "")
+      (state-set "ui.nav" "a")
+      (state-set "ui.admin" "")
+      (state-set "ui.tab" "Posts")
+      (state-set-tree "bar.icon" (dict))
+      (state-set-tree "feed" (dict "items" (list) "mode" "Following" "mode_pick" "👥 Following"
+                                   "source" "home" "tag" "" "title" ""
+                                   "more" "" "before" "" "offset" 0 "empty" "" "tail" ""))
+      (state-set-tree "post" (dict "lines" (list) "media" (list) "replies" (list) "tags" ""
+                                   "parent" "" "mine" "" "focus_reply" "" "reply_text" ""
+                                   "can_delete" "" "confirm" ""))
+      (state-set-tree "compose" (dict "text" "" "visibility" "Public" "files" (list) "drop" ""
+                                      "uploading" "" "progress" 0 "focus" "a" "note" ""))
+      (state-set-tree "viewer" (dict "url" "" "kind" "" "where" "" "row" "" "i" 0))
+      (state-set "ui.polls" "")
+      (state-set "ui.busy" "")
+      (state-set "ui.msg" "")
+      (state-set "ui.err" "")
+      (state-set "ui.cmd" "")
+      (state-set "ui.news_seq" (sget "session.news.seq"))
+      (state-set "ui.screen" "signin")))
+  ;; What the session found new: a notification about the post shown (a reply to it, a like),
+  ;; that post again.
+  (defun feed-news ()
+    (let ((items (try (json-parse (sget "session.news.items")) (catch (e) (list))))
+          (seen (int (if (= (sget "ui.news_seq") "") 0 (sget "ui.news_seq")))))
+      (begin
+        (set again nil)
+        (if (= (type-of items) "list")
+          (for it items
+            (if (and (> (int (opt it "seq" 0)) seen) (= (opt it "kind" "") "alert")
+                     (= (opt it "related_type" "") "post") (= (sget "ui.screen") "post")
+                     (or (= (text (opt it "related_id" "")) (sget "post.pid"))
+                         (= (text (opt it "related_id" "")) (sget "post.id"))))
+              (set again true))))
+        (state-set "ui.news_seq" (sget "session.news.seq"))
+        (if again (begin (cache-forget (sget "post.id")) (load-post (sget "post.id")))))))
+  (defun feed-component-cmd (cmd)
+    (begin
+      (if (= cmd "session") (session-changed))
+      (if (= cmd "news") (feed-news))
+      ;; a host opens one of the views (docs/COMPONENTS.md 3.4); one it doesn't show, it's asked
+      (if (= cmd "goto")
+        (if (signin-screen?) (say "Not signed in yet.")
+          (go (view-start-entry (string.trim (sget "ui.goto"))))))
+      ;; the view shown again, asked of txwtf (not the cache)
+      (if (= cmd "refresh")
+        (begin
+          (say "Refreshing...")
+          (state-set "cache.bypass" "1")
+          (if (show-entry (if (= (sget "ui.here") "") "feed" (sget "ui.here")))
+            (say (str-concat "Updated. " (signed-in-msg))))
+          (state-set "cache.bypass" "")))
+      ;; the views' own: links, the feed and a post, a new post and the viewer
+      (nav-cmd cmd)
+      (feed-cmd cmd)
+      (social-cmd cmd)))
+  ;; One frame: the session's changes, what's new, then the command on ui.cmd, if any.
+  (defun feed-tick ()
+    (begin
+      (if (and (= (sget "ui.cmd") "") (!= (sget "ui.busy") "1") (!= (sget "session.busy") "1")
+               (!= (sget "session.gen") (sget "ui.session_gen")))
+        (begin (state-set "ui.session_gen" (sget "session.gen")) (state-set "ui.cmd" "session")))
+      (if (and (= (sget "ui.cmd") "") (!= (sget "ui.busy") "1")
+               (!= (sget "session.news.seq") (sget "ui.news_seq")) (not (signin-screen?)))
+        (state-set "ui.cmd" "news"))
+      (if (and (!= (sget "ui.cmd") "") (!= (sget "ui.busy") "1"))
+        (begin
+          (set cmd (sget "ui.cmd"))
+          (state-set "ui.cmd" "")
+          (if (!= cmd "news") (state-set "ui.busy" "1"))
+          (try (feed-component-cmd cmd)
+            (catch (e)
+              (fail (str-concat "Something went wrong: "
+                                (try (text (get-attr e "message")) (catch (e2) "no details"))))))
+          (state-set "ui.busy" "")))))
+
+init: (feed-init)
+on_tick: (feed-tick)
 
 root:
   - type: group
