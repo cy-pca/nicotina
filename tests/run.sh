@@ -310,15 +310,15 @@ fi
 # session watches the credential, and sees ada sign in, sign out, mary sign in (switched) and her
 # token refused (signed_out), with nothing more.
 if "$ARI" test --help >/dev/null 2>&1 || "$ARI" 2>&1 | grep -q "ari test"; then
-  python3 -I -B "$here/stub_txwtf.py" --port 0 --port-file "$work/port14" --log "$out/stub14.log" \
-    2>"$out/stub14.stderr" &
-  stub14_pid=$!
-  for _ in $(seq 100); do [ -s "$work/port14" ] && break; sleep 0.05; done
-  base14="http://127.0.0.1:$(cat "$work/port14" 2>/dev/null)"
-  "$ARI" test --net-allow "$base14" --set "sites.one.instance=$base14" \
+  python3 -I -B "$here/stub_txwtf.py" --port 0 --port-file "$work/port15" --log "$out/stub15.log" \
+    2>"$out/stub15.stderr" &
+  stub15_pid=$!
+  for _ in $(seq 100); do [ -s "$work/port15" ] && break; sleep 0.05; done
+  base15="http://127.0.0.1:$(cat "$work/port15" 2>/dev/null)"
+  "$ARI" test --net-allow "$base15" --set "sites.one.instance=$base15" \
     "$root/tests/peer_events_test.ari" >"$out/peer-events-test.txt" 2>&1
   echo "exit $?" >>"$out/peer-events-test.txt"
-  kill "$stub14_pid" 2>/dev/null
+  kill "$stub15_pid" 2>/dev/null
   check "ari test: a peer's sign-in events, from the shared credential alone" \
     "$out/peer-events-test.txt" "ok   " "exit 0"
 fi
