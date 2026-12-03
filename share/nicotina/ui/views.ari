@@ -1,6 +1,5 @@
 # ui/views.ari — everything nicotina's views need, in one import, for the components that show some
-# of them (components/signin.ari, profile.ari, feed.ari, dm.ari, window.ari): the controller and
-# its functions, every view's units, and the one a component shows while its session isn't in.
+# of them (components/window.ari): the controller and its functions, and every view's units.
 
 meta:
   name: nicotina views
@@ -14,6 +13,7 @@ import:
   - text.ari
   - card.ari
   - signin.ari
+  - nav.ari                  # go, nav-open, open-link; component_out
   - app.ari
   - home.ari
   - feed.ari
@@ -23,16 +23,3 @@ import:
   - admin.ari
   - ../site.ari
 
-units:
-  # A component while its session isn't in (docs/COMPONENTS.md 3.2): the site it waits for, and
-  # Sign in, which asks the host for the sign-in form (nav.open) where the host linked nav.
-  component_out:
-    type: group
-    visible_when: (or (= (state-get "ui.screen") "boot") (= (state-get "ui.screen") "signin")
-                      (= (state-get "ui.screen") "2fa") (= (state-get "ui.screen") "register"))
-    children:
-      - text: ""
-        bind: '(if (= (state-get "session.state") "boot") (string.join (list "Connecting to" (state-get "session.host") "...") " ") (string.join (list "Not signed in to" (state-get "session.host")) " "))'
-      - button: Sign in
-        on: (nav-open "signin")
-        visible_when: (and (!= (state-get "session.state") "boot") (state-exists "nav"))

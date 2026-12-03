@@ -1025,3 +1025,60 @@ functions: |
     (str-concat (if (opt p "user_has_reacted" nil) " · liked" "")
                 (if (opt p "user_has_disliked" nil) " · disliked" "")
                 (if (opt p "user_has_reposted" nil) " · reposted" "")))
+
+  ;; What a profile view (ui/home.ari) and a person's card (ui/social.ari) show of an account
+  ;; (GET /user/ for yours, /user/profile/{id} for anyone's). bar is how many columns its
+  ;; action bar's buttons take.
+  (defun profile-of (p bar)
+    (let ((user (text (opt p "username" "")))
+          (name (text (opt p "name" ""))))
+      (begin
+        ;; The badges, as the web app shows them beside the name: an administrator, the
+        ;; account's emblems, then its presence (txwtf's raw status) and a disabled account.
+        (set badges (list))
+        (if (opt p "is_admin" nil) (set badges (append badges "admin")))
+        (for e (opt p "emblems" (list))
+          (set badges (append badges (text (opt e "name" (opt e "emblem_type" "emblem"))))))
+        (if (!= (text (opt p "status" "")) "") (set badges (append badges (text (opt p "status" "")))))
+        (if (off? p "enabled") (set badges (append badges "disabled")))
+        ;; The counts row: where they last signed in from, joined, posts, views.
+        (set stats (list))
+        (if (!= (text (opt p "last_login_country" "")) "")
+          (set stats (append stats (text (opt p "last_login_country" "")))))
+        (if (!= (text (opt p "created_time" "")) "")
+          (set stats (append stats (str-concat "Joined "
+                                               (string.substring (text (opt p "created_time" "")) 0 10)))))
+        (set stats (append stats (str-concat (text (opt p "post_count" 0)) " posts")))
+        (set stats (append stats (str-concat (text (opt p "view_count" 0)) " views")))
+        (set groups (collections.map (opt p "groups" (list)) (lambda (g) (text (opt g "group_name" "")))))
+        (dict "id" (opt p "id" 0)
+                "username" user
+                "handle" (handle user)
+                "header" (header (handle user) name)
+                "name" name
+                "badges" (if (= (length badges) 0) " " (clip (string.join badges " · ") (CARD)))
+                "stats" (clip (string.join stats " · ") (CARD))
+                "about" (one-line (opt p "description" ""))
+                "about_short" (clip (one-line (opt p "description" "")) (CARD))
+                "presence" (text (opt p "status" "-"))
+                ;; A brokered account's local email is a placeholder in .invalid; its real
+                ;; address is its home instance's.
+                "email" (let ((e (text (opt p "email" ""))))
+                          (if (string.ends-with e ".invalid") "-" e))
+                "email_verified" (if (opt p "email_verified" nil) "yes" "no")
+                "two_factor" (if (opt p "login_2fa_email_enabled" nil) "on" "off")
+                "avatar_url" (picture-url (opt p "avatar_url" nil))
+                "header_url" (picture-url (opt p "header_image_url" nil))
+                "card_url" (picture-url (opt p "card_image_url" nil))
+                ;; what the image: slots show: the pictures, never a video
+                "avatar_pic" (picture-only (picture-url (opt p "avatar_url" nil)))
+                "header_pic" (picture-only (picture-url (opt p "header_image_url" nil)))
+                "card_pic" (picture-only (picture-url (opt p "card_image_url" nil)))
+                "bg_url" (picture-url (opt p "profile_bg_url" nil))
+                "bg_pic" (picture-only (picture-url (opt p "profile_bg_url" nil)))
+                "avatar_box" (avatar-box (initials (if (= name "") user name)))
+                ;; Beside the action bar's buttons (padded to their column in a terminal)
+                "groups_line" (col-pad (if (= (length groups) 0) " "
+                                         (str-concat "Groups: " (string.join groups ", ")))
+                                       (- (WIDE) bar))
+                "groups" groups))))

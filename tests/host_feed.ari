@@ -1,0 +1,67 @@
+# tests/host_feed.ari — a host that mounts nicotina's session, sign-in and feed and nothing else of
+# nicotina's (docs/COMPONENTS.md 2.1), as the sublevels app mounts the feed inside its own views:
+# no view library, no controller, no ui/app.ari. tests/run.sh checks that it loads with no warning
+# but the optional requirements it lists, and, with a kept session, that the feed shows (charles's
+# post, from the stub) on the one session, with no second sign-in. --goto opens one of the feed's
+# views (ui.goto, ui.cmd goto) once it's in; a view it doesn't show (user:ID) it asks the host for
+# (nav.open), which the host only shows here.
+#
+#   ari snapshot --net-allow BASE --credential-store STORE tests/host_feed.ari --instance BASE [--goto post:312]
+
+meta:
+  name: nicotina feed test host
+  min_libcvc: 4.0.9
+
+requires: [net, net.auth]
+
+import:
+  - ../share/nicotina/components/api.ari     # nic-sget
+
+args:
+  instance: {type: string, required: true, help: The TX.WTF site}
+  goto: {type: string, default: "", help: "A view to open once in: post:ID, tag:NAME, user:ID ..."}
+
+init: |
+  (state-set "sites.one.instance" (state-get "args.instance"))
+  (state-set "sessions.one.slot" 0)
+  (state-set "nav.one.open" "")
+  (state-set "ui.one_feed.screen" "")
+  (state-set "test.went" "")
+  (state-set "test.asked" "")
+  (state-set "sessions.one.cmd" "resume")
+
+on_tick: |
+  (if (and (!= (nic-sget "args.goto") "") (= (nic-sget "ui.one_feed.screen") "feed") (= (nic-sget "test.went") ""))
+    (begin
+      (state-set "test.went" "1")
+      (state-set "ui.one_feed.goto" (nic-sget "args.goto"))
+      (state-set "ui.one_feed.cmd" "goto")))
+  (if (!= (nic-sget "nav.one.open") "")
+    (begin
+      (state-set "test.asked" (str-concat (nic-sget "nav.one.from") " asked for " (nic-sget "nav.one.open")))
+      (state-set "nav.one.open" "")))
+
+windows:
+  - load: ../share/nicotina/components/session.ari
+    as: one
+    link:
+      session: {to: sessions.one, mode: rw}
+      args: {to: sites.one, mode: ro}
+  - window: The host
+    id: host
+    pos: [0, 1]
+    children:
+      - text: "The host's own view: a hub, say."
+      - text: "asked"
+        bind: test.asked
+      - load: ../share/nicotina/components/signin.ari
+        as: one_signin
+        link:
+          session: {to: sessions.one, mode: rw}
+      - separator
+      - load: ../share/nicotina/components/feed.ari
+        as: one_feed
+        link:
+          session: {to: sessions.one, mode: rw}
+          nav: {to: nav.one, mode: rw}
+          ui: {to: ui.one_feed, mode: rw}

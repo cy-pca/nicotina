@@ -802,3 +802,112 @@ functions: |
   ;; don't name one, were pressed.
   (defun card-list ()
     (let ((l (text (state-get "act.list")))) (if (= l "") "feed.items" l)))
+
+  ;; --- going to the feed's views, and their commands ----------------------------------
+  ;; What an entry of the feed's views shows, loaded (show-entry's, nicotina's and the feed
+  ;; component's): feed, the choice feed.mode names (Following, Everyone, Friends); tag, arg's
+  ;; posts; post, post arg whole. True when it loaded.
+  (defun feed-entry (view arg)
+    (if (= view "feed")
+      (begin
+        (state-set "feed.source" "home")
+        ;; the copy kept of this choice's posts, while it's kept; else txwtf's
+        (let ((kept (feed-from-cache)))
+          (if kept kept
+            (begin
+              (say (str-concat "Loading " (if (= (state-get "feed.mode") "Everyone")
+                                            "everyone's posts..."
+                                            (if (= (state-get "feed.mode") "Friends")
+                                              "your friends' posts..." "your feed..."))))
+              (load-feed true)))))
+      (if (= view "tag")
+        (begin
+          (state-set "feed.source" "tag")
+          (state-set "feed.tag" arg)
+          (state-set "feed.title" (str-concat "#" arg))
+          (say (str-concat "Loading #" arg "..."))
+          (load-feed true))
+        (if (= view "post")
+          (begin (say "Opening the post...") (load-post arg))
+          nil))))
+  ;; The feed's and a post's commands (nicotina's controller and the feed component run them):
+  ;; feed, tag, open, more, more-replies; like, dislike, repost on a card, post-like,
+  ;; post-dislike, post-repost on the post shown; delete (delete-yes, delete-keep); reply.
+  (defun feed-cmd (cmd)
+    (begin
+      (if (= cmd "feed") ;; Following, Everyone or Friends: the feed's first page, here
+        (if (show-entry "feed") (state-set "ui.here" "feed")))
+      (if (= cmd "tag")
+        (let ((tg (string.lower (string.trim (string.replace (text (state-get "tag.want")) "#" "")))))
+          (if (= tg "") (say "Pick a hashtag first.") (go (str-concat "tag|" tg)))))
+      (if (= cmd "open")
+        (begin
+          (if (= (state-get "post.focus_reply") "1") (state-set "post.reply_text" ""))
+          (go (str-concat "post|" (text (state-get "post.want"))))))
+      (if (= cmd "more")
+        (if (= (state-get "feed.more") "1")
+          (begin
+            (say "Loading more...")
+            (state-set "feed.tail" "  Loading more...")
+            (if (load-feed nil) (say "")))
+          (say (if (= (state-get "feed.source") "tag") "That's every post with this hashtag."
+                 "That's the whole feed."))))
+      (if (= cmd "more-replies") (begin (say "Loading more replies...") (if (load-replies nil) (say ""))))
+      ;; On a card: act.list and act.i name it (the feed's, a hashtag's or a profile's).
+      (if (= cmd "like")
+        (let ((key (str-concat (card-list) "." (text (state-get "act.i")))))
+          (if (toggle-like (state-get (str-concat key ".pid")) (text (state-get (str-concat key ".liked"))))
+            (refresh-card (card-list) (state-get "act.i")))))
+      (if (= cmd "dislike")
+        (let ((key (str-concat (card-list) "." (text (state-get "act.i")))))
+          (if (toggle-dislike (state-get (str-concat key ".pid"))
+                              (text (state-get (str-concat key ".disliked"))))
+            (refresh-card (card-list) (state-get "act.i")))))
+      (if (= cmd "repost")
+        (let ((key (str-concat (card-list) "." (text (state-get "act.i")))))
+          (if (toggle-repost (state-get (str-concat key ".pid"))
+                             (text (state-get (str-concat key ".reposted")))
+                             (text (state-get (str-concat key ".my_repost"))))
+            (refresh-card (card-list) (state-get "act.i")))))
+      ;; On the post shown.
+      (if (= cmd "post-like")
+        (if (toggle-like (state-get "post.pid") (text (state-get "post.liked")))
+          (begin (cache-forget (state-get "post.id")) (load-post (state-get "post.id")))))
+      (if (= cmd "post-dislike")
+        (if (toggle-dislike (state-get "post.pid") (text (state-get "post.disliked")))
+          (begin (cache-forget (state-get "post.id")) (load-post (state-get "post.id")))))
+      (if (= cmd "post-repost")
+        (if (toggle-repost (state-get "post.pid") (text (state-get "post.reposted"))
+                           (text (state-get "post.my_repost")))
+          (begin (cache-forget (state-get "post.id")) (load-post (state-get "post.id")))))
+      ;; Delete: your own post at once. Someone else's, for an administrator, once asked:
+      ;; txwtf records it as deleted by an administrator.
+      (if (= cmd "delete")
+        (if (= (state-get "post.mine") "1")
+          (delete-shown "Deleted.")
+          (if (admin?)
+            (begin
+              (state-set "post.confirm" "1")
+              ;; (60 columns: txwtf records it as deleted by an administrator)
+              (say (str-concat "Delete " (state-get "post.author_handle")
+                               "'s post as an administrator?")))
+            (say "Only its author can delete this post."))))
+      (if (= cmd "delete-yes")
+        (begin
+          (state-set "post.confirm" "")
+          (delete-shown (str-concat "Deleted " (state-get "post.author_handle") "'s post."))))
+      (if (= cmd "delete-keep")
+        (begin (state-set "post.confirm" "") (say "Kept.")))
+      (if (= cmd "reply")
+        (let ((txt (string.trim (text (state-get "post.reply_send")))))
+          (if (= txt "") (say "Write something first.")
+            (let ((id (publish txt (text (state-get "post.pid")) "public" (list))))
+              (if id
+                (begin
+                  (state-set "post.reply_text" "")
+                  (state-set "post.focus_reply" "")
+                  (cache-forget (state-get "post.id"))
+                  (changed-post (state-get "post.pid"))
+                  (load-post (state-get "post.id"))
+                  (new-view) ;; the post again, its reply below: the focus back on Back
+                  (say "Replied.")))))))))
