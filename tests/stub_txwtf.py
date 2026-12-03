@@ -160,6 +160,9 @@ GET /apps/NAME, public, an .aria as application/vnd.cvc.aria+zip and an .html as
 site serves an application's download; --post-html-file FILE puts a post of charles's at the top
 of the home feed once FILE exists, its text FILE's HTML (a link to one of them, which the test can
 write once it knows the stub's port).
+
+For a browser page at the site's own origin, as thistledown serves its web client beside TX.WTF:
+--web DIR serves DIR's tree at GET /web/PATH (a page, its scripts, its wasm, its documents).
 """
 
 import argparse
@@ -190,6 +193,10 @@ PASSWORD = "correct horse"
 NO_LIVE = False  # --no-live
 APPS = None  # --apps DIR: GET /apps/NAME serves DIR/NAME
 POST_HTML_FILE = None  # --post-html-file FILE: charles's post at the top of the feed, once it exists
+WEB = None  # --web DIR: GET /web/PATH serves DIR/PATH
+WEB_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css",
+             ".wasm": "application/wasm", ".json": "application/json", ".ari": "text/plain",
+             ".policy": "text/plain", ".png": "image/png", ".svg": "image/svg+xml"}
 
 
 def post_from_file():
@@ -1190,6 +1197,24 @@ def make_handler(state):
                         else "text/html; charset=utf-8" if name.endswith(".html")
                         else "application/octet-stream")
                 return self.reply_bytes(200, data, mime), None
+            if method == "GET" and WEB and (self.path == "/web" or self.path.startswith("/web/")):
+                # --web: a page and its files, at the site's origin
+                rel = unquote(self.path[len("/web"):].partition("?")[0]).lstrip("/") or "index.html"
+                full = os.path.realpath(os.path.join(WEB, rel))
+                if os.path.isdir(full):
+                    full = os.path.join(full, "index.html")
+                if not full.startswith(WEB + os.sep) or not os.path.isfile(full):
+                    return self.reply(404, {"detail": "Not Found"}), None
+                with open(full, "rb") as f:
+                    data = f.read()
+                self.send_response(200)
+                self.send_header("Content-Type", WEB_TYPES.get(os.path.splitext(full)[1],
+                                                               "application/octet-stream"))
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(data)
+                return 200, None
             if method == "POST" and path == "/stub/push":
                 return self.push(self.json_body() or {}), None
             if method == "POST" and path == "/stub/drop":
@@ -2026,14 +2051,17 @@ def main():
                     help="no /ws/ticket (404), as a txwtf without live updates for clients")
     ap.add_argument("--apps", metavar="DIR",
                     help="serve DIR's files at GET /apps/NAME (an .aria as an application's pack)")
+    ap.add_argument("--web", metavar="DIR",
+                    help="serve DIR's tree at GET /web/PATH (a browser page at the site's origin)")
     ap.add_argument("--post-html-file", metavar="FILE",
                     help="once FILE exists, a post of charles's at the top of the home feed, its "
                     "text FILE's HTML")
     args = ap.parse_args()
 
-    global LIVE, ADMIN, MAIL, NO_LIVE, APPS, POST_HTML_FILE
+    global LIVE, ADMIN, MAIL, NO_LIVE, APPS, POST_HTML_FILE, WEB
     NO_LIVE = args.no_live
     APPS = os.path.abspath(args.apps) if args.apps else None
+    WEB = os.path.realpath(args.web) if args.web else None
     POST_HTML_FILE = os.path.abspath(args.post_html_file) if args.post_html_file else None
     state = State(args.log)
     LIVE = state
