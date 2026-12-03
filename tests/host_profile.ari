@@ -1,0 +1,67 @@
+# tests/host_profile.ari — a host that mounts nicotina's session, sign-in and profile and nothing
+# else of nicotina's (docs/COMPONENTS.md 2.1), as the sublevels app mounts a profile inside its own
+# views: no view library, no controller, no ui/app.ari. tests/run.sh checks that it loads with no
+# warning but the optional requirements it lists, and, with a kept session, that the profile shows
+# (ada's own, from the stub) on the one session, with no second sign-in. --goto opens a profile
+# (ui.goto user:ID, ui.cmd goto) once it's in; a view it doesn't show (post:ID) it asks the host
+# for (nav.open), which the host only shows here.
+#
+#   ari snapshot --net-allow BASE --credential-store STORE tests/host_profile.ari --instance BASE [--goto user:2]
+
+meta:
+  name: nicotina profile test host
+  min_libcvc: 4.0.9
+
+requires: [net, net.auth]
+
+import:
+  - ../share/nicotina/components/api.ari     # nic-sget
+
+args:
+  instance: {type: string, required: true, help: The TX.WTF site}
+  goto: {type: string, default: "", help: "A view to open once in: user:ID, profile, settings, post:ID ..."}
+
+init: |
+  (state-set "sites.one.instance" (state-get "args.instance"))
+  (state-set "sessions.one.slot" 0)
+  (state-set "nav.one.open" "")
+  (state-set "ui.one_profile.screen" "")
+  (state-set "test.went" "")
+  (state-set "test.asked" "")
+  (state-set "sessions.one.cmd" "resume")
+
+on_tick: |
+  (if (and (!= (nic-sget "args.goto") "") (= (nic-sget "ui.one_profile.screen") "profile") (= (nic-sget "test.went") ""))
+    (begin
+      (state-set "test.went" "1")
+      (state-set "ui.one_profile.goto" (nic-sget "args.goto"))
+      (state-set "ui.one_profile.cmd" "goto")))
+  (if (!= (nic-sget "nav.one.open") "")
+    (begin
+      (state-set "test.asked" (str-concat (nic-sget "nav.one.from") " asked for " (nic-sget "nav.one.open")))
+      (state-set "nav.one.open" "")))
+
+windows:
+  - load: ../share/nicotina/components/session.ari
+    as: one
+    link:
+      session: {to: sessions.one, mode: rw}
+      args: {to: sites.one, mode: ro}
+  - window: The host
+    id: host
+    pos: [0, 1]
+    children:
+      - text: "The host's own view: a hub, say."
+      - text: "asked"
+        bind: test.asked
+      - load: ../share/nicotina/components/signin.ari
+        as: one_signin
+        link:
+          session: {to: sessions.one, mode: rw}
+      - separator
+      - load: ../share/nicotina/components/profile.ari
+        as: one_profile
+        link:
+          session: {to: sessions.one, mode: rw}
+          nav: {to: nav.one, mode: rw}
+          ui: {to: ui.one_profile, mode: rw}

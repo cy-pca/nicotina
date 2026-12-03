@@ -8,12 +8,18 @@
 #       nav: {to: nav.tx_wtf, mode: rw}            # optional: what it asks the host to open (nav.open)
 #       ui: {to: ui.tx_wtf_profile, mode: rw}               # optional: its view state, and ui.cmd
 #
-# It waits for the session to be in, then opens profile. Until then it says so, with Sign in
-# (nav.open: signin). A view it doesn't show (a post's author's profile, say) is asked of the host:
-# nav.open, in --start's words (user:ID, post:ID, dm:ID, tag:NAME ...); the host opens one of its
-# views with ui.goto and ui.cmd goto.
+# Self-contained: it imports only its own views (ui/home.ari, and the cards of ui/card.ari, whose
+# Like and Repost are ui/feed.ari's commands, with ui/social.ari for their publish), the text helpers
+# (ui/text.ari), going between views (ui/nav.ari), the sign-in's session functions (ui/signin.ari),
+# the request helpers and the session, never nicotina's controller or its other views. It runs a
+# small controller of its own (profile-init, profile-tick, profile-cmd's commands with the views'
+# own).
 #
-# It opens your own profile; user:ID with goto opens anyone's.
+# It waits for the session to be in, then opens your own profile. Until then it says so, with Sign
+# in (nav.open: signin). A host opens anyone's with ui.goto user:ID (or profile, or settings, your
+# own at its Settings tab) and ui.cmd goto; a view it doesn't show (a post on its Posts tab, say) it
+# asks of the host: nav.open, in --start's words (post:ID, tag:NAME, dm:ID ...). Your own profile
+# shown, what the session finds new about an account (someone followed you) shows it again.
 
 meta:
   name: TX.WTF profile
@@ -24,12 +30,143 @@ requires:
   - net.auth
   - json-parse
   - state-set-tree
+  - {name: clipboard-set, optional: true}  # Copy link; without it, the link as text
+  - {name: file-pick, optional: true}  # ui/social.ari's, which this component doesn't show
+  - {name: http-upload, optional: true}
+  - {name: file-forget, optional: true}
+  - {name: request.open, optional: true}  # a link to an Ariadne document opened in the shell
+  - {name: app-open, optional: true}
+  - {name: notify-read, optional: true}  # nicotina's own; this component posts nothing to the bell
+  - {name: notify-clear-all, optional: true}
 
 import:
-  - ../ui/views.ari
+  - ../site.ari              # site-base, site-url, site-label, site-cred ...
+  - api.ari                  # nic-...
+  - session.ari              # ses-...: the session's work
+  - ../ui/api.ari            # say, fail, send-authed, get-query, opt, admin? ...
+  - ../ui/text.ari           # one-line, wrap, header, posted-at, emoji-of ...
+  - ../ui/signin.ari         # session-changed, session-over, use-site; the status line
+  - ../ui/nav.ari            # go, nav-open, view-start-entry, open-link; component_out
+  - ../ui/card.ari           # the post cards, and profile-of
+  - ../ui/home.ari           # the views, and profile-entry, profile-cmd
+  - ../ui/feed.ari           # a card's commands (feed-cmd: like, dislike, repost)
+  - ../ui/social.ari         # ... and publish, which feed-cmd's reply calls
 
-init: (nic-init-view "profile" "profile" "profile")
-on_tick: (nic-tick)
+functions: |
+  ;; Load what an entry shows, and show it (ui/nav.ari's go calls it): a profile, the only view
+  ;; this component shows. True when it loaded.
+  (defun show-entry (entry)
+    (let ((parts (string.split entry "|")))
+      (let ((ok (if (= (car parts) "profile") (profile-entry (nth-or parts 1)) nil)))
+        (begin
+          (if ok (begin (show-screen "profile") (say "")))
+          ok))))
+  ;; Signed in (ui/signin.ari's session-changed calls it): the profile ui.start names (the first
+  ;; time, args.start), else your own.
+  (defun on-signed-in ()
+    (let ((start (sget "ui.start")))
+      (begin
+        (state-set "ui.admin" (sget "session.me.is_admin"))
+        (state-set "ui.back" "")
+        (state-set "ui.here" "")
+        (state-set "ui.start" "profile")
+        (if (go (view-start-entry start)) true (go (view-start-entry "profile"))))))
+  ;; The view's state, for the site the session names.
+  (defun profile-init ()
+    (begin
+      (use-site (if (!= (sget "session.site") "") (sget "session.site") (sget "args.instance")))
+      (state-set "ui.component" "profile")
+      (state-set "ui.only" "profile")
+      (state-set "ui.start" (if (= (sget "args.start") "") "profile" (string.trim (sget "args.start"))))
+      ;; the banner placeholder's row: the profile's inner width, as nicotina's
+      (set row "")
+      (while (< (string.length row) 74) (set row (str-concat row "█")))
+      (state-set "ui.banner_row" row)
+      (state-set "ui.tab" "Posts")
+      (state-set "ui.here" "")
+      (state-set "ui.back" "")
+      (state-set "ui.fwd" "")
+      (state-set "ui.nav" "a")
+      (state-set "ui.admin" "")
+      (state-set-tree "tab" (dict "rows" (list) "items" (list) "offset" 0 "more" "" "page" ""))
+      (state-set-tree "set" (dict "level" -3 "head" "" "note" "" "v_level" "" "v_email" "" "v_verify" ""
+                                  "email_line" "" "email_code" "" "email_note" ""))
+      (state-set-tree "prof" (dict "self" "" "following" "" "bg_pic_shown" ""))
+      (state-set "ui.polls" "")
+      (state-set "ui.busy" "")
+      (state-set "ui.msg" "")
+      (state-set "ui.err" "")
+      (state-set "ui.cmd" "")
+      (state-set "ui.news_seq" (sget "session.news.seq"))
+      (state-set "ui.screen" "signin")))
+  ;; What the session found new: your own profile shown, a notification about an account (a new
+  ;; follower), its card again (not the tab: what you're reading stays put).
+  (defun profile-news ()
+    (let ((items (try (json-parse (sget "session.news.items")) (catch (e) (list))))
+          (seen (int (if (= (sget "ui.news_seq") "") 0 (sget "ui.news_seq")))))
+      (begin
+        (set again nil)
+        (if (= (type-of items) "list")
+          (for it items
+            (if (and (> (int (opt it "seq" 0)) seen) (= (opt it "kind" "") "alert")
+                     (= (opt it "related_type" "") "user"))
+              (set again true))))
+        (state-set "ui.news_seq" (sget "session.news.seq"))
+        (if (and again (= (sget "ui.screen") "profile") (= (sget "prof.self") "1"))
+          (if (load-me-into true) (show-screen "profile"))))))
+  (defun profile-component-cmd (cmd)
+    (begin
+      (if (= cmd "session") (session-changed))
+      (if (= cmd "news") (profile-news))
+      ;; a host opens a profile (docs/COMPONENTS.md 3.4): user:ID, profile, settings; another
+      ;; view, it's asked
+      (if (= cmd "goto")
+        (if (signin-screen?) (say "Not signed in yet.")
+          (go (view-start-entry (string.trim (sget "ui.goto"))))))
+      ;; the profile shown again, asked of txwtf (not the cache)
+      (if (= cmd "refresh")
+        (begin
+          (say "Refreshing...")
+          (state-set "cache.bypass" "1")
+          (if (show-entry (if (= (sget "ui.here") "") (view-start-entry "profile") (sget "ui.here")))
+            (say (str-concat "Updated. " (signed-in-msg))))
+          (state-set "cache.bypass" "")))
+      ;; the Admin view is nicotina's window's: the host is asked
+      (if (= cmd "admin") (if (not (nav-open "admin")) (say "The Admin view is in nicotina's window.")))
+      ;; your own profile's Sign out: for every view of this session
+      (if (= cmd "signout")
+        (begin
+          (http-request "POST" (str-concat (base) "/user/logout") (dict "auth" (cred)))
+          (net-auth-forget (cred))
+          (ses-out "signed-out")
+          (session-did)
+          (to-signin "Signed out." nil)))
+      ;; the views' own: links, a profile, and its cards
+      (nav-cmd cmd)
+      (profile-cmd cmd)
+      (feed-cmd cmd)))
+  ;; One frame: the session's changes, what's new, then the command on ui.cmd, if any.
+  (defun profile-tick ()
+    (begin
+      (if (and (= (sget "ui.cmd") "") (!= (sget "ui.busy") "1") (!= (sget "session.busy") "1")
+               (!= (sget "session.gen") (sget "ui.session_gen")))
+        (begin (state-set "ui.session_gen" (sget "session.gen")) (state-set "ui.cmd" "session")))
+      (if (and (= (sget "ui.cmd") "") (!= (sget "ui.busy") "1")
+               (!= (sget "session.news.seq") (sget "ui.news_seq")) (not (signin-screen?)))
+        (state-set "ui.cmd" "news"))
+      (if (and (!= (sget "ui.cmd") "") (!= (sget "ui.busy") "1"))
+        (begin
+          (set cmd (sget "ui.cmd"))
+          (state-set "ui.cmd" "")
+          (if (!= cmd "news") (state-set "ui.busy" "1"))
+          (try (profile-component-cmd cmd)
+            (catch (e)
+              (fail (str-concat "Something went wrong: "
+                                (try (text (get-attr e "message")) (catch (e2) "no details"))))))
+          (state-set "ui.busy" "")))))
+
+init: (profile-init)
+on_tick: (profile-tick)
 
 root:
   - type: group

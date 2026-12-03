@@ -302,61 +302,6 @@ units:
 # The profile's functions: the card, the tabs, the balances, your settings, and loading an account.
 # nicotina.ari's on_tick calls them; they were defined inside it until 2026-11.
 functions: |
-  ;; What a profile view shows of an account (GET /user/ for yours, /user/profile/{id} for
-  ;; anyone's). bar is how many columns its action bar's buttons take.
-  (defun profile-of (p bar)
-    (let ((user (text (opt p "username" "")))
-          (name (text (opt p "name" ""))))
-      (begin
-        ;; The badges, as the web app shows them beside the name: an administrator, the
-        ;; account's emblems, then its presence (txwtf's raw status) and a disabled account.
-        (set badges (list))
-        (if (opt p "is_admin" nil) (set badges (append badges "admin")))
-        (for e (opt p "emblems" (list))
-          (set badges (append badges (text (opt e "name" (opt e "emblem_type" "emblem"))))))
-        (if (!= (text (opt p "status" "")) "") (set badges (append badges (text (opt p "status" "")))))
-        (if (off? p "enabled") (set badges (append badges "disabled")))
-        ;; The counts row: where they last signed in from, joined, posts, views.
-        (set stats (list))
-        (if (!= (text (opt p "last_login_country" "")) "")
-          (set stats (append stats (text (opt p "last_login_country" "")))))
-        (if (!= (text (opt p "created_time" "")) "")
-          (set stats (append stats (str-concat "Joined "
-                                               (string.substring (text (opt p "created_time" "")) 0 10)))))
-        (set stats (append stats (str-concat (text (opt p "post_count" 0)) " posts")))
-        (set stats (append stats (str-concat (text (opt p "view_count" 0)) " views")))
-        (set groups (collections.map (opt p "groups" (list)) (lambda (g) (text (opt g "group_name" "")))))
-        (dict "id" (opt p "id" 0)
-                "username" user
-                "handle" (handle user)
-                "header" (header (handle user) name)
-                "name" name
-                "badges" (if (= (length badges) 0) " " (clip (string.join badges " · ") (CARD)))
-                "stats" (clip (string.join stats " · ") (CARD))
-                "about" (one-line (opt p "description" ""))
-                "about_short" (clip (one-line (opt p "description" "")) (CARD))
-                "presence" (text (opt p "status" "-"))
-                ;; A brokered account's local email is a placeholder in .invalid; its real
-                ;; address is its home instance's.
-                "email" (let ((e (text (opt p "email" ""))))
-                          (if (string.ends-with e ".invalid") "-" e))
-                "email_verified" (if (opt p "email_verified" nil) "yes" "no")
-                "two_factor" (if (opt p "login_2fa_email_enabled" nil) "on" "off")
-                "avatar_url" (picture-url (opt p "avatar_url" nil))
-                "header_url" (picture-url (opt p "header_image_url" nil))
-                "card_url" (picture-url (opt p "card_image_url" nil))
-                ;; what the image: slots show: the pictures, never a video
-                "avatar_pic" (picture-only (picture-url (opt p "avatar_url" nil)))
-                "header_pic" (picture-only (picture-url (opt p "header_image_url" nil)))
-                "card_pic" (picture-only (picture-url (opt p "card_image_url" nil)))
-                "bg_url" (picture-url (opt p "profile_bg_url" nil))
-                "bg_pic" (picture-only (picture-url (opt p "profile_bg_url" nil)))
-                "avatar_box" (avatar-box (initials (if (= name "") user name)))
-                ;; Beside the action bar's buttons (padded to their column in a terminal)
-                "groups_line" (col-pad (if (= (length groups) 0) " "
-                                         (str-concat "Groups: " (string.join groups ", ")))
-                                       (- (WIDE) bar))
-                "groups" groups))))
   ;; Yours: kept in me.* (the Details window, the sign-in form after signing out), and shown
   ;; in the profile view as prof.*. [ Refresh ][ Sign out ] take 23 columns, and an
   ;; administrator's [ Admin ] 9 more. Whether you are one is ui.admin (the Admin view's way
@@ -538,3 +483,86 @@ functions: |
               (fail (str-concat "The SCRIP balance isn't available (HTTP "
                                 (str (status b)) ")."))))
           nil))))
+
+  ;; --- going to a profile, and its commands ---------------------------------------------
+  ;; A profile, loaded (show-entry's, nicotina's and the profile component's): yours (GET /user/,
+  ;; the balance, the tab's first page), or account id's. True when it loaded.
+  (defun profile-entry (id)
+    (if (= id (text (state-get "session.me.id")))
+      (begin
+        (say "Loading your profile...")
+        (if (load-me-into true) (load-profile) nil))
+      (begin (say "Loading the profile...") (load-user id))))
+  ;; A profile's commands (nicotina's controller and the profile component run them): profile,
+  ;; yours; user, user.want's; tab, older, newer; read-level; email-send, email-verify; follow,
+  ;; unfollow; dm-with, a conversation with the account shown.
+  (defun profile-cmd (cmd)
+    (begin
+      ;; Your email address (the profile's Settings): Send code emails a code (POST
+      ;; /email/verify/send; txwtf answers 503 where the site sends no email, 502 when sending
+      ;; failed), and Verify sends it back (POST /email/verify), then GET /user/ again.
+      (if (= cmd "email-send")
+        (let ((r (send-authed "POST" "/email/verify/send" nil)))
+          (if (ok? r)
+            (begin
+              (state-set "set.email_note"
+                (clip (str-concat "A code went to " (sget "session.me.email") ": type it in, then Verify.") (WIDE)))
+              (say "Code sent. It's in your email."))
+            (if (= (status r) 503) (fail "This site sends no email: ask its administrators.")
+              (if (= (status r) 502) (fail "The email couldn't be sent. Try again later.")
+                (if (= (status r) 429) (fail "Too many tries. Wait a minute, then try again.")
+                  (act-failed r "send the code")))))))
+      (if (= cmd "email-verify")
+        (let ((code (string.trim (sget "set.email_code"))))
+          (if (= code "") (fail "Type in the code from the email first.")
+            (let ((r (send-authed "POST" "/email/verify" (dict "code" code))))
+              (if (ok? r)
+                (begin
+                  (state-set "set.email_code" "")
+                  (state-set "set.email_note" "")
+                  (if (load-me-into true) (email-settings))
+                  (say "Your email address is verified."))
+                (if (= (status r) 400)
+                  (let ((d (detail-of r)))
+                    (fail (clip (string.trim (car (string.split (if (= d "") "That code didn't work." d) "("))) 60)))
+                  (act-failed r "verify the code")))))))
+      (if (= cmd "profile") (go (str-concat "profile|" (text (state-get "session.me.id")))))
+      (if (= cmd "user")
+        (if (= (text (state-get "user.want")) "") (say "No one to show.")
+          (go (str-concat "profile|" (text (state-get "user.want"))))))
+      (if (or (= cmd "tab") (= cmd "older") (= cmd "newer"))
+        (let ((step (if (= (state-get "ui.tab") "Posts") (PAGE) 20))
+              (off (int (state-get "tab.offset"))))
+          (begin
+            (state-set "tab.offset" (if (= cmd "tab") 0
+                                      (if (= cmd "older") (+ off step) (math.max 0 (- off step)))))
+            (if (!= (state-get "ui.tab") "Balances")
+              (begin
+                (say (str-concat "Loading " (string.lower (state-get "ui.tab")) "..."))
+                (if (load-tab) (say "")))))))
+      ;; The Settings tab's level: PUT /social/settings/read-level, then the note again.
+      (if (= cmd "read-level")
+        (let ((v (int (state-get "set.level"))))
+          (let ((r (send-authed "PUT" "/social/settings/read-level" (dict "read_level" v))))
+            (if (ok? r)
+              (let ((got (int (opt (reply-json r) "read_level" v))))
+                (begin
+                  (state-set "set.note" (read-level-note got))
+                  (say (str-concat "Content filter: " (level-name got) "."))))
+              (act-failed r "change your content filter")))))
+      (if (or (= cmd "follow") (= cmd "unfollow"))
+        (let ((id (text (state-get "prof.id"))))
+          (let ((r (if (= cmd "follow")
+                     (send-authed "POST" "/social/follow" (dict "user_id" (int id)))
+                     (send-authed "DELETE" (str-concat "/social/follow/" id) nil))))
+            (if (ok? r)
+              (begin
+                (state-set "prof.following" (if (= cmd "follow") "1" ""))
+                (say (str-concat (if (= cmd "follow") "Following " "Stopped following ")
+                                 (state-get "prof.handle") ".")))
+              (act-failed r cmd)))))
+      (if (= cmd "dm-with")
+        (let ((r (send-authed "POST" (str-concat "/social/dm/conversations?other_user_id="
+                                                 (text (state-get "prof.id"))) nil)))
+          (if (ok? r) (go (str-concat "dm|" (text (opt (reply-json r) "id" ""))))
+            (act-failed r "start the conversation"))))))

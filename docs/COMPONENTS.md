@@ -91,19 +91,31 @@ plus `signin` plus `window`. Section 6 orders the work.
 
 ### 2.1 The shape of a component file
 
-As built (N4.2), the views, their units and their logic stay in nicotina's libraries under
-`share/nicotina/ui/` (`feed.ari`, `home.ari`, `dm.ari`, ... and `controller.ari`, the controller as
-`nic-init` and `nic-tick`). Each component is a short file in `share/nicotina/components/` that
-mounts the same controller over its own state and draws only its own views:
+As built (N4.2, then N5a–N5d), the views, their units and their logic stay in nicotina's libraries
+under `share/nicotina/ui/` (`feed.ari`, `home.ari`, `dm.ari`, ... and `controller.ari`, nicotina's
+controller as `nic-init` and `nic-tick`). Each component is a short file in
+`share/nicotina/components/` that imports only the libraries its views need, runs a small
+controller of its own over its own state, and draws only its own views:
 
 ```yaml
 # components/feed.ari
 meta: {name: TX.WTF feed, min_libcvc: 4.0.9}
-requires: [net, net.auth, json-parse, state-set-tree]
-import:
-  - ../ui/views.ari          # every library: the controller, every view's units and functions
-init: (nic-init-view "feed" "feed" "feed tag post viewer compose")   # its name, its home, its views
-on_tick: (nic-tick)
+requires: [net, net.auth, json-parse, state-set-tree, {name: clipboard-set, optional: true}, ...]
+import:                      # its views and what they need, never ui/views.ari or the controller
+  - ../site.ari
+  - api.ari
+  - session.ari
+  - ../ui/api.ari
+  - ../ui/text.ari
+  - ../ui/signin.ari
+  - ../ui/nav.ari
+  - ../ui/card.ari
+  - ../ui/feed.ari
+  - ../ui/social.ari
+functions: |                 # feed-init, feed-tick, its show-entry and on-signed-in hooks
+  ...
+init: (feed-init)
+on_tick: (feed-tick)
 root:                        # what's drawn where the load: stands
   - type: group
     id: tx_wtf_feed
@@ -115,12 +127,15 @@ root:                        # what's drawn where the load: stands
       ...
 ```
 
-- **One controller, many copies.** Every component runs the controller nicotina runs (N4.1), in
-  its own mount: its own `ui.cmd`, `ui.busy`, `ui.screen` and Back stack, and its own view keys
-  (`feed.*`, `post.*`, `cache.*`). All of them share the session through the `session` hole.
-- **`nic-init-view NAME HOME ONLY`** starts it as a component: it uses the host's session as it is,
-  resumes nothing, and waits for `session.state` to be `in` before it opens HOME. It doesn't poll
-  (below).
+- **A controller per mount.** Every component runs its controller in its own mount: its own
+  `ui.cmd`, `ui.busy`, `ui.screen` and Back stack, and its own view keys (`feed.*`, `post.*`,
+  `cache.*`). All of them share the session through the `session` hole. The commands themselves
+  are the views' libraries' (`signin-cmd`, `feed-cmd`, `profile-cmd`, `social-cmd`, `nav-cmd`), so
+  nicotina's controller and a component's run the same code.
+- **A component uses the host's session as it is,** resumes nothing, and waits for `session.state`
+  to be `in` before it opens its first view (its `args.start`, else its home). It doesn't poll
+  (below). `window` still starts nicotina's whole controller this way, with `nic-init-view NAME
+  HOME ONLY`.
 - **The views it doesn't show** (a post's author's profile, from the feed) are the host's: `go`
   writes `nav.open` in `--start`'s words (3.4).
 - **The sign-in and the session stand alone** (N5a). `components/session.ari` and
@@ -141,8 +156,44 @@ root:                        # what's drawn where the load: stands
   mounts the session, sign-in and DMs loads with no warning; without, its `ari check` names each
   verb as one it lacks, nothing else, and an encrypted conversation stays locked and says why. (A
   fully quiet check without the store would need libcvc to let an optional requirement go
-  unannounced.) The view components left (`profile`, `feed`, `window`) still import every view
-  library (`ui/views.ari`).
+  unannounced.)
+- **The feed and the profile stand alone too** (N5d). `components/feed.ari` imports its views
+  (`ui/feed.ari`, `ui/card.ari`, and `ui/social.ari`'s new post and viewer); `components/profile.ari`
+  imports `ui/home.ari` and `ui/card.ari`, and `ui/feed.ari` for its cards' commands (Like,
+  Dislike, Repost), with `ui/social.ari`, whose `publish` those commands' Reply calls. Besides those, each imports only `site.ari`, `components/api.ari`,
+  `components/session.ari`, `ui/api.ari`, `ui/text.ari`, `ui/signin.ari` and `ui/nav.ari`. What
+  moved for it, with nicotina's behaviour unchanged:
+  - `ui/nav.ari`, out of `ui/app.ari`: Back's stack, `go`, `nav-open`, `entry-start`, the links in a
+    post's text (`open-link`), `component_out`, and `--start`'s words for every view but Mail's
+    (`view-start-entry`; `ui/app.ari`'s `start-entry` adds Mail's). `show-entry` is a hook, as
+    `on-signed-in` is: nicotina's (`ui/app.ari`) loads every view, a component's its own, with the
+    loaders `feed-entry` (`ui/feed.ari`) and `profile-entry` (`ui/home.ari`) shared.
+  - The views' commands, out of `ui/controller.ari`'s `nic-tick` into their libraries: `feed-cmd`
+    (the feed, a post, a card's Like, Dislike and Repost, Delete, Reply), `profile-cmd` (the tabs,
+    Follow, Message, the content filter, the email code), `social-cmd` (a new post, Attach, the
+    viewer) and `nav-cmd` (a link, Copy link). `nic-tick` calls them as it calls `signin-cmd`.
+  - `admin?` to `ui/api.ari`, and `profile-of` (an account as a profile and a person's card show
+    it) to `ui/card.ari`.
+
+  Each runs a small controller (`feed-init`, `feed-tick`; `profile-init`, `profile-tick`), modelled
+  on the DMs': it opens its first view once the session is in (the feed, or your own profile), takes
+  `ui.goto` and `ui.cmd goto` in `--start`'s words, and asks the host (`nav.open`) for a view it
+  doesn't show. It follows the session's `gen` (signed out elsewhere: "Not signed in to ...") and
+  its news: a notification about the post shown shows that post again; on your own profile, one
+  about an account (a new follower) shows the card again. Their optional requirements are the host
+  verbs the libraries call (`clipboard-set`, `file-pick`, `http-upload`, `file-forget`, `app-open`,
+  `notify-read`, `notify-clear-all`) and `request.open`; a host without one gets that one line from
+  `ari check` (in `ari` 4.0.11, `request.open`'s), nothing else. A guest (`session.state: guest`,
+  3.7) still sees "Not signed in": the views' loaders use the signed-in routes, and in a guest
+  session a 401 would read as an expired one. Guests come with N4b, which gives the loaders the
+  public routes.
+- **`window` still imports every view library** (`ui/views.ari`). Making it a thin `load:` of
+  `nicotina.ari` was tried on `ari` 4.0.11 (N5d) and doesn't work: `nicotina.ari` mounts its own
+  `components/session.ari` and resumes from `init:`, so over the host's session hole two sessions
+  run on one subtree (two `GET /user/`, two live connections, every poll twice), and its menu bar
+  and tray join the host's. A loader has no way to leave out a module's mount or its menus. It
+  would work if `nicotina.ari`'s windows, without its session, menus and tray, were a module of
+  their own that both `nicotina.ari` and `window` load.
 - **A host mounts a component with `load:`. It doesn't `import:` one.** An import would merge
   the component's units and functions, and its state keys, into the host's scope, so a host's
   `ui.*` and the component's would be one. `api` is the exception (3.2).
@@ -651,7 +702,8 @@ Each step is one pull request with tests. nicotina behaves the same at every ste
 | N4b | **Guests** (3.7): `session.state: guest`, **Browse as a guest** on the sign-in form, the public routes for the feed, posts, replies, tags and search, and **Sign in to ...** in place of what needs an account | `ari snapshot` of the feed, a post and search as a guest in FTXUI and tvision: the stub sees no `Authorization` header on any request; Like reads **Sign in to like**, and opens the sign-in form; signing in from there keeps the post open |
 | N5a | **The sign-in and the session self-contained** (2.1), for the sublevels app (cy-pca/sublevels#74), which mounts them alone | `tests/host_signin.ari`, a host with only the session and the sign-in: `ari check` with no warning at all; the form signed out; with a kept session, who is signed in and Sign out; in tmux, signed in once (one `/user/login`) |
 | N5c | **The DMs self-contained** (2.1), for the sublevels app's signed-in users (cy-pca/sublevels#93) | `tests/host_dm.ari`, a host with only the session, the sign-in and the DMs: `ari check` with no warning given `--e2ee-store`, and none but the `e2ee-*` optional requirements without; a round trip between two such hosts on one stub, in tmux |
-| N5 | **The packages.** `recipes/nicotina-components/` and `recipes/nicotina/`, the `cvc://` copies, the README's install section, `publish-nicotina.yml`. CI builds both from the checkout into a prefix, packs them, and runs `tests/host_cvc.ari` there through `cvc://components/nicotina/...` with no `--component-path`. | CI's `packages` job (`ci/check-packages.sh`): every file installed; `cvc://` resolving with no warning; a kept session through `cvc://`; the installed launcher, `main.ari` loading, a kept session opening the window |
+| N5d | **The feed and the profile self-contained** (2.1), for the sublevels app's views; `window` documented as staying whole | `tests/host_feed.ari` and `tests/host_profile.ari`, a host each with only the session, the sign-in and that component: `ari check` with no warning but optional requirements; with a kept session the feed shows charles's post and the profile ada's own, with no sign-in; `goto` opens a post and grace's profile, and asks the host (`nav.open`) for the views each doesn't show; the same in arigl `--terminal` |
+| N5 | **The packages.** `recipes/nicotina-components/` and `recipes/nicotina/`, the `cvc://` copies, the README's install section, `publish-nicotina.yml`. CI builds both from the checkout into a prefix, packs them, and runs `tests/host_cvc.ari` there through `cvc://components/nicotina/...` with no `--component-path`. | CI's `packages` job (`ci/check-packages.sh`): every file installed; `cvc://` resolving with no warning but optional requirements (the feed's `request.open`, since N5d); a kept session through `cvc://`; the installed launcher, `main.ari` loading, a kept session opening the window |
 | N6 | **The pairing code** (3.5) in `signin`, where the host has `oidc.device` and the site has a nicotina client | the stub grows the device endpoints and `/user/login/oidc`. `ari snapshot` shows the code in FTXUI and tvision. A tmux run approves it at the stub and lands signed in. local.sh runs it against a local txwtf with the client registered. |
 | N7 | **Multi-device DMs** (4.1), once txwtf and libcvc have them: `dm` seals for every device of a conversation's people, and lists your own devices beside the key controls | the stub with two devices for one account: a message sent from one is read on both, and on a peer's two |
 

@@ -103,6 +103,7 @@ import:
   - ui/text.ari             # text and layout helpers every view uses
   - ui/card.ari
   - ui/signin.ari
+  - ui/nav.ari               # going between views, which the feed and profile components use too
   - ui/app.ari
   - ui/home.ari
   - ui/feed.ari

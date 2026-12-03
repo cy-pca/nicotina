@@ -371,7 +371,6 @@ units:
 # The Admin view's functions: its parts, an account, a group and its permissions.
 # nicotina.ari's on_tick calls them; they were defined inside it until 2026-11.
 functions: |
-  (defun admin? () (= (state-get "ui.admin") "1"))
   (defun refused? (r)
     (if (= (status r) 401)
       (string.contains (text (opt (reply-json r) "detail" "")) "AccessDenied")

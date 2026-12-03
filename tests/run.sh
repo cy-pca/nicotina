@@ -238,7 +238,8 @@ check "ari check with --net-allow: it loads" "$out/check-net.txt" "exit 0"
 # json-schema-validator says so (exit 4): both skip.
 docs=("$root"/share/nicotina/*.ari "$root"/share/nicotina/ui/*.ari "$root"/share/nicotina/components/*.ari
       "$root"/tests/host.ari "$root"/tests/host_two.ari "$root"/tests/host_signin.ari "$root"/tests/events_test.ari
-      "$root"/tests/host_two_dm.ari "$root"/tests/host_dm.ari)
+      "$root"/tests/host_two_dm.ari "$root"/tests/host_dm.ari "$root"/tests/host_feed.ari
+      "$root"/tests/host_profile.ari)
 if ! "$ARI" schema >/dev/null 2>&1; then
   skip "ari validate (this ari has none: libcvc 4.0.7, transfix/libcvc#1464)"
 else
@@ -488,6 +489,71 @@ if command -v tmux >/dev/null; then
 else
   kill "$stub11_pid" 2>/dev/null
 fi
+# The feed alone and the profile alone (tests/host_feed.ari, tests/host_profile.ari; docs/COMPONENTS.md
+# 2.1): hosts that mount nicotina's session, sign-in and one view component and nothing else of
+# nicotina's, as the sublevels app mounts them inside its own views. ari check: no warning but the
+# optional requirements the component lists. With a kept session, ada's at a stub of their own: the
+# feed shows charles's post, the profile ada's own, every request with her token and no sign-in. A
+# host's goto: the feed opens a post, and asks the host for a profile (nav.open); the profile opens
+# grace's, and asks the host for a post.
+host_stub 14 ada
+base14="http://127.0.0.1:$(cat "$work/port14" 2>/dev/null)"
+host_store "$work/host-views/credentials" "$base14" ada
+for view in feed profile; do
+  "$ARI" check --net-allow "$base14" "$root/tests/host_$view.ari" --instance "$base14" \
+    >"$out/check-host-$view.txt" 2>&1
+  echo "exit $?" >>"$out/check-host-$view.txt"
+  grep "warning" "$out/check-host-$view.txt" | grep -v "optional requirement " >"$out/check-host-$view-other.txt"
+  check "the $view mounted alone (session, sign-in, $view) loads" "$out/check-host-$view.txt" "exit 0"
+  check_not "... warning of nothing but optional requirements this host lacks" \
+    "$out/check-host-$view-other.txt" "warning"
+done
+"$ARI" snapshot --width 90 --height 30 --net-allow "$base14" --credential-store "$work/host-views/credentials" \
+  "$root/tests/host_feed.ari" --instance "$base14" >"$out/snap-host-feed.txt" 2>&1
+check "the feed alone, a kept session: the feed, charles's post first" "$out/snap-host-feed.txt" \
+  "The host's own view: a hub, say." "Signed in to ${base14#http://} as ada" \
+  "Show: (*) Following  ( ) Everyone  ( ) Friends" "Charles Babbage  @charles@${base14#http://}" \
+  "The Difference Engine No. 2, working at last. #engines #brass"
+"$ARI" snapshot --width 90 --height 30 --net-allow "$base14" --credential-store "$work/host-views/credentials" \
+  "$root/tests/host_profile.ari" --instance "$base14" >"$out/snap-host-profile.txt" 2>&1
+check "the profile alone, a kept session: ada's own, her tab of posts" "$out/snap-host-profile.txt" \
+  "The host's own view: a hub, say." "@ada@${base14#http://}  Ada Lovelace" \
+  "[ Refresh ][ Sign out ][ Admin ]" "Show: (*) Posts  ( ) Replies  ( ) Balances  ( ) Settings" \
+  "Hello, TX.WTF."
+"$ARI" snapshot --width 90 --height 30 --net-allow "$base14" --credential-store "$work/host-views/credentials" \
+  "$root/tests/host_feed.ari" --instance "$base14" --goto post:312 >"$out/snap-host-feed-post.txt" 2>&1
+check "... the feed's goto post:312: the post whole" "$out/snap-host-feed-post.txt" \
+  "Tags: (*) #engines  ( ) #brass  [ Open tag ]" "Link: ${base14}/app/post/312"
+"$ARI" snapshot --width 90 --height 30 --net-allow "$base14" --credential-store "$work/host-views/credentials" \
+  "$root/tests/host_feed.ari" --instance "$base14" --goto user:2 >"$out/snap-host-feed-user.txt" 2>&1
+check "... the feed's goto user:2, which it doesn't show: asked of the host (nav.open)" \
+  "$out/snap-host-feed-user.txt" "asked: feed asked for user:2"
+"$ARI" snapshot --width 90 --height 30 --net-allow "$base14" --credential-store "$work/host-views/credentials" \
+  "$root/tests/host_profile.ari" --instance "$base14" --goto user:2 >"$out/snap-host-profile-user.txt" 2>&1
+check "... the profile's goto user:2: grace's, with Unfollow and Message" "$out/snap-host-profile-user.txt" \
+  "@grace@${base14#http://}  Grace Hopper" "[ Unfollow ][ Message ]"
+"$ARI" snapshot --width 90 --height 30 --net-allow "$base14" --credential-store "$work/host-views/credentials" \
+  "$root/tests/host_profile.ari" --instance "$base14" --goto post:312 >"$out/snap-host-profile-post.txt" 2>&1
+check "... the profile's goto post:312, which it doesn't show: asked of the host (nav.open)" \
+  "$out/snap-host-profile-post.txt" "asked: profile asked for post:312"
+if [ -n "$ARIGL" ] && [ -x "$ARIGL" ]; then
+  for view in feed profile; do
+    "$ARIGL" snapshot --terminal --frames 80 --width 90 --height 30 --net --net-allow "$base14" \
+      --credential-store "$work/host-views/credentials" "$root/tests/host_$view.ari" --instance "$base14" \
+      >"$out/arigl-host-$view.txt" 2>&1
+  done
+  check "arigl snapshot --terminal: the feed alone" "$out/arigl-host-feed.txt" \
+    "Charles Babbage  @charles@${base14#http://}"
+  check "arigl snapshot --terminal: the profile alone" "$out/arigl-host-profile.txt" \
+    "@ada@${base14#http://}  Ada Lovelace"
+fi
+served "$out/stub14.log" >"$out/host-views-served.txt"
+check "... every request on the one session: ada's" "$out/host-views-served.txt" \
+  "valid ada GET /user/" "valid ada GET /social/timeline/home" "valid ada GET /social/posts/312" \
+  "valid ada GET /user/profile/2"
+check_not "... and none signed in again, or asked without it" "$out/host-views-served.txt" \
+  "POST /user/login" "invalid" "none None GET /user/" "none None GET /social/timeline/home"
+kill "$stub14_pid" 2>/dev/null
 # Live updates (docs/COMPONENTS.md 3.9), in the terminal, against a stub of its own: signed in, the
 # session opens /ws/events with a single-use ticket and the bar's live icon shows no badge. A DM
 # pushed through the socket shows in the tray at once, not at the next 30 s (the bell: its
