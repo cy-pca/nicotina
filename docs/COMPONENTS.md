@@ -566,9 +566,11 @@ cy-pca/sublevels#122 and #123). Neither app mounts the other.
   credential appears it asks the site who you are once and writes `signed_in`, or `switched` for
   another account. When the credential goes, it writes `signed_out`. The shell's `shares:` is for
   the shell's own settings, not one app's state, and libcvc 4.0.11 has none.
-- **Limits on libcvc 4.0.11.** A peer can't tell an expired token from a sign-out: nicotina
-  forgets a refused token, so the peer sees it go. Signing in as another account replaces the
-  token, so nicotina forgets the old one for a frame first, and peers always see the switch.
+- **Limits on libcvc 4.0.11.** Its only verb about a credential is `net-auth-has?`, so a peer
+  sees a credential come and go, nothing more. It can't tell an expired token from a sign-out:
+  nicotina forgets a refused token, and the peer sees it go (`signed_out`). Signing in as another
+  account goes through a sign-out in nicotina, so a peer sees the old one go and the new one
+  come (`switched`). `tests/peer_events_test.ari` is such a peer.
 - **The browser.** arigl-web 4.0.11 has no `--shell`, but it runs the shell when the page's
   `src` is libcvc's `shell.ari` staged as a file, with `args: ["--catalog", "apps.json", "--open",
   "nicotina,..."]`, and `preload` naming the catalog and every document its applications use. In
@@ -697,7 +699,7 @@ Each step is one pull request with tests. nicotina behaves the same at every ste
 | N5 | **The packages.** `recipes/nicotina-components/` and `recipes/nicotina/`, the `cvc://` copies, the README's install section, `publish-nicotina.yml`. CI builds both from the checkout into a prefix, packs them, and runs `tests/host_cvc.ari` there through `cvc://components/nicotina/...` with no `--component-path`. | CI's `packages` job (`ci/check-packages.sh`): every file installed; `cvc://` resolving with no warning; a kept session through `cvc://`; the installed launcher, `main.ari` loading, a kept session opening the window |
 | N6 | **The pairing code** (3.5) in `signin`, where the host has `oidc.device` and the site has a nicotina client | the stub grows the device endpoints and `/user/login/oidc`. `ari snapshot` shows the code in FTXUI and tvision. A tmux run approves it at the stub and lands signed in. local.sh runs it against a local txwtf with the client registered. |
 | N7a | **nicotina as a shell's application** (3.12), the design | this section; S0, a page at a stub's own origin (`tests/stub_txwtf.py --web`) running arigl-web 4.0.11's shell with nicotina and a second application: one sign-in serving both |
-| N7b | **main.ari with no arguments** (`shell_entry.json`, its defaults); then the session watching a credential another app binds (3.12) and a browser check | `tests/run.sh`: the installed shell with nicotina from a catalog, signed in from the entry's store at the site `shell_entry.json` names, tx.wtf without it, no warning |
+| N7b | **main.ari with no arguments** (`shell_entry.json`, its defaults); then the session watching a credential another app binds (3.12) and a browser check | `tests/run.sh`: the installed shell with nicotina from a catalog, signed in from the entry's store at the site `shell_entry.json` names, tx.wtf without it, no warning; `tests/peer_events_test.ari`, a second session sharing only the credential, seeing signed_in, signed_out, switched and signed_out for a refused token |
 | N8 | **Multi-device DMs** (4.1), once txwtf and libcvc have them: `dm` seals for every device of a conversation's people, and lists your own devices beside the key controls | the stub with two devices for one account: a message sent from one is read on both, and on a peer's two |
 
 N2 and N3 change no behaviour, so they can merge before N4 is written. N6 doesn't depend on N4

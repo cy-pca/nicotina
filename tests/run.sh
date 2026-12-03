@@ -238,7 +238,7 @@ check "ari check with --net-allow: it loads" "$out/check-net.txt" "exit 0"
 # json-schema-validator says so (exit 4): both skip.
 docs=("$root"/share/nicotina/*.ari "$root"/share/nicotina/ui/*.ari "$root"/share/nicotina/components/*.ari
       "$root"/tests/host.ari "$root"/tests/host_two.ari "$root"/tests/host_signin.ari "$root"/tests/events_test.ari
-      "$root"/tests/host_two_dm.ari "$root"/tests/host_dm.ari)
+      "$root"/tests/host_two_dm.ari "$root"/tests/host_dm.ari "$root"/tests/peer_events_test.ari)
 if ! "$ARI" schema >/dev/null 2>&1; then
   skip "ari validate (this ari has none: libcvc 4.0.7, transfix/libcvc#1464)"
 else
@@ -302,6 +302,23 @@ if "$ARI" test --help >/dev/null 2>&1 || "$ARI" 2>&1 | grep -q "ari test"; then
   kill "$stub10_pid" 2>/dev/null
   check "ari test: the sign-in events (signed_in, restored, signed_out, switched, expired)" \
     "$out/events-test.txt" "ok   " "exit 0"
+fi
+# ... and from an app that shares the host's credentials but none of nicotina's state, as an app
+# beside nicotina in a shell does (tests/peer_events_test.ari; docs/COMPONENTS.md 3.12): its own
+# session watches the credential, and sees ada sign in, sign out, mary sign in (switched) and her
+# token refused (signed_out), with nothing more.
+if "$ARI" test --help >/dev/null 2>&1 || "$ARI" 2>&1 | grep -q "ari test"; then
+  python3 -I -B "$here/stub_txwtf.py" --port 0 --port-file "$work/port14" --log "$out/stub14.log" \
+    2>"$out/stub14.stderr" &
+  stub14_pid=$!
+  for _ in $(seq 100); do [ -s "$work/port14" ] && break; sleep 0.05; done
+  base14="http://127.0.0.1:$(cat "$work/port14" 2>/dev/null)"
+  "$ARI" test --net-allow "$base14" --set "sites.one.instance=$base14" \
+    "$root/tests/peer_events_test.ari" >"$out/peer-events-test.txt" 2>&1
+  echo "exit $?" >>"$out/peer-events-test.txt"
+  kill "$stub14_pid" 2>/dev/null
+  check "ari test: a peer's sign-in events, from the shared credential alone" \
+    "$out/peer-events-test.txt" "ok   " "exit 0"
 fi
 
 # A host that isn't nicotina (tests/host.ari, tests/host_two.ari; docs/COMPONENTS.md 3, 3.6): its
