@@ -532,6 +532,49 @@ sign-out and a switch of account from one place, `sessions.<key>.event`, which `
   sign-in by naming an action in a mount argument (`on_signed_in: "<app>.<verb>"`). The ROADMAP's
   open questions keep it.
 
+### 3.12 nicotina as an application of libcvc's shell
+
+A page or an app may run nicotina whole, beside its own app, as two applications of libcvc's
+shell (`cvc://components/shell.ari`). Thistledown's web client does this: the sublevels hub app
+and nicotina are sibling applications, and you sign in to TX.WTF once (Joe, 2026-12-02;
+cy-pca/sublevels#122 and #123). Neither app mounts the other.
+
+- **The catalog entry** is `main.ari`: `{"slug": "nicotina", "doc": "nicotina/main.ari", ...}`,
+  with `credential_store`, `net_policy` and `e2ee_store` if the host keeps them.
+- **Its site.** Until a libcvc release passes a catalog application its argv (libcvc's SH14 and
+  SH15, after 4.0.11), main.ari gets no arguments. A loaded or mounted document's `args:` defaults
+  aren't applied either. So main.ari's init takes each missing argument from `shell_entry.json`
+  beside it, then from its defaults:
+
+  ```json
+  {"instance": "https://thistledown.sublevels.net"}
+  ```
+
+  `sites`, `start` and `user` may be there too. A page writes the file into the nicotina it stages
+  and lists it in `preload`. Run with arguments (bin/nicotina, a page's `--instance {origin}`),
+  main.ari ignores the file. No wrapper document is needed: a document that `load:`s main.ari
+  warns that its `args:` are ignored.
+- **One sign-in.** Every catalog application runs as the shell's `local` principal (libcvc's
+  ARIADNE_SHELL.md 4.12), so they share the host's credentials and end-to-end keys. nicotina
+  keeps a site's session as `txwtf.<host>` (3.6; `:` and other characters a name can't hold
+  become `-`, so `localhost:8765` is `txwtf.localhost-8765`). An app that makes its requests with
+  that name is signed in as you are in nicotina. A document opened from a link runs as its own
+  principal and shares nothing.
+- **Hearing about sign-ins.** The two apps share no state. An app that wants 3.11's events mounts
+  its own `components/session.ari` for the site and reads its own `sessions.<key>.event`. Its
+  session watches the shared credential (N7b; `net-auth-has?`, local, each frame). When the
+  credential appears it asks the site who you are once and writes `signed_in`, or `switched` for
+  another account. When the credential goes, it writes `signed_out`. The shell's `shares:` is for
+  the shell's own settings, not one app's state, and libcvc 4.0.11 has none.
+- **Limits on libcvc 4.0.11.** A peer can't tell an expired token from a sign-out: nicotina
+  forgets a refused token, so the peer sees it go. Signing in as another account replaces the
+  token, so nicotina forgets the old one for a frame first, and peers always see the switch.
+- **The browser.** arigl-web 4.0.11 has no `--shell`, but it runs the shell when the page's
+  `src` is libcvc's `shell.ari` staged as a file, with `args: ["--catalog", "apps.json", "--open",
+  "nicotina,..."]`, and `preload` naming the catalog and every document its applications use. In
+  that page nicotina runs as it does natively: its window, its site's menu in the shell's bar, its
+  tray icons in the shell's tray, and no warnings (S0, 2026-12-02).
+
 ## 4. What a host gets, and what it doesn't
 
 - **It gets** the views where it puts them, its own sign-in once for all of them, the published
@@ -598,7 +641,7 @@ other devices.
   account's devices beside the key controls. Today's single-device path stays for hosts without
   them.
 
-That is a protocol change in txwtf first. nicotina's part is the last step (N7, section 6), and
+That is a protocol change in txwtf first. nicotina's part is the last step (N8, section 6), and
 it's CD-8.
 
 ## 5. Packages and where the files go
@@ -653,7 +696,9 @@ Each step is one pull request with tests. nicotina behaves the same at every ste
 | N5c | **The DMs self-contained** (2.1), for the sublevels app's signed-in users (cy-pca/sublevels#93) | `tests/host_dm.ari`, a host with only the session, the sign-in and the DMs: `ari check` with no warning given `--e2ee-store`, and none but the `e2ee-*` optional requirements without; a round trip between two such hosts on one stub, in tmux |
 | N5 | **The packages.** `recipes/nicotina-components/` and `recipes/nicotina/`, the `cvc://` copies, the README's install section, `publish-nicotina.yml`. CI builds both from the checkout into a prefix, packs them, and runs `tests/host_cvc.ari` there through `cvc://components/nicotina/...` with no `--component-path`. | CI's `packages` job (`ci/check-packages.sh`): every file installed; `cvc://` resolving with no warning; a kept session through `cvc://`; the installed launcher, `main.ari` loading, a kept session opening the window |
 | N6 | **The pairing code** (3.5) in `signin`, where the host has `oidc.device` and the site has a nicotina client | the stub grows the device endpoints and `/user/login/oidc`. `ari snapshot` shows the code in FTXUI and tvision. A tmux run approves it at the stub and lands signed in. local.sh runs it against a local txwtf with the client registered. |
-| N7 | **Multi-device DMs** (4.1), once txwtf and libcvc have them: `dm` seals for every device of a conversation's people, and lists your own devices beside the key controls | the stub with two devices for one account: a message sent from one is read on both, and on a peer's two |
+| N7a | **nicotina as a shell's application** (3.12), the design | this section; S0, a page at a stub's own origin (`tests/stub_txwtf.py --web`) running arigl-web 4.0.11's shell with nicotina and a second application: one sign-in serving both |
+| N7b | **main.ari with no arguments** (`shell_entry.json`, its defaults); then the session watching a credential another app binds (3.12) and a browser check | `tests/run.sh`: the installed shell with nicotina from a catalog, signed in from the entry's store at the site `shell_entry.json` names, tx.wtf without it, no warning |
+| N8 | **Multi-device DMs** (4.1), once txwtf and libcvc have them: `dm` seals for every device of a conversation's people, and lists your own devices beside the key controls | the stub with two devices for one account: a message sent from one is read on both, and on a peer's two |
 
 N2 and N3 change no behaviour, so they can merge before N4 is written. N6 doesn't depend on N4
 or N5: it can be written into today's `ui/signin.ari` and move with it.

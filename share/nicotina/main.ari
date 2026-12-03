@@ -15,6 +15,13 @@
 # host keeps each site's token under its own name, site.ari's site-cred), its own windows, and its
 # own menu in the bar, Sign out among its items. The nicotina menu opens another site's sign-in
 # form and signs out of every site.
+#
+# As an application of libcvc's shell (cvc://components/shell.ari, a catalog entry whose doc is
+# this file; docs/COMPONENTS.md 3.12), it may get no arguments at all: libcvc 4.0.11's shell passes
+# a catalog application no argv, and a mounted document's args: defaults aren't applied. Then
+# init takes each one from shell_entry.json beside this file, if the page or package put one
+# there ({"instance": "https://example.site", "sites": "", "start": "feed", "user": ""}, every key
+# optional), and the defaults below for the rest.
 
 meta:
   name: nicotina
@@ -40,10 +47,25 @@ requires:
   - net.auth
   - {name: request.open, optional: true}
 
+# shell_entry.json, beside this file, when there is one (above, and init).
+data:
+  shell_entry: {uri: shell_entry.json, as: json}
+
 import:
   - site.ari                 # site-base, site-label, site-url, site-cred ...
 
 functions: |
+  ;; The arguments a shell's catalog application may lack (the top of this file): each one nil
+  ;; takes shell_entry.json's value, a non-empty string, else its default.
+  (defun main-args ()
+    (for kv (list (list "instance" "https://tx.wtf") (list "sites" "") (list "start" "feed")
+                  (list "user" nil))
+      (let ((k (nth kv 0))
+            (v (try (state-get (string.join (list "data.shell_entry.json." (nth kv 0)) "")) (catch (e) nil))))
+        (if (is-null (state-get (string.join (list "args." k) "")))
+          (if (and (is-string v) (!= v ""))
+            (state-set (string.join (list "args." k) "") v)
+            (if (not (is-null (nth kv 1))) (state-set (string.join (list "args." k) "") (nth kv 1))))))))
   ;; The TX.WTF fleet's sites, by label (site.ari's site-label: an https:// site's host), in the
   ;; order of txwtf-fleet's fleet.yaml rings: tx.wtf's, ncviz's, cyberpcangel's and cvcpkg's,
   ;; the riveras', and dev/testing. fleet.policy allows the same origins; tests/run.sh checks
@@ -234,6 +256,7 @@ notifications: always
 # (--credential-store) opens its site's copy signed in; with none, one copy opens at --instance's
 # site.
 init: |
+  (main-args)
   (set start (site-base (state-get "args.instance")))
   (set labels (list (site-label start)))
   (set more (list))

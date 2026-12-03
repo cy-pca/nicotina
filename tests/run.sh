@@ -538,6 +538,35 @@ check "a site without live updates: the live icon has a badge" "$out/snap-no-liv
 check_not "... and no socket was asked for" "$out/stub8.log" '"/ws/events"'
 kill "$stub8_pid" 2>/dev/null
 
+# nicotina as an application of libcvc's shell (docs/COMPONENTS.md 3.12), as a page or a package
+# runs it: a catalog entry whose doc is main.ari, with its own credential store. libcvc 4.0.11's
+# shell passes it no argv and applies no args: defaults, so main.ari takes the site from
+# shell_entry.json beside it, and its defaults for the rest, with no warning. Without the file,
+# tx.wtf. The shell is the host's own (cvc://components/shell.ari, installed beside ari).
+shell_doc=$(dirname "$ARI")/../share/libcvc/ariadne/components/shell.ari
+if [ -f "$shell_doc" ]; then
+  sa=$work/shell-app
+  mkdir -p "$sa" && cp -R "$root/share/nicotina" "$sa/nicotina"
+  printf '{"instance": "%s"}\n' "$base" >"$sa/nicotina/shell_entry.json"
+  host_store "$sa/store/credentials" "$base" ada
+  printf '{"demos": [{"slug": "nicotina", "title": "nicotina", "desc": "a TX.WTF client", "doc": "nicotina/main.ari", "credential_store": "%s"}]}\n' \
+    "$sa/store/credentials" >"$sa/apps.json"
+  shell_app() { # shell_app NAME: the shell with nicotina open, as text
+    (cd "$sa" && "$ARI" snapshot --width 100 --height 30 --frames 60 --net-allow "$base" --set tree.launcher.open=0 \
+      "$shell_doc" --catalog apps.json --open nicotina) >"$out/snap-shell-app-$1.txt" 2>&1
+  }
+  shell_app entry
+  check "a shell's application, no argv: shell_entry.json's site, signed in from the entry's store" \
+    "$out/snap-shell-app-entry.txt" "Signed in to ${base#http://}"
+  check_not "... and no warning" "$out/snap-shell-app-entry.txt" "warning"
+  rm "$sa/nicotina/shell_entry.json"
+  shell_app none
+  check "... without shell_entry.json: tx.wtf's sign-in" "$out/snap-shell-app-none.txt" "Sign in to tx.wtf"
+  check_not "... and no warning" "$out/snap-shell-app-none.txt" "warning"
+else
+  skip "nicotina as a shell's application (no shell.ari beside this ari: $shell_doc)"
+fi
+
 # --- 3. ari snapshot --------------------------------------------------------------------------
 
 snap() { # snap NAME BACKEND STORE [doc args...]
