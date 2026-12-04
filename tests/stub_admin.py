@@ -24,10 +24,16 @@ dicts of get_groups_members, InviteCodeResponse, InviteOnlyModeResponse and Syst
        /site/admin_group, /site/password/...   (public, as txwtf's)
   PUT  /site/title {title}, /site/description {description}, /site/timezone {timezone}
   GET  /logs/?limit=&offset=&order_desc=&event_code=    the system log, newest first
+  GET  /admin/traffic/live     the last complete minute (TrafficLiveResponse)
+  GET  /admin/traffic/series?name=&from=&to=&step=&labels=&group_by=
+                               one series over a range (TrafficSeriesResponse), made up the same
+                               way each run from each bucket's distance to `to`
+  GET  /admin/traffic/top?by=&hours=&limit=   the busiest values of a label (TrafficTopResponse)
 
 Only an administrator (ada, is_admin) may use them; anyone else gets what txwtf answers for a
 missing permission: 401 {"detail": "Access Denied!! (AccessDenied)"} (map_txwtf_errors maps
-AccessDenied to 401, so a client must not take every 401 for an expired session). What an admin
+AccessDenied to 401, so a client must not take every 401 for an expired session), and from the
+traffic routes 403 with the same detail (txwtf/api/traffic.py maps AccessDenied to 403). What an admin
 changes holds for the stub's run: a disabled account can't sign in (400 "Disabled user N
 (DisabledUser)", as authorized_session_launch refuses it) and its tokens stop working, and each
 change is a new entry at the top of the system log, as txwtf logs them.
@@ -35,6 +41,7 @@ change is a new entry at the top of the system log, as txwtf logs them.
 
 import json
 import threading
+from datetime import datetime, timedelta, timezone
 
 ACCESS_DENIED = "Access Denied!! (AccessDenied)"
 
@@ -123,6 +130,103 @@ SITE = {
     "password/upper_enabled": 0,
     "password/lower_enabled": 0,
 }
+
+
+# The traffic admin API (txwtf/api/traffic.py, txwtf/core/traffic.py on cy-pca/txwtf's
+# feat/traffic-ta3): every series and what a point's value is, the labels /top ranks by, and the
+# tiers a series is read at.
+TRAFFIC_SERIES = {
+    "requests": "count", "requests.geo": "count", "logins": "count", "refusals": "count",
+    "ws.sessions": "count", "bytes.in": "sum", "bytes.out": "sum", "latency_ms": "mean",
+    "sessions.active": "gauge", "connections.live": "node_gauge",
+}
+TRAFFIC_TOP_BY = {
+    "group": ("requests", "group"), "status_class": ("requests", "status_class"),
+    "country": ("requests.geo", "country"), "refusal_reason": ("refusals", "reason"),
+    "login_method": ("logins", "method"),
+}
+TRAFFIC_TIERS = {"10s": 10, "1m": 60, "1h": 3600}
+
+# The last complete minute, every node's together (TrafficLiveResponse).
+TRAFFIC_LIVE = {
+    "start": "2026-12-04T12:33:10+00:00", "end": "2026-12-04T12:34:10+00:00",
+    "window_seconds": 60, "requests": 742, "requests_per_second": 742 / 60,
+    "requests_by_status_class": {"2xx": 700, "3xx": 12, "4xx": 25, "5xx": 5},
+    "latency_ms_avg": 18.4, "latency_ms_max": 412.0,
+    "bytes_in_per_second": 2150.0, "bytes_out_per_second": 48640.0,
+    "logins": {"fail": 1, "ok": 3}, "refusals": {"auth": 1, "country": 2, "rate_limit": 5},
+    "ws_sessions": {"accepted": 4, "refused": 1},
+    "connections_live": 42.0, "connections_live_by_node": {"node-a": 20.0, "node-b": 22.0},
+    "sessions_active": 17.0,
+}
+
+# Events an hour for /top: each label value's.
+TRAFFIC_TOP = {
+    "group": [("social", 1800), ("user", 640), ("static", 420), ("other", 90), ("ws", 50)],
+    "status_class": [("2xx", 2800), ("3xx", 50), ("4xx", 130), ("5xx", 20)],
+    "country": [("US", 1460), ("DE", 610), ("GB", 380), ("ZZ", 240), ("BR", 160), ("JP", 90),
+                ("FR", 40), ("CA", 10), ("NL", 6), ("SE", 2), ("NO", 2)],
+    "refusal_reason": [("rate_limit", 30), ("country", 12), ("auth", 6)],
+    "login_method": [("password", 40), ("2fa", 22), ("oidc", 9), ("oauth", 3)],
+}
+
+
+def _traffic_time(value, name):
+    """As txwtf's _parse_time: ISO 8601, Z or an offset; naive is UTC. None when absent."""
+    if not value:
+        return None
+    try:
+        when = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        raise ValueError(f"{name} is not an ISO 8601 time: {value}")
+    return when if when.tzinfo else when.replace(tzinfo=timezone.utc)
+
+
+def _traffic_points(name, kind, frm, to, step, want, keep):
+    """A series' points over [frm, to) at step seconds, made up from k, how many steps a bucket
+    is before `to`: the same figures for the same distance whatever the clock says."""
+    first = datetime.fromtimestamp(int(frm.timestamp()) // step * step, timezone.utc)
+    out = []
+    t = first
+    while t < to:
+        k = int((to - t).total_seconds()) // step
+        per = step / 60  # the figures below are a minute's
+        if name == "requests":
+            rows = [({"status_class": "2xx"}, int((600 + 20 * (k % 7)) * per)),
+                    ({"status_class": "3xx"}, int(12 * per)),
+                    ({"status_class": "4xx"}, int((20 + 5 * (k % 3)) * per)),
+                    ({"status_class": "5xx"}, int(5 * per) if k % 10 == 3 else 0)]
+        elif name == "connections.live":
+            rows = [] if k in (5, 6) else [({"node": "node-a"}, 20.0 + k % 4),
+                                           ({"node": "node-b"}, 22.0)]
+        elif name == "sessions.active":
+            rows = [({}, 17.0 + k % 3)]
+        else:
+            rows = [({}, int(10 * per))]
+        rows = [(lab, v) for lab, v in rows
+                if v and all(lab.get(key) == val for key, val in want.items())]
+        if kind == "node_gauge":
+            if rows:
+                if "node" in keep:
+                    out += [{"t": t.isoformat(), "labels": lab, "value": v, "count": None,
+                             "sum": None, "min": None, "max": None} for lab, v in rows]
+                else:
+                    out.append({"t": t.isoformat(), "labels": {}, "value": sum(v for _, v in rows),
+                                "count": None, "sum": None, "min": None, "max": None})
+        else:
+            groups = {}
+            for lab, v in rows:
+                key = tuple((g, lab.get(g, "")) for g in keep)
+                groups[key] = groups.get(key, 0) + v
+            for key, v in sorted(groups.items()):
+                if kind == "count":
+                    agg = {"count": v, "sum": float(v), "min": 1.0, "max": 1.0, "value": float(v)}
+                else:  # a gauge sampled six times a minute
+                    n = max(1, int(6 * per))
+                    agg = {"count": n, "sum": v * n, "min": v, "max": v, "value": v}
+                out.append({"t": t.isoformat(), "labels": dict(key), **agg})
+        t += timedelta(seconds=step)
+    return out
 
 
 def _q(query, key, default=None):
@@ -251,15 +355,78 @@ class Admin:
             ("PUT", "/site/title"), ("PUT", "/site/description"), ("PUT", "/site/timezone"),
             ("GET", "/group/perms"), ("POST", "/perms"), ("DELETE", "/perms"),
         }
+        traffic = {("GET", "/admin/traffic/live"), ("GET", "/admin/traffic/series"),
+                   ("GET", "/admin/traffic/top")}
         invite_one = path.startswith("/invite/codes/") and path.split("/")[3].isdigit()
         if route == ("GET", "/perms/codes"):  # public, as txwtf's
             return (h.reply(200, dict(PERMISSIONS)),)
+        if route in traffic:
+            if user not in self.admins:  # StatsTrafficView: the admin and site admin groups'
+                return (h.reply(403, {"detail": ACCESS_DENIED}),)
+            return (self._traffic(h, route[1], query),)
         if route not in known and not invite_one:
             return None
         if user not in self.admins:
             return (h.reply(401, {"detail": ACCESS_DENIED}),)
         with self.lock:
             return (self._admin(h, method, route[1], path, query, user),)
+
+    def _traffic(self, h, route, query):
+        """The traffic admin API, as txwtf/api/traffic.py answers it (its 400s too)."""
+        if route == "/admin/traffic/live":
+            return h.reply(200, dict(TRAFFIC_LIVE))
+        if route == "/admin/traffic/series":
+            name = _q(query, "name")
+            kind = TRAFFIC_SERIES.get(name)
+            if kind is None:
+                return h.reply(400, {"detail": f"Unknown series {name}; known: "
+                                               f"{', '.join(sorted(TRAFFIC_SERIES))}"})
+            try:
+                to = _traffic_time(_q(query, "to"), "to") or datetime.now(timezone.utc)
+                frm = _traffic_time(_q(query, "from"), "from") or to - timedelta(hours=1)
+            except ValueError as e:
+                return h.reply(400, {"detail": str(e)})
+            if frm >= to:
+                return h.reply(400, {"detail": "from must be before to"})
+            step = _q(query, "step", "auto")
+            if step == "auto":
+                span = (to - frm).total_seconds()
+                step = "10s" if span <= 2 * 3600 else "1m" if span <= 3 * 86400 else "1h"
+            elif step not in TRAFFIC_TIERS:
+                return h.reply(400, {"detail": "step must be 10s, 1m, 1h or auto"})
+            if (to - frm).total_seconds() / TRAFFIC_TIERS[step] > 5000:
+                return h.reply(400, {"detail": f"More than 5000 points at step {step}; "
+                                               "use a coarser step"})
+            want = {}
+            for part in (_q(query, "labels") or "").split(","):
+                if part:
+                    key, sep, val = part.partition("=")
+                    if not sep or not key.strip():
+                        return h.reply(400, {"detail": "labels must be key=value pairs "
+                                                       "separated by commas"})
+                    want[key.strip()] = val.strip()
+            keep = [g.strip() for g in (_q(query, "group_by") or "").split(",") if g.strip()]
+            return h.reply(200, {
+                "name": name, "kind": kind, "step": step, "start": frm.isoformat(),
+                "end": to.isoformat(),
+                "points": _traffic_points(name, kind, frm, to, TRAFFIC_TIERS[step], want, keep)})
+        by = _q(query, "by")
+        if by not in TRAFFIC_TOP_BY:
+            return h.reply(400, {"detail": f"by must be one of {', '.join(TRAFFIC_TOP_BY)}"})
+        try:
+            hours, limit = int(_q(query, "hours", "24")), int(_q(query, "limit", "10"))
+        except ValueError:
+            return h.reply(422, {"detail": "hours and limit: integers"})
+        if not (1 <= hours <= 1095 * 24 and 1 <= limit <= 100):
+            return h.reply(422, {"detail": "hours: 1 to 26280; limit: 1 to 100"})
+        counts = [(v, c * hours) for v, c in TRAFFIC_TOP[by]]
+        total = sum(c for _, c in counts)
+        to = datetime.now(timezone.utc)
+        return h.reply(200, {
+            "by": by, "hours": hours, "start": (to - timedelta(hours=hours)).isoformat(),
+            "end": to.isoformat(), "total": total,
+            "entries": [{"value": v, "count": c, "share": c / total if total else 0.0}
+                        for v, c in sorted(counts, key=lambda vc: (-vc[1], vc[0]))[:limit]]})
 
     def _admin(self, h, method, route, path, query, user):
         invite_one = path.startswith("/invite/codes/") and path.split("/")[3].isdigit()

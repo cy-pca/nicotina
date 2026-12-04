@@ -76,7 +76,9 @@
 #
 # For an administrator (ui.admin, the account's is_admin), the Admin view (ui/admin.ari):
 #   admin    the view, at the part admin.tab names; admin-tab another part, in place; admin-find,
-#            admin-prev, admin-next, admin-log-filter its list again
+#            admin-prev, admin-next, admin-log-filter its list again; traffic-range, traffic-top
+#            the Traffic part's charts and busiest values for what was picked, and by itself
+#            every 10 s while that part shows, traffic-live its last minute (quietly, as a poll)
 #   auser, agroup  one account, one group; auser-disable, -enable, -admin, -unadmin, -2fa-off
 #            change the account; group-create, agroup-add, -remove, -lead, -unlead, -delete
 #            (which asks: agroup-delete-yes, agroup-keep) the groups; agperm a group's
@@ -174,6 +176,13 @@ functions: |
                                     "users_head" "" "groups_head" "" "invites_head" "" "log_head" ""
                                     "signup" "Open" "gname" "" "gdesc" "" "iuses" "" "inote" ""
                                     "prev" "" "next" "" "page" ""))
+      ;; Its Traffic part: the minute's figures (tiles), the charts' curves (req, conn), the
+      ;; busiest values (top); when to ask for the minute again (next, "" not at all) and,
+      ;; over an hour, the charts (charts_next).
+      (state-set-tree "traffic" (dict "range" "1 h" "by" "Countries" "head" "" "tiles" (list)
+                                      "range_head" "" "req" (dict "s" (list) "m" (list))
+                                      "conn" (dict "s" (list) "m" (list)) "top" (list)
+                                      "top_head" "" "next" "" "charts_next" ""))
       (state-set-tree "auser" (dict "id" "" "header" "" "state" "" "email" "" "seen" "" "counts" ""
                                     "groups" "" "note" "" "self" "" "enabled" "" "admin" "" "tfa" ""))
       (state-set-tree "agroup" (dict "id" "" "name" "" "head" "" "about" "" "members" (list)
@@ -230,12 +239,17 @@ functions: |
       (if (and (= (state-get "ui.cmd") "") (!= (state-get "ui.busy") "1")
                (!= (sget "session.news.seq") (sget "ui.news_seq")) (not (signin-screen?)))
         (state-set "ui.cmd" "news-take"))
+      ;; The Admin view's Traffic part, while it shows: its last minute every 10 s (traffic-live).
+      (if (and (= (state-get "ui.cmd") "") (!= (state-get "ui.busy") "1")
+               (= (state-get "ui.screen") "admin") (= (state-get "admin.tab") "Traffic")
+               (!= (sget "traffic.next") "") (>= (time-now) (float (sget "traffic.next"))))
+        (state-set "ui.cmd" "traffic-live"))
       (if (and (!= (state-get "ui.cmd") "") (!= (state-get "ui.busy") "1"))
         (begin
           (set cmd (state-get "ui.cmd"))
           (state-set "ui.cmd" "")
           ;; the poll is quiet: the buttons stay as they are, and no spinner turns
-          (if (!= cmd "news-take") (state-set "ui.busy" "1"))
+          (if (and (!= cmd "news-take") (!= cmd "traffic-live")) (state-set "ui.busy" "1"))
 
           (try
             (begin
@@ -513,6 +527,9 @@ functions: |
                 (begin (state-set "admin.uoff" 0) (if (load-admin-users) (say ""))))
               (if (= cmd "admin-log-filter")
                 (begin (state-set "admin.loff" 0) (if (load-admin-log) (say ""))))
+              (if (= cmd "traffic-range") (if (load-traffic-charts) (if (load-traffic-top) (say ""))))
+              (if (= cmd "traffic-top") (if (load-traffic-top) (say "")))
+              (if (= cmd "traffic-live") (traffic-tick))
               (if (or (= cmd "admin-prev") (= cmd "admin-next"))
                 (let ((tab (if (= (state-get "ui.screen") "agperm") "agperm" (state-get "admin.tab"))))
                   (let ((k (if (= tab "Users") "admin.uoff" (if (= tab "Invites") "admin.ioff"
@@ -708,7 +725,8 @@ functions: |
                           (say (str-concat "Saved the " (string.join saved ", ") "."))))))))
               ;; Signed in still: the unread count again.
               (if (and (!= (state-get "ui.screen") "signin") (!= (state-get "ui.screen") "2fa") (!= (state-get "ui.screen") "register")
-                       (!= (state-get "ui.screen") "boot") (!= cmd "alerts") (!= cmd "news-take"))
+                       (!= (state-get "ui.screen") "boot") (!= cmd "alerts") (!= cmd "news-take")
+                       (!= cmd "traffic-live"))
                 (load-badge)))
             ;; Nothing in here may raise: an exception this resident doesn't catch ends it, and the
             ;; buttons with it.

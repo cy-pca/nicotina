@@ -15,8 +15,8 @@
 #     opens: a post with its replies, a hashtag's posts (and one left out below a content filter of
 #     -1), the hashtags, the notifications, search, a new post, another's profile, the
 #     viewer; and for ada, the stub's administrator, the Admin view's parts (the accounts, the
-#     groups, the invite codes, the site's settings, the system log), an account and a group,
-#     none of which someone who isn't an administrator sees or asks the instance for.
+#     groups, the invite codes, the site's settings, the system log, the traffic), an account and
+#     a group, none of which someone who isn't an administrator sees or asks the instance for.
 #  4. arigl snapshot, if arigl is here: the resumed session as text (--terminal) and in a window
 #     (a PNG; checked only for being drawn, since nothing here reads pixels).
 #  5. bin/nicotina --terminal in a tmux pane, FTXUI and tvision, typed at the way a person types:
@@ -32,8 +32,9 @@
 #     enabled, its emailed code turned off, made an administrator and not; a group's member
 #     added, made its admin, removed; a group made and deleted; sign-up closed and opened, an
 #     invite code made and turned off; the site's title changed and back; the log filtered and
-#     paged; and the instance refusing an administrator whose rights went, which leaves her
-#     signed in.
+#     paged; the traffic over a day and its busiest groups, its last minute asked again after
+#     10 s; and the instance refusing an administrator whose rights went (the accounts, then the
+#     traffic), which leaves her signed in.
 #
 # The direct-message views are in 3 too: the conversations, a plaintext one, and an encrypted
 # one locked on a host that keeps no keys. tests/e2ee.sh is the end-to-end encrypted round trip
@@ -1229,6 +1230,36 @@ check "ari snapshot: Admin: the system log, newest first, a page of ten" \
   "2026-10-30 12:00 -            Stats Job Compl... Stats job comp..." \
   "2026-10-28 08:30 slowpoke     User Create" "[ Prev ][ Next ]  Page 1 of 2"
 check_not "ari snapshot: ... not the second page" "$out/snap-view-admin-log.txt" "Retention sweep"
+# The traffic (txwtf's /admin/traffic/..., tests/stub_admin.py): the last minute, the charts over
+# the last hour (in a terminal each curve a sparkline, its newest value and range: the stub's
+# figures depend only on a bucket's distance to the range's end), and the countries with the
+# most requests. A taller frame: the part runs past 60 rows.
+"$ARI" snapshot --width 80 --height 80 --net-allow "$base" --credential-store "$store" "$main" \
+  --instance "$base" --start admin:traffic >"$out/snap-view-admin-traffic.txt" 2>&1
+check "ari snapshot: Admin: the traffic, its last minute" "$out/snap-view-admin-traffic.txt" \
+  "( ) Log  (*) Traffic" "The minute to 2026-12-04 12:34 UTC, every node's; asked again every 10 s." \
+  "Requests    12.4 a second, 742 requests in the minute" \
+  "Status      2xx 700 · 3xx 12 · 4xx 25 · 5xx 5" "Latency     average 18.4 ms, peak 412 ms" \
+  "Bytes       in 2.1 KB/s, out 47.5 KB/s" "Sign-ins    ok 3 · fail 1" \
+  "Refused     rate_limit 5 · country 2 · auth 1" "WebSockets  accepted 4 · refused 1" \
+  "Live        42 connections (node-a 20, node-b 22), 17 signed in"
+check "ari snapshot: ... the last hour's requests and connections, charted" \
+  "$out/snap-view-admin-traffic.txt" "Range: (*) 1 h  ( ) 24 h  ( ) 7 d  ( ) 30 d" \
+  "Requests, the last hour to " " UTC (x: minutes from then)." "Requests a second (" \
+  "2xx: [" "] 10.33 (10..12)" "4xx: [" "] 0.417 (0.333..0.5)" "5xx: [" "] 0 (0..0.083)" "Live (" \
+  "connections: [" "] 43 (42..45)" "signed in:   [" "] 18 (17..19)"
+check "ari snapshot: ... the countries with the most requests" "$out/snap-view-admin-traffic.txt" \
+  "Most: (*) Countries  ( ) Groups  ( ) Refusals  ( ) Sign-ins" \
+  "3000 requests in the last hour, the most by country:" \
+  "US                     1460      48.7%   ██████████" "ZZ                     240       8%      ██" \
+  "NO                     2         0.1%"
+check_not "ari snapshot: ... ten of them" "$out/snap-view-admin-traffic.txt" "SE    "
+if grep -F '"user": "ada"' "$out/stub.log" |
+  grep -qF '"path": "/admin/traffic/series?name=requests&from='; then
+  pass "ari snapshot: ... the requests asked for by status class, from and to"
+else
+  fail "ari snapshot: ... no GET /admin/traffic/series?name=requests in the stub's log" "$out/stub.log"
+fi
 # A new account's form where sign-up is invite-only (GET /invite/mode): the code required. Here,
 # past the log's snapshot, since the stub logs each switch.
 if [ "$(invite_mode true)" = 200 ]; then
@@ -1295,7 +1326,7 @@ check_not "ari snapshot: ... and no Admin" "$out/snap-view-nonadmin-profile.txt"
 check "ari snapshot: ... someone else's post: Like, Dislike, Repost, Author" \
   "$out/snap-view-nonadmin-post.txt" "[ Like ][ Dislike ][ Repost ][ Author ]"
 check_not "ari snapshot: ... and no Delete" "$out/snap-view-nonadmin-post.txt" "[ Delete ]"
-if grep -F '"user": "grace"' "$out/stub.log" | grep -qE '"path": "/(user/list|group/|invite/|logs/)'; then
+if grep -F '"user": "grace"' "$out/stub.log" | grep -qE '"path": "/(user/list|group/|invite/|logs/|admin/)'; then
   fail "the client asked the instance's admin routes for someone who isn't an administrator" \
     "$out/stub.log"
 else
@@ -2008,6 +2039,28 @@ else
     step "$t: Events: all again" "events, the newest first" "Setting Change"
     keys Tab; keys Enter # Next
     step "$t: Next: an older page" "Page 2 of "
+    # Traffic: the last hour; Range: 24 h (1440 buckets a curve, the slowest to load); Most:
+    # Groups; and the last minute asked again by itself, 10 s on.
+    start "$backend" "$xdg" "$base" -- --start admin:traffic
+    step "$t: --start admin:traffic" "Range: (*) 1 h" "(*) Traffic" \
+      "Requests    12.4 a second, 742 requests in the minute" "Requests, the last hour to "
+    lives=$(grep -c '"/admin/traffic/live"' "$out/stub.log")
+    for _ in $(seq 9); do keys Tab; done
+    keys Right # Range, past the bar and the parts: 24 h
+    STEP_SECONDS=30 step "$t: Range: 24 h" "Requests, the last 24 hours to " \
+      "Range: ( ) 1 h  (*) 24 h" " UTC (x: hours from then)." "2xx: ["
+    keys Tab; keys Right # Most: Groups
+    step "$t: Most: Groups" "72000 requests in the last 24 hours, the most by group:" \
+      "social                 43200     60%     ████████████"
+    for _ in $(seq 150); do
+      [ "$(grep -c '"/admin/traffic/live"' "$out/stub.log")" -gt "$lives" ] && break
+      sleep 0.1
+    done
+    if [ "$(grep -c '"/admin/traffic/live"' "$out/stub.log")" -gt "$lives" ]; then
+      pass "$t: ... the last minute, asked again by itself"
+    else
+      fail "$t: ... the last minute not asked again in 15 s" "$out/stub.log"
+    fi
     # An administrator whose rights go while the view is open: the instance refuses (401
     # AccessDenied), and the client says so and stays signed in. bob (his session live in the
     # stub) puts them back.
@@ -2023,6 +2076,11 @@ else
     keys Enter # Find user, again
     step "$t: refused: said so, still signed in" "This account may not see the accounts here." \
       "$bar"
+    # The traffic too: its routes answer 403 AccessDenied, which is no ended session either.
+    keys BTab # the parts, before Find user
+    for _ in $(seq 5); do keys Right; done # past Groups, Invites, Site and Log
+    step "$t: ... and the traffic" "This account may not see the traffic here." "$bar" \
+      "(*) Traffic"
     sysadmin bob@peer.example 1 true && sysadmin ada 5 false
 
     # Everyone: the public feed, with someone ada doesn't follow.

@@ -100,8 +100,12 @@ on TX.WTF is tracked as T-items in the TX.WTF repository.
     username, each disabled or enabled, made an administrator or not, its emailed sign-in code
     turned off), the groups (made, deleted, members added and removed, made a group's admin or
     not) and what each grants (permissions granted by name and revoked), sign-up (open or
-    invite-only) and invite codes, the site's title, description and time zone, and the system
-    log. The way in is the profile's Admin, the nicotina menu, and the bar where it is icons.
+    invite-only) and invite codes, the site's title, description and time zone, the system log,
+    and the instance's traffic (txwtf's traffic admin API, its TRAFFIC_ANALYTICS.md TA3 and TA5:
+    the last minute asked again every 10 s, requests and live connections charted over an hour,
+    a day, a week or 30 days with libcvc's chart, the busiest countries, groups, refusal reasons
+    and sign-in methods). The way in is the profile's Admin, the nicotina menu, and the bar where
+    it is icons.
     Next: emoji and tag moderation, content retention, federation peers and settings, OIDC
     clients, mail status. Billing, wallet and monetization admin wait for M3.
   - Drafted: the moderation baseline, as the owner set it (2026-11-14): txwtf's dislike score and
