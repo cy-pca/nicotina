@@ -10,6 +10,10 @@
 #              Site     the site's title, description and time zone (GET/PUT /site/...), and what
 #                       new accounts join and passwords need
 #              Log      the system log (GET /logs/), newest first, one kind of event or all
+#              Traffic  the instance's traffic (GET /admin/traffic/...): the last minute's figures,
+#                       asked again every 10 s while it shows; requests and live connections
+#                       over an hour, a day, a week or 30 days; the countries, groups, refusals
+#                       or sign-in methods with the most events
 #   auser    one account: its state, email, groups and when it last signed in; Disable or
 #            Enable it, Make admin or Remove admin, turn its emailed sign-in code off, its profile
 #   agroup   one group: its members (GET /group/members), each a group admin or not, removed or
@@ -44,7 +48,7 @@ units:
     children:
       - radio_row: Admin
         bind: admin.tab
-        options: [Users, Groups, Invites, Site, Log]
+        options: [Users, Groups, Invites, Site, Log, Traffic]
         on: (state-set "ui.cmd" "admin-tab")
       - separator
       - type: group
@@ -72,6 +76,11 @@ units:
         visible_when: (= (state-get "admin.tab") "Log")
         children:
           - include: admin_log
+      - type: group
+        id: a_traffic
+        visible_when: (= (state-get "admin.tab") "Traffic")
+        children:
+          - include: admin_traffic
 
   # Prev and Next, and the page it is on, for the list admin.tab shows (or a group's permissions).
   admin_pager:
@@ -240,6 +249,67 @@ units:
                 bind: admin.log.{i}.desc
       - include: admin_pager
 
+  # Traffic (txwtf's traffic admin API, which needs StatsTrafficView; an administrator has it).
+  # First the last complete minute, every node's together, a figure a row (asked again every
+  # 10 s while this part shows: traffic-live); then two charts over the range picked, and the
+  # values of one label with the most events over the same range. A chart is libcvc's chart:
+  # (4.0.0); a terminal draws each curve as a 32-column sparkline with its newest value and range.
+  admin_traffic:
+    type: group
+    children:
+      - text: ""
+        bind: traffic.head
+        color: [0.6, 0.6, 0.6]
+      - type: group
+        repeat: (state-get "traffic.tiles")
+        children:
+          - type: group
+            layout: {kind: horizontal, col_widths: [96, auto]}
+            children:
+              - text: ""
+                bind: traffic.tiles.{i}.name
+                color: [0.45, 0.65, 0.95]
+              - text: ""
+                bind: traffic.tiles.{i}.line
+      - separator
+      - radio_row: Range
+        bind: traffic.range
+        options: [1 h, 24 h, 7 d, 30 d]
+        on: (state-set "ui.cmd" "traffic-range")
+      - text: ""
+        bind: traffic.range_head
+        color: [0.6, 0.6, 0.6]
+      - chart: Requests a second
+        bind: traffic.req
+        height: 140
+      - chart: Live
+        bind: traffic.conn
+        height: 110
+      - separator
+      - radio_row: Most
+        bind: traffic.by
+        options: [Countries, Groups, Refusals, Sign-ins]
+        on: (state-set "ui.cmd" "traffic-top")
+      - text: ""
+        bind: traffic.top_head
+        color: [0.6, 0.6, 0.6]
+      - type: group
+        repeat: (state-get "traffic.top")
+        children:
+          - type: group
+            layout: {kind: horizontal, col_widths: [184, 80, 64, auto]}
+            children:
+              - text: ""
+                bind: traffic.top.{i}.value
+              - text: ""
+                bind: traffic.top.{i}.count
+              - text: ""
+                bind: traffic.top.{i}.share
+                color: [0.6, 0.6, 0.6]
+              - text: ""
+                bind: traffic.top.{i}.bar
+                color: [0.45, 0.65, 0.95]
+
   # One account, as an administrator sees it.
   auser_view:
     type: group
@@ -371,8 +441,10 @@ units:
 # The Admin view's functions: its parts, an account, a group and its permissions.
 # nicotina.ari's on_tick calls them; they were defined inside it until 2026-11.
 functions: |
+  ;; txwtf's AccessDenied: a 401 from most routes, a 403 from /admin/traffic/... (whose
+  ;; map_txwtf_errors maps it so); session-over? would take either for a session that ended.
   (defun refused? (r)
-    (if (= (status r) 401)
+    (if (or (= (status r) 401) (= (status r) 403))
       (string.contains (text (opt (reply-json r) "detail" "")) "AccessDenied")
       nil))
   (defun admin-load-failed (r what)
@@ -658,20 +730,294 @@ functions: |
               true))
           (begin (admin-load-failed r "the system log") nil)))))
 
-  ;; The part of the Admin view a key names (users, groups, invites, site, log).
+  ;; The part of the Admin view a key names (users, groups, invites, site, log, traffic).
   (defun admin-key (tab) (string.lower tab))
   (defun load-admin-part (key)
     (begin
       (state-set "admin.tab" (if (= key "groups") "Groups" (if (= key "invites") "Invites"
-                               (if (= key "site") "Site" (if (= key "log") "Log" "Users")))))
+                               (if (= key "site") "Site" (if (= key "log") "Log"
+                                 (if (= key "traffic") "Traffic" "Users"))))))
       (say (str-concat "Loading the " (if (= key "groups") "groups" (if (= key "invites") "invite codes"
                                         (if (= key "site") "site's settings"
-                                          (if (= key "log") "system log" "accounts"))))
+                                          (if (= key "log") "system log"
+                                            (if (= key "traffic") "traffic" "accounts")))))
                        "..."))
       (if (= key "groups") (load-admin-groups)
         (if (= key "invites") (load-admin-invites)
           (if (= key "site") (load-admin-site)
-            (if (= key "log") (load-admin-log) (load-admin-users)))))))
+            (if (= key "log") (load-admin-log)
+              (if (= key "traffic") (load-admin-traffic) (load-admin-users))))))))
+  ;; Traffic: txwtf's traffic admin API (docs/STATISTICS.md, "Traffic admin API"). Its times are
+  ;; ISO 8601 in UTC: epoch-days is a date's days since 1970 and secs-iso a time's text (the
+  ;; civil-calendar formulas of H. Hinnant's chrono, for a proleptic Gregorian calendar); curves
+  ;; reads a time's text itself. two, a number in two digits, is ui/mail.ari's.
+  (defun idiv (a b) (math.floor (/ a b)))
+  (defun epoch-days (y m d)
+    (let ((y (if (<= m 2) (- y 1) y)))
+      (let ((era (idiv y 400)))
+        (let ((yoe (- y (* era 400)))
+              (doy (+ (idiv (+ (* 153 (if (> m 2) (- m 3) (+ m 9))) 2) 5) (- d 1))))
+          (- (+ (* era 146097) (+ (* yoe 365) (+ (- (idiv yoe 4) (idiv yoe 100)) doy))) 719468)))))
+  (defun secs-iso (secs)
+    (let ((days (idiv secs 86400)))
+      (let ((rest (- (int secs) (* days 86400))) (z (+ days 719468)))
+        (let ((era (idiv z 146097)))
+          (let ((doe (- z (* era 146097))))
+            (let ((yoe (idiv (- (+ (- doe (idiv doe 1460)) (idiv doe 36524)) (idiv doe 146096)) 365)))
+              (let ((doy (- doe (- (+ (* 365 yoe) (idiv yoe 4)) (idiv yoe 100)))))
+                (let ((mp (idiv (+ (* 5 doy) 2) 153)))
+                  (let ((d (+ (- doy (idiv (+ (* 153 mp) 2) 5)) 1))
+                        (m (if (< mp 10) (+ mp 3) (- mp 9))))
+                    (str-concat (text (+ (+ yoe (* era 400)) (if (<= m 2) 1 0))) "-" (two m) "-"
+                                (two d) "T" (two (idiv rest 3600)) ":"
+                                (two (idiv (- rest (* 3600 (idiv rest 3600))) 60)) ":"
+                                (two (- rest (* 60 (idiv rest 60)))) "Z"))))))))))
+  ;; x to one decimal (12.3), whole when it is (12).
+  (defun dec1 (x)
+    (let ((r (math.round (* (float x) 10))))
+      (let ((whole (idiv r 10)))
+        (if (= (- r (* whole 10)) 0) (text whole)
+          (str-concat (text whole) "." (text (- r (* whole 10))))))))
+  (defun per-second (x)
+    (let ((x (float x)))
+      (if (< x 1024) (str-concat (dec1 x) " B/s")
+        (if (< x 1048576) (str-concat (dec1 (/ x 1024)) " KB/s")
+          (str-concat (dec1 (/ x 1048576)) " MB/s")))))
+  ;; A dict of counts as "2xx 700 · 4xx 25": by name, or the largest first.
+  (defun counts-line (d by-count)
+    (if (or (!= (type-of d) "dict") (= (length (collections.dict-keys d)) 0)) "none"
+      (let ((rows (collections.map (collections.sort (collections.dict-keys d))
+                    (lambda (k) (dict "k" k "n" (int (get-attr d k)))))))
+        (string.join (collections.map (if by-count (collections.sort-by rows "n" true) rows)
+                       (lambda (e) (str-concat (text (get-attr e "k")) " " (text (get-attr e "n")))))
+                     " · "))))
+
+  ;; The last complete minute (GET /admin/traffic/live), a figure a row (a name 12 columns wide,
+  ;; then at most 60).
+  (defun load-traffic-live ()
+    (let ((r (get-authed "/admin/traffic/live")))
+      (if (ok? r)
+        (let ((b (reply-json r)))
+          (let ((lat (opt b "latency_ms_avg" nil)) (nodes (opt b "connections_live_by_node" (dict)))
+                (signed (opt b "sessions_active" nil)))
+            (begin
+              (state-set "traffic.head"
+                (clip (str-concat "The minute to " (posted-at (opt b "end" "")) " UTC, every node's;"
+                                  " asked again every 10 s.")
+                      (WIDE)))
+              (state-set-tree "traffic.tiles"
+                (list
+                  (dict "name" "Requests"
+                        "line" (str-concat (dec1 (opt b "requests_per_second" 0)) " a second, "
+                                           (plural (opt b "requests" 0) "request" "requests")
+                                           " in the minute"))
+                  (dict "name" "Status"
+                        "line" (clip (counts-line (opt b "requests_by_status_class" (dict)) nil) 60))
+                  (dict "name" "Latency"
+                        "line" (if (= (type-of lat) "nil") "-"
+                                 (str-concat "average " (dec1 lat) " ms, peak "
+                                             (dec1 (opt b "latency_ms_max" 0)) " ms")))
+                  (dict "name" "Bytes"
+                        "line" (str-concat "in " (per-second (opt b "bytes_in_per_second" 0))
+                                           ", out " (per-second (opt b "bytes_out_per_second" 0))))
+                  (dict "name" "Sign-ins" "line" (clip (counts-line (opt b "logins" (dict)) true) 60))
+                  (dict "name" "Refused" "line" (clip (counts-line (opt b "refusals" (dict)) true) 60))
+                  (dict "name" "WebSockets"
+                        "line" (clip (counts-line (opt b "ws_sessions" (dict)) true) 60))
+                  (dict "name" "Live"
+                        "line" (clip (str-concat
+                                      (let ((c (dec1 (opt b "connections_live" 0))))
+                                        (str-concat c (if (= c "1") " connection" " connections")))
+                                      (if (= (type-of nodes) "dict")
+                                        (if (> (length (collections.dict-keys nodes)) 0)
+                                          (str-concat " ("
+                                            (string.join
+                                              (collections.map (collections.sort (collections.dict-keys nodes))
+                                                (lambda (k) (str-concat k " " (dec1 (get-attr nodes k)))))
+                                              ", ")
+                                            ")")
+                                          "")
+                                        "")
+                                      ", " (if (= (type-of signed) "nil") "-" (dec1 signed))
+                                      " signed in")
+                                     60))))
+              true)))
+        (begin
+          (if (refused? r) (state-set "traffic.next" "")) ;; no more asking (traffic-tick)
+          (admin-load-failed r "the traffic")
+          nil))))
+
+  ;; The range picked: its seconds; the step asked for (a point a minute up to a day, else an
+  ;; hour); and the unit the charts' x counts in, back from the range's end (0).
+  (defun traffic-span ()
+    (let ((r (state-get "traffic.range")))
+      (if (= r "24 h") 86400 (if (= r "7 d") 604800 (if (= r "30 d") 2592000 3600)))))
+  (defun traffic-step () (if (<= (traffic-span) 86400) 60 3600))
+  (defun traffic-unit ()
+    (let ((sp (traffic-span))) (if (= sp 3600) 60 (if (= sp 86400) 3600 86400))))
+  (defun traffic-range-words ()
+    (let ((sp (traffic-span)))
+      (if (= sp 3600) "the last hour"
+        (if (= sp 86400) "the last 24 hours"
+          (if (= sp 604800) "the last 7 days" "the last 30 days")))))
+  (defun status-style (c)
+    (if (= c "2xx") "c5" (if (= c "3xx") "c0" (if (= c "4xx") "c3" (if (= c "5xx") "c7"
+      (if (= c "1xx") "c6" ""))))))
+  ;; GET /admin/traffic/series, one series over [frm, to) at a step (seconds), its labels in
+  ;; group apart ("" sums them).
+  (defun traffic-series (name group frm to step)
+    (get-query "/admin/traffic/series"
+      (collections.dict-merge
+        (dict "name" name "from" (secs-iso frm) "to" (secs-iso to) "step" (if (= step 60) "1m" "1h"))
+        (if (= group "") (dict) (dict "group_by" group)))))
+  ;; A series' points (b, its reply) as a chart's curves, x the range's (xs): one for each value
+  ;; of the label group (or one, named one, when group is ""), a y for each of the n buckets a
+  ;; step apart from frm, divided by per; a bucket with no point is 0 where zero is true (a
+  ;; count; gap nil), else a gap. A day is thousands of points and every call costs, so this is
+  ;; one pass that calls nothing of its own: the points come in time order (read_series sorts
+  ;; them), a time is read once for the labels that share it and a date once a day, and each
+  ;; label's y grows in place. The fields are the model's (TrafficSeriesPoint), read as they are.
+  (defun curves (b group one frm n step per gap xs)
+    (begin
+      (set empty (if gap "nan" "0"))
+      (set known "|") ;; the labels met so far, |2xx|3xx|
+      (set ys (dict)) ;; a label -> its y, a list of numbers as text
+      (set last-t "")
+      (set last-i 0)
+      (set last-day "")
+      (set day-secs 0)
+      ;; (no let in here: a set inside one would be the let's own, gone by the next point)
+      (for p (opt b "points" (list))
+        (begin
+          (set when (get-attr p "t"))
+          (set v (get-attr p "value"))
+          (set lab (if (= group "") one (get-attr (get-attr p "labels") group)))
+          (if (!= when last-t)
+            (begin
+              (if (!= (string.substring when 0 10) last-day)
+                (begin
+                  (set last-day (string.substring when 0 10))
+                  (set day-secs (* 86400 (epoch-days (int (string.substring when 0 4))
+                                                     (int (string.substring when 5 2))
+                                                     (int (string.substring when 8 2)))))))
+              (set last-t when)
+              (set last-i (math.floor (/ (- (+ day-secs (+ (* 3600 (int (string.substring when 11 2)))
+                                                           (+ (* 60 (int (string.substring when 14 2)))
+                                                              (int (string.substring when 17 2)))))
+                                            frm)
+                                         step)))))
+          (if (not (string.contains known (str-concat "|" lab "|")))
+            (begin (set known (str-concat known lab "|")) (set-attr ys lab (list))))
+          (set y (get-attr ys lab))
+          ;; one value a bucket: a later one for a bucket already filled is left out
+          (if (and (>= last-i 0) (< last-i n) (>= last-i (length y)))
+            (begin
+              (while (< (length y) last-i) (append y empty))
+              (append y (if (= (type-of v) "nil") empty
+                          (text (/ (math.round (/ (* (float v) 1000) per)) 1000.0))))))))
+      (collections.map (collections.sort (collections.dict-keys ys))
+        (lambda (lab)
+          (let ((y (get-attr ys lab)))
+            (begin
+              (while (< (length y) n) (append y empty))
+              (dict "label" (text lab)
+                    "style" (if (= group "status_class") (status-style lab) "")
+                    "x" xs
+                    "y" (string.join y ","))))))))
+  ;; The charts over the range picked, to the last whole step: requests a second by status
+  ;; class; the live WebSocket connections (every node's) and the signed-in sessions.
+  (defun load-traffic-charts ()
+    (let ((step (traffic-step)))
+      (let ((to (* (idiv (time-now) step) step)))
+        (let ((frm (- to (traffic-span))) (n (idiv (traffic-span) step)) (unit (float (traffic-unit))))
+          (let ((q (traffic-series "requests" "status_class" frm to step))
+                ;; each bucket's end, in the range's unit back from its end (0)
+                (xs (string.join (collections.map (collections.range n)
+                                   (lambda (i) (text (/ (math.round (/ (* (- (+ i 1) n) (* step 1000)) unit))
+                                                        1000.0))))
+                                 ",")))
+            (if (ok? q)
+              (let ((c (traffic-series "connections.live" "" frm to step)))
+                (if (ok? c)
+                  (let ((s (traffic-series "sessions.active" "" frm to step)))
+                    (if (ok? s)
+                      (let ((req (curves (reply-json q) "status_class" "requests" frm n step step nil xs)))
+                        (begin
+                          (state-set-tree "traffic.req" (dict "s" req "m" (list)))
+                          (state-set-tree "traffic.conn"
+                            (dict "s" (collections.flatten
+                                        (list (curves (reply-json c) "" "connections" frm n step 1 true xs)
+                                              (curves (reply-json s) "" "signed in" frm n step 1 true xs)))
+                                  "m" (list)))
+                          (state-set "traffic.range_head"
+                            (clip (str-concat
+                                    (if (= (length req) 0) "No requests in " "Requests, ")
+                                    (traffic-range-words) " to "
+                                    (string.substring (posted-at (secs-iso to)) 5 11) " UTC"
+                                    (if (= (length req) 0) "."
+                                      (str-concat " (x: "
+                                                  (if (= (traffic-unit) 60) "minutes"
+                                                    (if (= (traffic-unit) 3600) "hours" "days"))
+                                                  " from then).")))
+                                  (WIDE)))
+                          (state-set "traffic.charts_next" (+ (time-now) 60))
+                          true))
+                      (begin (admin-load-failed s "the signed-in sessions") nil)))
+                  (begin (admin-load-failed c "the live connections") nil)))
+              (begin (admin-load-failed q "the requests") nil)))))))
+  ;; The values of one label with the most events over the range (GET /admin/traffic/top): a
+  ;; row is the value, its count, its share and a bar of it (cells 23, 10 and 8 columns wide).
+  (defun traffic-by ()
+    (let ((b (state-get "traffic.by")))
+      (if (= b "Groups") "group" (if (= b "Refusals") "refusal_reason"
+        (if (= b "Sign-ins") "login_method" "country")))))
+  (defun share-bar (share)
+    (string.join (collections.map (collections.range (math.round (* 20 (float share)))) (lambda (i) "█"))
+                 ""))
+  (defun load-traffic-top ()
+    (let ((by (traffic-by)))
+      (let ((r (get-query "/admin/traffic/top"
+                 (dict "by" by "hours" (text (idiv (traffic-span) 3600)) "limit" "10"))))
+        (if (ok? r)
+          (let ((b (reply-json r)))
+            (let ((total (int (opt b "total" 0)))
+                  (what (if (= by "refusal_reason") (list "refusal" "refusals" "reason")
+                          (if (= by "login_method") (list "sign-in" "sign-ins" "method")
+                            (list "request" "requests" (if (= by "group") "group" "country"))))))
+              (begin
+                (state-set-tree "traffic.top"
+                  (collections.map (opt b "entries" (list))
+                    (lambda (e)
+                      (dict "value" (let ((v (text (opt e "value" "")))) (clip (if (= v "") "-" v) 22))
+                            "count" (text (int (opt e "count" 0)))
+                            "share" (str-concat (dec1 (* 100 (float (opt e "share" 0)))) "%")
+                            "bar" (share-bar (opt e "share" 0))))))
+                (state-set "traffic.top_head"
+                  (if (= total 0) (str-concat "No " (nth what 1) " in " (traffic-range-words) ".")
+                    (str-concat (plural total (nth what 0) (nth what 1)) " in " (traffic-range-words)
+                                ", the most by " (nth what 2) ":")))
+                true)))
+          (begin (admin-load-failed r "the traffic's busiest values") nil)))))
+  ;; The whole part: the minute, the charts and the busiest values; the minute again in 10 s.
+  (defun load-admin-traffic ()
+    (if (load-traffic-live)
+      (if (load-traffic-charts)
+        (if (load-traffic-top)
+          (begin (no-pager) (state-set "traffic.next" (+ (time-now) 10)) true)
+          nil)
+        nil)
+      nil))
+  ;; Every 10 s while the part shows (traffic-live, quietly): the minute; and the charts again
+  ;; each minute where they span an hour. A refusal stops it until the part is opened again.
+  (defun traffic-tick ()
+    (if (and (= (state-get "ui.screen") "admin") (= (state-get "admin.tab") "Traffic"))
+      (begin
+        (state-set "traffic.next" (+ (time-now) 10))
+        (if (load-traffic-live)
+          (if (and (= (traffic-span) 3600)
+                   (>= (time-now) (float (if (= (sget "traffic.charts_next") "") 0
+                                           (sget "traffic.charts_next")))))
+            (load-traffic-charts))))))
   (defun not-admin () (begin (fail "That's for the instance's administrators.") nil))
 
   ;; One group's permissions: GET /group/perms (their codes), named by GET /perms/codes (every
