@@ -644,6 +644,11 @@ if [ -f "$shell_doc" ]; then
   check "a shell's application, no argv: shell_entry.json's site, signed in from the entry's store" \
     "$out/snap-shell-app-entry.txt" "Signed in to ${base#http://}"
   check_not "... and no warning" "$out/snap-shell-app-entry.txt" "warning"
+  # given an argv, the file is ignored: the command line's site
+  "$ARI" snapshot --width 100 --height 12 --net-allow "$base" --net-allow "$base2" \
+    "$sa/nicotina/main.ari" --instance "$base2" >"$out/snap-shell-app-argv.txt" 2>&1
+  check "... run with --instance: its site (its menu), not shell_entry.json's" \
+    "$out/snap-shell-app-argv.txt" " ${base2#http://} "
   rm "$sa/nicotina/shell_entry.json"
   shell_app none
   check "... without shell_entry.json: tx.wtf's sign-in" "$out/snap-shell-app-none.txt" "Sign in to tx.wtf"
