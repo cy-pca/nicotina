@@ -185,6 +185,25 @@ functions: |
             (if (!= have had) (state-set "session.cred_had" have))
             (if (and (= have "1") (= had "0") (!= st "in")) (state-set "session.cmd" "credential"))
             (if (and (= have "0") (= had "1") (= st "in")) (state-set "session.cmd" "credential-gone")))))))
+  ;; What the host can do (the comment above init:). (has? ...) in init: answers a verb only when
+  ;; init: may call it (libcvc 4.0.12; ARIADNE_SPEC.md 11.1), so file-pick, notify, clipboard-set
+  ;; and save-url read false there: init asks, and the first frame asks again (on_tick).
+  (defun ses-caps ()
+    (begin
+      (state-set "session.caps.term" (if (has? "term") "1" ""))
+      (state-set "session.caps.pics" (if (has? "image.url") "1" ""))
+      (state-set "session.caps.media" (if (has? "media.player") "1" ""))
+      (state-set "session.caps.rich" (if (and (has? "image.url") (has? "image.fill") (not (has? "term"))) "1" ""))
+      (state-set "session.caps.badge" (if (has? "image.badge") "1" ""))
+      (state-set "session.caps.clicks" (if (has? "ui.group_click") "1" ""))
+      (state-set "session.caps.clip" (if (has? "clipboard-set") "1" ""))
+      (state-set "session.caps.runs" (if (has? "text.runs") "1" ""))
+      (state-set "session.caps.attach" (if (and (has? "file-pick") (has? "http-upload")) "1" ""))
+      (state-set "session.caps.icons" (if (and (has? "text.emoji") (not (has? "term"))) "1" ""))
+      (state-set "session.caps.choices" (if (and (has? "button.selected") (has? "text.emoji") (not (has? "term"))) "1" ""))
+      (state-set "session.caps.notify" (if (has? "notify") "1" ""))
+      (state-set "session.caps.save" (if (has? "save-url") "1" ""))
+      (state-set "session.caps.asked" "1")))
   (defun ses-signout ()
     (begin
       (http-request "POST" (str-concat (nic-site "session") "/user/logout") (dict "auth" (nic-cred "session")))
@@ -424,19 +443,8 @@ functions: |
 # (button.selected), with icons. notify: the host's notification feed, the tray's bell. save: a
 # Save button for a URL (save-url).
 init: |
-  (state-set "session.caps.term" (if (has? "term") "1" ""))
-  (state-set "session.caps.pics" (if (has? "image.url") "1" ""))
-  (state-set "session.caps.media" (if (has? "media.player") "1" ""))
-  (state-set "session.caps.rich" (if (and (has? "image.url") (has? "image.fill") (not (has? "term"))) "1" ""))
-  (state-set "session.caps.badge" (if (has? "image.badge") "1" ""))
-  (state-set "session.caps.clicks" (if (has? "ui.group_click") "1" ""))
-  (state-set "session.caps.clip" (if (has? "clipboard-set") "1" ""))
-  (state-set "session.caps.runs" (if (has? "text.runs") "1" ""))
-  (state-set "session.caps.attach" (if (and (has? "file-pick") (has? "http-upload")) "1" ""))
-  (state-set "session.caps.icons" (if (and (has? "text.emoji") (not (has? "term"))) "1" ""))
-  (state-set "session.caps.choices" (if (and (has? "button.selected") (has? "text.emoji") (not (has? "term"))) "1" ""))
-  (state-set "session.caps.notify" (if (has? "notify") "1" ""))
-  (state-set "session.caps.save" (if (has? "save-url") "1" ""))
+  (ses-caps)
+  (state-set "session.caps.asked" "")
   (state-set "session.busy" "")
   (if (not (state-exists "session.state")) (ses-state "boot" ""))
   ;; A host that names the site by args.instance and hasn't set it itself.
@@ -444,6 +452,7 @@ init: |
     (site-use (state-get "args.instance")))
 
 on_tick: |
+  (if (!= (nic-sget "session.caps.asked") "1") (ses-caps))
   (ses-step)
   (if (and (!= (nic-sget "session.busy") "1") (= (nic-sget "session.cmd") "")) (ses-watch))
   (if (!= (nic-sget "session.busy") "1") (ses-live-step))

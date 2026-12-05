@@ -594,8 +594,11 @@ cy-pca/sublevels#122 and #123). Neither app mounts the other.
   with `credential_store`, `net_policy` and `e2ee_store` if the host keeps them.
 - **Its site.** Until a libcvc release passes a catalog application its argv (libcvc's SH14 and
   SH15, after 4.0.11), main.ari gets no arguments. A loaded or mounted document's `args:` defaults
-  aren't applied either. So main.ari's init takes each missing argument from `shell_entry.json`
-  beside it, then from its defaults:
+  aren't applied either; a later libcvc (transfix/libcvc#1715) publishes those defaults instead.
+  So when no argv reaches it, main.ari takes each argument from `shell_entry.json` beside it,
+  even over published defaults, and its defaults for the rest. It keeps the result in
+  `main_args.*`, which its site copies link as their `args`, and never writes `args.*`, which may
+  be read-only:
 
   ```json
   {"instance": "https://thistledown.sublevels.net"}

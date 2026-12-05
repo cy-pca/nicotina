@@ -644,6 +644,11 @@ if [ -f "$shell_doc" ]; then
   check "a shell's application, no argv: shell_entry.json's site, signed in from the entry's store" \
     "$out/snap-shell-app-entry.txt" "Signed in to ${base#http://}"
   check_not "... and no warning" "$out/snap-shell-app-entry.txt" "warning"
+  # given an argv, the file is ignored: the command line's site
+  "$ARI" snapshot --width 100 --height 12 --net-allow "$base" --net-allow "$base2" \
+    "$sa/nicotina/main.ari" --instance "$base2" >"$out/snap-shell-app-argv.txt" 2>&1
+  check "... run with --instance: its site (its menu), not shell_entry.json's" \
+    "$out/snap-shell-app-argv.txt" " ${base2#http://} "
   rm "$sa/nicotina/shell_entry.json"
   shell_app none
   check "... without shell_entry.json: tx.wtf's sign-in" "$out/snap-shell-app-none.txt" "Sign in to tx.wtf"
@@ -2367,9 +2372,15 @@ else
   if [ "$(sessions_in "$store")" = 2 ]; then pass "$t: the host keeps a session each"; else
     fail "$t: the store keeps $(sessions_in "$store") sessions, not 2"
   fi
-  # The second's menu: up from its first item past the two the host adds at its end (Quit, then
-  # Restart, which would keep the session) to its own last, Sign out.
-  keys F10; keys Right; keys Right; keys Up; keys Up; keys Up; keys Enter
+  # The second's menu: up from its first item past those the host adds at its end (Quit, then
+  # Restart, which would keep the session; from libcvc 4.0.12 Permissions... before them too) to
+  # its own last, Sign out.
+  keys F10; keys Right; keys Right; keys Up; keys Up; keys Up
+  case "$("$ARI" info 2>/dev/null | head -1)" in
+    *"libcvc 4.0."[0-9]")"*|*"libcvc 4.0.1"[01]")"*|*"libcvc 3."*) ;;
+    *) keys Up ;;
+  esac
+  keys Enter
   step "$t: the second's Sign out: its window and menu go" "Signed in to $hostport." "$bar"
   check_not "$t: ... the first stays signed in, alone" \
     "$out/tmux-$(slug "$t: the second's Sign out: its window and menu go").txt" "$two_menus" \

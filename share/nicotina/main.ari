@@ -18,10 +18,11 @@
 #
 # As an application of libcvc's shell (cvc://components/shell.ari, a catalog entry whose doc is
 # this file; docs/COMPONENTS.md 3.12), it may get no arguments at all: libcvc 4.0.11's shell passes
-# a catalog application no argv, and a mounted document's args: defaults aren't applied. Then
-# init takes each one from shell_entry.json beside this file, if the page or package put one
-# there ({"instance": "https://example.site", "sites": "", "start": "feed", "user": ""}, every key
-# optional), and the defaults below for the rest.
+# a catalog application no argv, and a mounted document's args: defaults aren't applied (a later
+# libcvc publishes the defaults instead). With no argv, init takes each argument from
+# shell_entry.json beside this file, if the page or package put one there ({"instance":
+# "https://example.site", "sites": "", "start": "feed", "user": ""}, every key optional), and the
+# defaults below for the rest. Given an argv, the file is ignored.
 
 meta:
   name: nicotina
@@ -55,17 +56,28 @@ import:
   - site.ari                 # site-base, site-label, site-url, site-cred ...
 
 functions: |
-  ;; The arguments a shell's catalog application may lack (the top of this file): each one nil
-  ;; takes shell_entry.json's value, a non-empty string, else its default.
+  ;; The arguments as this document uses them, main_args.* (args.* may be read-only, so it never
+  ;; writes them), for its init and for each site's copy (the top of this file). With no argv (a
+  ;; mount's is absent, or empty), shell_entry.json's values win, even over the args: defaults a
+  ;; newer libcvc publishes for a mount with none (transfix/libcvc#1715). Given an argv, the
+  ;; arguments stand as given. Each one still nil takes its default.
+  (defun main-no-argv? ()
+    (let ((a (state-get "argv")))
+      (and (not (state-exists "argv.0"))
+           (or (is-null a) (and (is-string a) (= (string.trim a) ""))
+               (and (= (type-of a) "list") (= (length a) 0))))))
   (defun main-args ()
-    (for kv (list (list "instance" "https://tx.wtf") (list "sites" "") (list "start" "feed")
-                  (list "user" nil))
-      (let ((k (nth kv 0))
-            (v (try (state-get (string.join (list "data.shell_entry.json." (nth kv 0)) "")) (catch (e) nil))))
-        (if (is-null (state-get (string.join (list "args." k) "")))
-          (if (and (is-string v) (!= v ""))
-            (state-set (string.join (list "args." k) "") v)
-            (if (not (is-null (nth kv 1))) (state-set (string.join (list "args." k) "") (nth kv 1))))))))
+    (let ((bare (main-no-argv?)))
+      (for kv (list (list "instance" "https://tx.wtf") (list "sites" "") (list "start" "feed")
+                    (list "user" nil))
+        (let ((k (nth kv 0))
+              (a (state-get (string.join (list "args." (nth kv 0)) "")))
+              (v (try (state-get (string.join (list "data.shell_entry.json." (nth kv 0)) "")) (catch (e) nil))))
+          (if (and bare (is-string v) (!= v ""))
+            (state-set (string.join (list "main_args." k) "") v)
+            (if (not (is-null a))
+              (state-set (string.join (list "main_args." k) "") a)
+              (if (not (is-null (nth kv 1))) (state-set (string.join (list "main_args." k) "") (nth kv 1)))))))))
   ;; The TX.WTF fleet's sites, by label (site.ari's site-label: an https:// site's host), in the
   ;; order of txwtf-fleet's fleet.yaml rings: tx.wtf's, ncviz's, cyberpcangel's and cvcpkg's,
   ;; the riveras', and dev/testing. fleet.policy allows the same origins; tests/run.sh checks
@@ -257,10 +269,10 @@ notifications: always
 # site.
 init: |
   (main-args)
-  (set start (site-base (state-get "args.instance")))
+  (set start (site-base (state-get "main_args.instance")))
   (set labels (list (site-label start)))
   (set more (list))
-  (for s (string.split (state-get "args.sites") ",")
+  (for s (string.split (state-get "main_args.sites") ",")
     (if (!= (string.trim s) "") (set more (append more (site-label (site-base s))))))
   (for label (fleet-sites) (set more (append more label)))
   (for label more
@@ -354,7 +366,7 @@ windows:
     repeat: (int (state-get "slots.n"))
     name: slots.{i}.ui.name
     link:
-      args: {to: args, mode: ro}
+      args: {to: main_args, mode: ro}   # the arguments, main-args's (shell_entry.json's)
       ui: {to: "slots.{i}.ui", mode: rw}
       session: {to: "slots.{i}.session", mode: rw}   # its session.*: site, you, caps, news, DMs
       fleet: {to: fleet, mode: ro}
