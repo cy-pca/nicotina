@@ -33,7 +33,12 @@ on_exit stop_stub
 
 components=()
 [ -n "${COMPONENTS:-}" ] && components=(--component-path "$COMPONENTS")
-shell_doc=${SHELL_ARI:-cvc://components/shell.ari}
+# The shell: SHELL_ARI, else the one installed beside ari (a packaged ari opens no cvc:// URL as
+# its document), else cvc://components/shell.ari.
+installed_shell=$(dirname "$(command -v "${ARI:-ari}" 2>/dev/null || echo .)")/../share/libcvc/ariadne/components/shell.ari
+if [ -n "${SHELL_ARI:-}" ]; then shell_doc=$SHELL_ARI
+elif [ -f "$installed_shell" ]; then shell_doc=$installed_shell
+else shell_doc=cvc://components/shell.ari; fi
 
 # --- what this ari can do ---------------------------------------------------------------------
 
