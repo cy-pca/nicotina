@@ -13,7 +13,7 @@
 #
 # Each site is a copy of the client, a slot here (slots.<i>): its own sign-in, its own session (the
 # host keeps each site's token under its own name, site.ari's site-cred), its own windows, and its
-# own menu in the bar, Sign out among its items. The nicotina menu opens another site's sign-in
+# own menu in the bar, Sign out among its items. The Sites menu opens another site's sign-in
 # form and signs out of every site.
 #
 # As an application of libcvc's shell (cvc://components/shell.ari, a catalog entry whose doc is
@@ -219,8 +219,12 @@ functions: |
             (set kept #t)))
         (set i (+ i 1)))))
 
+# The Sites menu: this document's own. Not titled "nicotina": in libcvc's shell an application's
+# menu is already titled by its name, and its bar's menus are submenus there, so "nicotina" here
+# read nicotina > nicotina (the sublevels shell-menus design, 2026-12-06). A later libcvc may splice
+# a menu marked as the application's own straight in (role: app); until then a distinct title.
 menubar:
-  - menu: nicotina
+  - menu: Sites
     items:
       # Another site's sign-in form, in a window of its own: at the first site of the Site combo
       # no window is at, and the combo picks another.

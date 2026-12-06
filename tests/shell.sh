@@ -158,5 +158,12 @@ fi
 check_not "... its request for the account never left the shell (no credential to send), nor came as ada's" \
   "$out/shell-served.txt" "none None GET /user/" "valid ada GET /apps/orrery.aria"
 
+# 4. nicotina's menu in the shell's bar: its application menu, titled by its name, holds main.ari's
+# own menu as Sites, not a second "nicotina" (docs/COMPONENTS.md 3.12).
+run_shell shell-menu about-orrery " nicotina "
+check "nicotina's menu in the shell: main.ari's own menu inside it is Sites" \
+  "$out/shell-menu.txt" "Sites" "Sign in to another site"
+check_not "... not nicotina > nicotina" "$out/shell-menu.txt" "nicotina ▸"
+
 no_secrets_in_output "$work/tokens"
 finish

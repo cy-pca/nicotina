@@ -285,7 +285,7 @@ Author (and Delete on your own), and under it its replies, each a card as in the
 looks the same wherever it is shown). Profile opens the profile: Tab reaches its tabs (Posts, Replies,
 Balances, Settings) and Left or Right picks one; Older and Newer page through the posts; Settings
 is your content filter, Hide below, the score (likes less dislikes) under which the instance
-leaves posts out of your feeds. Feed goes back. F10 opens the nicotina menu (Sign in to another
+leaves posts out of your feeds. Feed goes back. F10 opens the Sites menu (Sign in to another
 site, Sign out of every site, Quit), and Right the site's (Home, Profile, Refresh, Sign out...);
 Ctrl-C quits.
 
