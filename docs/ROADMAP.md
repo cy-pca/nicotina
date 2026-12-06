@@ -108,6 +108,14 @@ on TX.WTF is tracked as T-items in the TX.WTF repository.
     it is icons.
     Next: emoji and tag moderation, content retention, federation peers and settings, OIDC
     clients, mail status. Billing, wallet and monetization admin wait for M3.
+  - Drafted: the site's traffic figures for anyone, no administrator's rights (txwtf's
+    `GET /stats/public`, its TRAFFIC_ANALYTICS.md TA7): requests a second over the last minute,
+    hour and day and today's busiest minute, the live connections and users online, the countries
+    with the most requests over the last day or week with their shares (and their regions, once
+    txwtf lists them), and requests a day for 30 days in libcvc's chart, asked again every minute
+    while shown. A section the site hides is left out, and a site that has turned them off or
+    refuses them says so. The way in is the nicotina menu's Stats, and `--start stats`. Next:
+    the same figures before signing in, from the sign-in form, as the web app's "Site traffic".
   - Drafted: the moderation baseline, as the owner set it (2026-11-14): txwtf's dislike score and
     each reader's threshold first, with an administrator's delete; a reports queue waits.
     Dislike on a post (and on a card's icons where they are clickable); your content filter on

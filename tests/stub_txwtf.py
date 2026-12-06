@@ -113,6 +113,19 @@ A new account, and an email address verified:
                              UsernameExists. It signs in with its own password; its token is
                              new_token(username), its address unverified
   GET  /invite/mode, GET /invite/validate/{code}   public: {invite_only}, {valid, error}
+
+The site's public traffic figures (cy-pca/txwtf's TA7, txwtf/api/public_stats.py):
+
+  GET  /stats/public         no auth -> PublicStatsResponse: requests a second (over the last
+                             minute, hour and day, and today's busiest minute), live connections
+                             and users online, the countries with the most requests over the
+                             last day and week, and requests a day for 30 days; the same figures
+                             each run, the days counted back from today. A section hidden is
+                             null; turned off, 404 "Public stats are turned off"
+  POST /stub/public-stats    {enabled, hidden_sections, refuse}: what /stats/public shows from
+                             now on, as an administrator sets it (PUT /admin/traffic/public);
+                             refuse: a country code, and it answers as txwtf's country policy
+                             refuses a request from there (403 CountryRefused)
   POST /email/verify/send    Bearer -> {success, message}: the code (VERIFY_CODE) "sent"; the
                              log says to whom
   POST /email/verify         Bearer, {code} -> {success, message}, or 400 "Invalid
@@ -167,8 +180,8 @@ For a browser page at the site's own origin, as thistledown serves its web clien
 
 import argparse
 import base64
+import datetime
 import html
-import base64
 import hashlib
 import json
 import os
@@ -211,7 +224,7 @@ def post_from_file():
 TOP_LEVEL = ("/user/", "/billing/", "/social/", "/uploads/", "/static/", "/notifications", "/ws/",
              "/stub/",
              "/search/", "/site/", "/group/", "/invite/", "/logs/", "/perms/", "/e2ee/",
-             "/mail/")
+             "/mail/", "/stats/")
 TWO_FACTOR_CODE = "123456"
 CHALLENGE = "Q9mUj4Z1x0bR7nVt2LcYw8sDp3HkGfA5"
 # Each account with the second factor: its challenge and its emailed code.
@@ -651,6 +664,58 @@ LIVE = None
 # site's settings, the system log. main() makes it.
 ADMIN = None
 MAIL = None  # stub_mail.Mail: the /mail routes
+
+# /stats/public, as txwtf's public_stats computes it (PublicStatsResponse): its sections in order,
+# and what POST /stub/public-stats last set (enabled, hidden_sections).
+PUBLIC_SECTIONS = ("rates", "live", "countries", "daily")
+PUBLIC_CONFIG = {"enabled": True, "hidden_sections": [], "refuse": ""}
+# Requests in each window, and the countries over the threshold: the rest are in other.
+PUBLIC_COUNTRIES = {
+    "day": (86400, [("US", 41000), ("DE", 17200), ("GB", 9100), ("BR", 4300), ("JP", 2400)]),
+    "week": (604800, [("US", 251000), ("DE", 120500), ("GB", 61000), ("FR", 30200),
+                      ("BR", 28800), ("JP", 15100), ("CA", 9000)]),
+}
+
+
+def public_stats():
+    """GET /stats/public's body (PublicStatsResponse) for now: its times are now's, its figures
+    the same each run (a day's requests depend only on how many days ago it was)."""
+    now = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
+    end = now.replace(second=now.second // 10 * 10) - datetime.timedelta(seconds=10)
+    today = now.replace(hour=0, minute=0, second=0)
+    shown = [s for s in PUBLIC_SECTIONS if s not in PUBLIC_CONFIG["hidden_sections"]]
+    body = {"generated_at": now.isoformat(), "cache_seconds": 60, "sections": shown,
+            "rates": None, "live": None, "countries": None, "daily": None}
+    if "rates" in shown:
+        # today's busiest minute: 09:41, or before then the last whole minute (txwtf has none in
+        # the day's first 10 s; the stub always has one, so a test's figures hold at midnight)
+        peak = max(today, min(today + datetime.timedelta(hours=9, minutes=41),
+                              end.replace(second=0) - datetime.timedelta(minutes=1)))
+        body["rates"] = {
+            "end": end.isoformat(), "per_second_minute": 742 / 60,
+            "per_second_hour": 30240 / 3600, "per_second_day": 80000 / 86400,
+            "today_start": today.isoformat(),
+            "peak_minute": {"t": peak.isoformat(), "requests": 2118, "per_second": 2118 / 60.0}}
+    if "live" in shown:
+        body["live"] = {"connections": 42, "users_online": 17, "online_seconds": 300}
+    if "countries" in shown:
+        hour = now.replace(minute=0, second=0)
+        countries = {"min_clients": 10}
+        for name, (span, rows) in PUBLIC_COUNTRIES.items():
+            total = 80000 if name == "day" else 540000
+            shown_n = sum(n for _, n in rows)
+            countries[name] = {
+                "start": (hour - datetime.timedelta(seconds=span - 3600)).isoformat(),
+                "end": now.isoformat(), "total": total,
+                "countries": [{"country": c, "requests": n, "share": n / total} for c, n in rows],
+                "other": {"requests": total - shown_n, "share": (total - shown_n) / total}}
+        body["countries"] = countries
+    if "daily" in shown:
+        body["daily"] = [
+            {"date": (today - datetime.timedelta(days=29 - i)).date().isoformat(),
+             "requests": 52000 + 1500 * ((29 - i) % 5) + 400 * i}
+            for i in range(30)]
+    return body
 
 
 def all_posts():
@@ -1217,6 +1282,33 @@ def make_handler(state):
                 return 200, None
             if method == "POST" and path == "/stub/push":
                 return self.push(self.json_body() or {}), None
+            if method == "GET" and path == "/stats/public":
+                # public, as txwtf's (no login; Cache-Control says how long it holds); the log
+                # names who asked, when a session came with it
+                user = self.bearer_user()[0]
+                if PUBLIC_CONFIG["refuse"]:  # txwtf/api/country_policy.py's refusal_response
+                    country = PUBLIC_CONFIG["refuse"]
+                    return self.reply(403, {
+                        "detail": "This server does not accept connections from your country "
+                                  f"({country}).",
+                        "error": "CountryRefused", "country": country}), user
+                if not PUBLIC_CONFIG["enabled"]:
+                    return self.reply(404, {"detail": "Public stats are turned off"}), user
+                data = json.dumps(public_stats()).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "public, max-age=60")
+                self.end_headers()
+                self.wfile.write(data)
+                return 200, user
+            if method == "POST" and path == "/stub/public-stats":
+                body = self.json_body() or {}
+                PUBLIC_CONFIG["enabled"] = bool(body.get("enabled", True))
+                PUBLIC_CONFIG["hidden_sections"] = [
+                    s for s in body.get("hidden_sections") or [] if s in PUBLIC_SECTIONS]
+                PUBLIC_CONFIG["refuse"] = str(body.get("refuse") or "")
+                return self.reply(200, dict(PUBLIC_CONFIG)), None
             if method == "POST" and path == "/stub/drop":
                 with state.lock:
                     for _, q in state.sockets:

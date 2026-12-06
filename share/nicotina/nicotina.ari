@@ -111,6 +111,7 @@ import:
   - ui/dm.ari
   - ui/mail.ari
   - ui/admin.ari
+  - ui/stats.ari
   - site.ari                 # site-base, site-host, site-label, site-cred ...
 
 init: (nic-init)
@@ -165,6 +166,12 @@ menubar:
                        (!= (state-get "ui.busy") "1"))
   - menu_item: Your profile
     on: (state-set "ui.cmd" "profile")
+    enabled_when: (and (!= (state-get "ui.screen") "signin") (!= (state-get "ui.screen") "2fa") (!= (state-get "ui.screen") "register")
+                       (!= (state-get "ui.screen") "boot") (!= (state-get "ui.screen") "closed")
+                       (!= (state-get "ui.busy") "1"))
+  # The site's traffic figures (ui/stats.ari), for anyone signed in: no administrator's rights.
+  - menu_item: Stats
+    on: (state-set "ui.cmd" "stats")
     enabled_when: (and (!= (state-get "ui.screen") "signin") (!= (state-get "ui.screen") "2fa") (!= (state-get "ui.screen") "register")
                        (!= (state-get "ui.screen") "boot") (!= (state-get "ui.screen") "closed")
                        (!= (state-get "ui.busy") "1"))

@@ -16,7 +16,9 @@
 #     -1), the hashtags, the notifications, search, a new post, another's profile, the
 #     viewer; and for ada, the stub's administrator, the Admin view's parts (the accounts, the
 #     groups, the invite codes, the site's settings, the system log, the traffic), an account and
-#     a group, none of which someone who isn't an administrator sees or asks the instance for.
+#     a group, none of which someone who isn't an administrator sees or asks the instance for;
+#     and for grace, who isn't, the site's traffic figures (Stats: GET /stats/public), as well as
+#     where the site hides some of them, has turned them off (404) or refuses them (403).
 #  4. arigl snapshot, if arigl is here: the resumed session as text (--terminal) and in a window
 #     (a PNG; checked only for being drawn, since nothing here reads pixels).
 #  5. bin/nicotina --terminal in a tmux pane, FTXUI and tvision, typed at the way a person types:
@@ -34,7 +36,8 @@
 #     invite code made and turned off; the site's title changed and back; the log filtered and
 #     paged; the traffic over a day and its busiest groups, its last minute asked again after
 #     10 s; and the instance refusing an administrator whose rights went (the accounts, then the
-#     traffic), which leaves her signed in.
+#     traffic), which leaves her signed in. Stats: its countries over a week, and (FTXUI) the
+#     nicotina menu's Stats.
 #
 # The direct-message views are in 3 too: the conversations, a plaintext one, and an encrypted
 # one locked on a host that keeps no keys. tests/e2ee.sh is the end-to-end encrypted round trip
@@ -1337,6 +1340,61 @@ if grep -F '"user": "grace"' "$out/stub.log" | grep -qE '"path": "/(user/list|gr
 else
   pass "the client never asks the admin routes for someone who isn't an administrator"
 fi
+# The site's traffic figures (GET /stats/public, tests/stub_txwtf.py), for anyone: grace, no
+# administrator, at --start stats. Then a site that hides two sections, one that has turned them
+# off (404), and one whose country policy refuses them (403); the stub's /stub/public-stats sets
+# which, as an administrator would.
+stats_view() { # stats_view NAME: grace's Stats view, in $out/snap-view-NAME.txt
+  "$ARI" snapshot --width 80 --height 50 --net-allow "$base" \
+    --credential-store "$work/snap-nonadmin/credentials" "$main" --instance "$base" --start stats \
+    >"$out/snap-view-$1.txt" 2>&1
+}
+public_stats() { # public_stats JSON: what /stats/public shows from now on
+  curl -s -o /dev/null -X POST -H 'Content-Type: application/json' -d "$1" "$base/stub/public-stats"
+}
+stats_view stats
+check "ari snapshot: Stats, for someone who isn't an administrator: requests a second, who's here" \
+  "$out/snap-view-stats.txt" "Site traffic to " " UTC; asked again every minute." \
+  "Last minute   12.37 requests a second" "Last hour     8.4 requests a second" \
+  "Last day      0.93 requests a second" "Today's peak  35.3 a second, at " \
+  " UTC (2,118 requests in the minute)" "Connections   42 live connections" \
+  "Online        17 users in the last 5 minutes"
+check "ari snapshot: ... the countries over the last day, with their shares" \
+  "$out/snap-view-stats.txt" "Countries: (*) Day  ( ) Week" \
+  "80,000 requests in the last day, by country (10 or more clients):" \
+  "US                     41,000    51.2%   ██████████" "JP                     2,400     3%      █" \
+  "Other                  6,000     7.5%    ██"
+check "ari snapshot: ... requests a day for 30 days, charted" "$out/snap-view-stats.txt" \
+  "Requests a day, the 30 days to " " (x: days from then)." "Today so far 63,600; the busiest day " \
+  ", 68,000 requests." "Requests a day (thousands) (x -29..0)" "thousands: [" "] 63.6 (53.6..68)"
+check_not "ari snapshot: ... nothing hidden" "$out/snap-view-stats.txt" "This site doesn't show" \
+  "Regions"
+if grep -F '"path": "/stats/public"' "$out/stub.log" | grep -qF '"user": "grace"'; then
+  pass "ari snapshot: ... asked of GET /stats/public"
+else
+  fail "ari snapshot: ... no GET /stats/public of grace's in the stub's log" "$out/stub.log"
+fi
+public_stats '{"hidden_sections": ["live", "daily"]}'
+stats_view stats-hidden
+check "ari snapshot: Stats where the site hides two sections: the others, and which" \
+  "$out/snap-view-stats-hidden.txt" "This site doesn't show who is here now, requests a day." \
+  "Last minute   12.37 requests a second" "Countries: (*) Day  ( ) Week"
+check_not "ari snapshot: ... not those two" "$out/snap-view-stats-hidden.txt" "Connections " \
+  "Online " "Requests a day"
+public_stats '{"enabled": false}'
+stats_view stats-off
+check "ari snapshot: Stats where the site has turned them off (404): said so" \
+  "$out/snap-view-stats-off.txt" "This site doesn't publish its traffic figures." "$bar"
+check_not "ari snapshot: ... and nothing else" "$out/snap-view-stats-off.txt" "Last minute" \
+  "Countries:" "Requests a day" "Couldn't load"
+public_stats '{"refuse": "NO"}'
+stats_view stats-refused
+check "ari snapshot: Stats where the site refuses them (403 CountryRefused): said so, in its words" \
+  "$out/snap-view-stats-refused.txt" "The site refused its traffic figures (HTTP 403)." \
+  "This server does not accept connections from your country (NO)." "$bar"
+check_not "ari snapshot: ... still signed in" "$out/snap-view-stats-refused.txt" "Last minute" \
+  "Sign in to TX.WTF" "session has expired"
+public_stats '{}'
 
 # The card's first row: the full handle, @user@instance, then the display name cut to fit the
 # 65 columns beside the avatar.
@@ -2065,6 +2123,26 @@ else
       pass "$t: ... the last minute, asked again by itself"
     else
       fail "$t: ... the last minute not asked again in 15 s" "$out/stub.log"
+    fi
+    # Stats (GET /stats/public, for anyone): --start stats; Countries: Week, made with the day's
+    # (the chart is below the pane in tvision; the snapshots above check it); and in FTXUI, the nicotina menu's Stats from the feed: down past Show the window,
+    # Maximize the window (where the backend has it), New post, Messages, Mail and Your profile
+    # (a fresh start has Back and Forward off, which FTXUI's menu skips; tvision's doesn't).
+    start "$backend" "$xdg" "$base" -- --start stats
+    step "$t: --start stats" "Countries: (*) Day" "Last minute   12.37 requests a second" \
+      "80,000 requests in the last day, by country (10 or more clients):"
+    for _ in $(seq 8); do keys Tab; done
+    keys Right # Countries, past the bar: Week
+    step "$t: Countries: Week" "540,000 requests in the last week, by country (10 or more clients):" \
+      "Countries: ( ) Day  (*) Week" "US                     251,000   46.5%   █████████" \
+      "CA                     9,000     1.7%" "Other                  24,400    4.5%    █"
+    if [ "$backend" = ftxui ]; then
+      start "$backend" "$xdg" "$base"
+      step "$t: started again, for the menu's Stats" "$bar" " Charles Babbage"
+      keys F10; keys Right
+      for _ in $(seq $((6 + ${maximize:-0}))); do keys Down; done
+      keys Enter
+      step "$t: the menu's Stats" "Site traffic to " "Today's peak  35.3 a second, at "
     fi
     # An administrator whose rights go while the view is open: the instance refuses (401
     # AccessDenied), and the client says so and stays signed in. bob (his session live in the

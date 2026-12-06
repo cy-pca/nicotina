@@ -25,6 +25,8 @@
 #   profile    your own profile (GET /user/, the balance, the tab's first page)
 #   user       user.want's profile (GET /user/profile/{id}), and whether you follow them
 #   tags       every hashtag (GET /social/tags); alerts, your notifications (then marked read)
+#   stats      the site's traffic figures (GET /stats/public, ui/stats.ari), for anyone; and by
+#              itself every minute while it shows, stats-tick them again (quietly, as a poll)
 #   search-view, compose: the search and the new-post views; view, a post's media (view.post,
 #            view.i) in the viewer
 #   dms      your conversations (GET /social/dm/conversations); dm-open, dm.want's (its messages,
@@ -183,6 +185,15 @@ functions: |
                                       "range_head" "" "req" (dict "s" (list) "m" (list))
                                       "conn" (dict "s" (list) "m" (list)) "top" (list)
                                       "top_head" "" "next" "" "charts_next" ""))
+      ;; The Stats view (ui/stats.ari): what it shows, the countries' window (each window's
+      ;; table under day and week), and when to ask again (next, "" not at all).
+      (state-set-tree "stats" (dict "window" "Day" "head" "" "note" "" "tiles" (list)
+                                    "has_countries" "" "has_daily" "" "daily_head" ""
+                                    "daily_line" "" "daily" (dict "s" (list) "m" (list)) "next" ""
+                                    "day" (dict "head" "" "rows" (list) "regions" (list)
+                                                "has_regions" "")
+                                    "week" (dict "head" "" "rows" (list) "regions" (list)
+                                                 "has_regions" "")))
       (state-set-tree "auser" (dict "id" "" "header" "" "state" "" "email" "" "seen" "" "counts" ""
                                     "groups" "" "note" "" "self" "" "enabled" "" "admin" "" "tfa" ""))
       (state-set-tree "agroup" (dict "id" "" "name" "" "head" "" "about" "" "members" (list)
@@ -239,6 +250,11 @@ functions: |
       (if (and (= (state-get "ui.cmd") "") (!= (state-get "ui.busy") "1")
                (!= (sget "session.news.seq") (sget "ui.news_seq")) (not (signin-screen?)))
         (state-set "ui.cmd" "news-take"))
+      ;; The Stats view, while it shows: the figures every minute (stats-tick).
+      (if (and (= (state-get "ui.cmd") "") (!= (state-get "ui.busy") "1")
+               (= (state-get "ui.screen") "stats")
+               (!= (sget "stats.next") "") (>= (time-now) (float (sget "stats.next"))))
+        (state-set "ui.cmd" "stats-tick"))
       ;; The Admin view's Traffic part, while it shows: its last minute every 10 s (traffic-live).
       (if (and (= (state-get "ui.cmd") "") (!= (state-get "ui.busy") "1")
                (= (state-get "ui.screen") "admin") (= (state-get "admin.tab") "Traffic")
@@ -249,7 +265,8 @@ functions: |
           (set cmd (state-get "ui.cmd"))
           (state-set "ui.cmd" "")
           ;; the poll is quiet: the buttons stay as they are, and no spinner turns
-          (if (and (!= cmd "news-take") (!= cmd "traffic-live")) (state-set "ui.busy" "1"))
+          (if (and (!= cmd "news-take") (!= cmd "traffic-live") (!= cmd "stats-tick"))
+            (state-set "ui.busy" "1"))
 
           (try
             (begin
@@ -321,6 +338,8 @@ functions: |
               (if (= cmd "alerts") (go "alerts"))
               (if (= cmd "search-view") (go "search"))
               (if (= cmd "compose") (go "compose"))
+              (if (= cmd "stats") (go "stats"))
+              (if (= cmd "stats-tick") (stats-tick))
               (if (= cmd "refresh") ;; the view it was pressed in, again, asked of txwtf (not the cache)
                 (begin
                   (say "Refreshing...")
@@ -726,7 +745,7 @@ functions: |
               ;; Signed in still: the unread count again.
               (if (and (!= (state-get "ui.screen") "signin") (!= (state-get "ui.screen") "2fa") (!= (state-get "ui.screen") "register")
                        (!= (state-get "ui.screen") "boot") (!= cmd "alerts") (!= cmd "news-take")
-                       (!= cmd "traffic-live"))
+                       (!= cmd "traffic-live") (!= cmd "stats-tick"))
                 (load-badge)))
             ;; Nothing in here may raise: an exception this resident doesn't catch ends it, and the
             ;; buttons with it.
