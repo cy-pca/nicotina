@@ -137,8 +137,8 @@ jobs:
   # nicotina as an application of libcvc's shell in a web page, in headless Chromium
   # (tests/web_smoke.py; docs/COMPONENTS.md 3.12): arigl-web and the shell from cvcpkg.org, the
   # page and the stub TX.WTF on one origin, a sign-in on nicotina's form serving the application
-  # beside it too. Chromium 137+ (arigl-web needs JSPI): Playwright 1.55's, from PyPI and
-  # Playwright's own download host, the one thing CI takes from outside cvcpkg (ci/README.md).
+  # beside it too. The browser is cvcpkg's too: Playwright (its Node package, on cvcpkg's nodejs22)
+  # and the headless Chromium it launches, 156 (arigl-web needs JSPI: 137+).
   web:
     needs: plan
     if: needs.plan.outputs.tests == 'true'
@@ -153,19 +153,24 @@ jobs:
           bash ci/install-hosts.sh ~/nicotina-ci
           cvcpkg install arigl-web --platform wasm --no-deps --prefix ~/nicotina-web
           ~/nicotina-ci/deps/bin/ari info 2>/dev/null | head -1
-      - name: Playwright and its Chromium
+      - name: Install Playwright and its headless Chromium (cvcpkg)
         run: |
           set -euo pipefail
-          python3 -m venv "$RUNNER_TEMP/web-venv"
-          "$RUNNER_TEMP/web-venv/bin/pip" install -q "playwright==1.55.0"
-          # No --with-deps (that is apt): the runner has Chromium's libraries already.
-          "$RUNNER_TEMP/web-venv/bin/playwright" install chromium-headless-shell
+          cvcpkg install playwright playwright-chromium-headless-shell --prefix ~/nicotina-ci/playwright \
+            --config release --link shared --no-fallback-to-source
+          # Chromium loads the system's NSS, GBM, X11 client libraries and so on, which cvcpkg
+          # doesn't package; the runner has them (nothing from apt). Say so here if one goes.
+          shell=(~/nicotina-ci/playwright/share/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell)
+          if ldd "${shell[@]}" | grep 'not found'; then
+            echo "::error::the runner lacks a library cvcpkg's headless Chromium needs" >&2
+            exit 1
+          fi
       - name: tests/web_smoke.py
         env:
           WEB_SMOKE_OUT: ${{ runner.temp }}/web-smoke
         run: |
-          "$RUNNER_TEMP/web-venv/bin/python" tests/web_smoke.py ~/nicotina-web/share/arigl-web \
-            ~/nicotina-ci/deps/share/libcvc/ariadne/components/shell.ari
+          python3 tests/web_smoke.py ~/nicotina-web/share/arigl-web \
+            ~/nicotina-ci/deps/share/libcvc/ariadne/components/shell.ari ~/nicotina-ci/playwright
       - name: Keep the outputs
         if: always()
         uses: actions/upload-artifact@v4

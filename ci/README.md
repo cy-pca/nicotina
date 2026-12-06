@@ -24,11 +24,11 @@ from apt:
 
 - the hosts and their libraries;
 - txwtf;
-- tmux, Xvfb and Mesa.
-
-The one exception is the `web` job's browser. Playwright 1.55 comes from PyPI, and its headless
-Chromium (137+, which arigl-web's JSPI needs) from Playwright's own download host. Nothing comes
-from apt: the runner already has Chromium's libraries.
+- tmux, Xvfb and Mesa;
+- the `web` job's browser: Playwright (`playwright`, its Node package, on cvcpkg's `nodejs22`) and
+  the headless Chromium it launches (`playwright-chromium-headless-shell`, Chromium 156; arigl-web
+  needs JSPI, 137+). Chromium loads the system's NSS, GBM and X11 client libraries, which the
+  runner already has.
 
 **The integration job needs no secret.** cy-pca/txwtf is public and publishes `txwtf-cp312` to
 cvcpkg.org's public `cy-pca` organization on every v* tag, so the job installs it anonymously and
@@ -49,6 +49,13 @@ eval "$(ci/test-env.sh ~/nicotina-ci)"                      # tmux; Xvfb on :99 
 export PATH=~/nicotina-txwtf/bin:$PATH                      # txwtf's scripts run `env python3.12`
 ARI=~/nicotina-ci/deps/bin/ari ARIGL=~/nicotina-ci/deps/bin/arigl tests/run.sh
 TXWTF_PREFIX=~/nicotina-txwtf ARI=~/nicotina-ci/deps/bin/ari ARIGL=~/nicotina-ci/deps/bin/arigl tests/local.sh
+
+# the web job: arigl-web, and Playwright with its headless Chromium
+cvcpkg install arigl-web --platform wasm --no-deps --prefix ~/nicotina-web
+cvcpkg install playwright playwright-chromium-headless-shell --prefix ~/nicotina-ci/playwright \
+  --config release --link shared
+python3 tests/web_smoke.py ~/nicotina-web/share/arigl-web \
+  ~/nicotina-ci/deps/share/libcvc/ariadne/components/shell.ari ~/nicotina-ci/playwright
 ```
 
 - **Hosts prefix:** the packages are the full libcvc build, so the install brings its whole
