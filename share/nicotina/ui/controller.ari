@@ -26,7 +26,8 @@
 #   user       user.want's profile (GET /user/profile/{id}), and whether you follow them
 #   tags       every hashtag (GET /social/tags); alerts, your notifications (then marked read)
 #   stats      the site's traffic figures (GET /stats/public, ui/stats.ari), for anyone; and by
-#              itself every minute while it shows, stats-tick them again (quietly, as a poll)
+#              itself every minute while it shows, stats-tick them again (quietly, as a poll);
+#              signed out, stats-out the same over the sign-in form, stats-out-close back to it
 #   search-view, compose: the search and the new-post views; view, a post's media (view.post,
 #            view.i) in the viewer
 #   dms      your conversations (GET /social/dm/conversations); dm-open, dm.want's (its messages,
@@ -187,7 +188,7 @@ functions: |
                                       "top_head" "" "next" "" "charts_next" ""))
       ;; The Stats view (ui/stats.ari): what it shows, the countries' window (each window's
       ;; table under day and week), and when to ask again (next, "" not at all).
-      (state-set-tree "stats" (dict "window" "Day" "head" "" "note" "" "tiles" (list)
+      (state-set-tree "stats" (dict "out" "" "window" "Day" "head" "" "note" "" "tiles" (list)
                                     "has_countries" "" "has_daily" "" "daily_head" ""
                                     "daily_line" "" "daily" (dict "s" (list) "m" (list)) "next" ""
                                     "day" (dict "head" "" "rows" (list) "regions" (list)
@@ -250,9 +251,9 @@ functions: |
       (if (and (= (state-get "ui.cmd") "") (!= (state-get "ui.busy") "1")
                (!= (sget "session.news.seq") (sget "ui.news_seq")) (not (signin-screen?)))
         (state-set "ui.cmd" "news-take"))
-      ;; The Stats view, while it shows: the figures every minute (stats-tick).
-      (if (and (= (state-get "ui.cmd") "") (!= (state-get "ui.busy") "1")
-               (= (state-get "ui.screen") "stats")
+      ;; The Stats view, while it shows (signed in, or over the sign-in form): the figures every
+      ;; minute (stats-tick).
+      (if (and (= (state-get "ui.cmd") "") (!= (state-get "ui.busy") "1") (stats-shown?)
                (!= (sget "stats.next") "") (>= (time-now) (float (sget "stats.next"))))
         (state-set "ui.cmd" "stats-tick"))
       ;; The Admin view's Traffic part, while it shows: its last minute every 10 s (traffic-live).
@@ -339,6 +340,8 @@ functions: |
               (if (= cmd "search-view") (go "search"))
               (if (= cmd "compose") (go "compose"))
               (if (= cmd "stats") (go "stats"))
+              (if (= cmd "stats-out") (stats-out-open))
+              (if (= cmd "stats-out-close") (stats-out-close))
               (if (= cmd "stats-tick") (stats-tick))
               (if (= cmd "refresh") ;; the view it was pressed in, again, asked of txwtf (not the cache)
                 (begin

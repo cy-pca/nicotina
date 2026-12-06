@@ -9,6 +9,11 @@
 #            32-column sparkline). Asked again every minute while it shows (stats-tick), as
 #            txwtf computes the figures at most once a minute.
 #
+# Signed out, the sign-in form's Site traffic opens the same view in a window of its own in the
+# form's place (stats_out_window, while stats.out is "1"), with Back to the form; so does --start stats
+# when no session is kept. Its request goes without a session, as the web app's page under its
+# login form asks.
+#
 # A site may hide any of the four sections (its null fields): the view leaves each out and says
 # which. A site that has turned the figures off (404) or refuses them (403: its country policy's
 # CountryRefused) is said so, in the view.
@@ -150,6 +155,23 @@ units:
           - chart: Requests a day (thousands)
             bind: stats.daily
             height: 140
+
+  # The view, signed out: in the sign-in form's place, Back to the form (stats-out-close).
+  stats_out_window:
+    window: Site traffic
+    bind: app.stats_title
+    id: outstats
+    pos: [16, 32]
+    size: [auto, "86%"]
+    maximized: phone
+    visible_when: (and (= (state-get "ui.screen") "signin") (= (state-get "stats.out") "1"))
+    children:
+      - button: Back
+        on: (state-set "ui.cmd" "stats-out-close")
+        autofocus: true
+      - include: status_line
+      - separator
+      - include: stats_view
 
 # The Stats view's functions. dec1 and share-bar are ui/admin.ari's; posted-at is
 # ui/text.ari's.
@@ -311,11 +333,15 @@ functions: |
                                 (stats-plural (opt top "requests" 0) "request" "requests") ".")
                     (WIDE))))))))
 
-  ;; GET /stats/public. It needs no session, but goes with this one: txwtf's country policy lets
-  ;; an exempt account through by its session alone. True when the view has something to show:
+  ;; GET /stats/public. It needs no session, but goes with one where there is one: txwtf's country
+  ;; policy lets an exempt account through by its session alone. Signed out (the view in the
+  ;; sign-in form's place: stats.out) it goes without. True when the view has something to show:
   ;; the figures, or why there are none (turned off: 404; refused: 403).
   (defun load-stats ()
-    (let ((r (get-authed "/stats/public")))
+    (let ((r (if (= (sget "stats.out") "1")
+               (http-get (str-concat (base) "/stats/public")
+                         (dict "headers" (dict "Accept" "application/json")))
+               (get-authed "/stats/public"))))
       (if (ok? r)
         (let ((b (reply-json r)))
           (begin
@@ -346,6 +372,18 @@ functions: |
       (state-set "stats.has_daily" "")
       (state-set "stats.next" "")))
   ;; Every minute while the view shows (stats-tick, quietly).
-  (defun stats-tick ()
-    (if (= (state-get "ui.screen") "stats")
-      (load-stats)))
+  (defun stats-tick () (if (stats-shown?) (load-stats)))
+  ;; Whether the view shows: signed in (the stats view), or over the sign-in form.
+  (defun stats-shown? ()
+    (or (= (state-get "ui.screen") "stats")
+        (and (= (state-get "ui.screen") "signin") (= (sget "stats.out") "1"))))
+  ;; Signed out: the sign-in form's Site traffic (stats-out), and Back to the form
+  ;; (stats-out-close).
+  (defun stats-out-open ()
+    (begin
+      (state-set "app.stats_title" (clip (str-concat "Site traffic at " (state-get "session.host")) 60))
+      (state-set "stats.out" "1")
+      (say "Loading the site's traffic...")
+      (if (load-stats) (say ""))))
+  (defun stats-out-close ()
+    (begin (state-set "stats.out" "") (state-set "stats.next" "") (say "")))

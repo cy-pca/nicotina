@@ -18,7 +18,8 @@
 #     groups, the invite codes, the site's settings, the system log, the traffic), an account and
 #     a group, none of which someone who isn't an administrator sees or asks the instance for;
 #     and for grace, who isn't, the site's traffic figures (Stats: GET /stats/public), as well as
-#     where the site hides some of them, has turned them off (404) or refuses them (403).
+#     where the site hides some of them, has turned them off (404) or refuses them (403); and
+#     signed out, --start stats: the same in the sign-in form's place, asked without a session.
 #  4. arigl snapshot, if arigl is here: the resumed session as text (--terminal) and in a window
 #     (a PNG; checked only for being drawn, since nothing here reads pixels).
 #  5. bin/nicotina --terminal in a tmux pane, FTXUI and tvision, typed at the way a person types:
@@ -37,7 +38,7 @@
 #     paged; the traffic over a day and its busiest groups, its last minute asked again after
 #     10 s; and the instance refusing an administrator whose rights went (the accounts, then the
 #     traffic), which leaves her signed in. Stats: its countries over a week, and (FTXUI) the
-#     nicotina menu's Stats.
+#     nicotina menu's Stats; signed out, the sign-in form's Site traffic and Back.
 #
 # The direct-message views are in 3 too: the conversations, a plaintext one, and an encrypted
 # one locked on a host that keeps no keys. tests/e2ee.sh is the end-to-end encrypted round trip
@@ -749,7 +750,8 @@ for backend in ftxui tvision; do
   snap "snap-$backend-signin" "$backend" "" --user ada
   check "ari snapshot ($backend): the sign-in form" "$out/snap-$backend-signin.txt" \
     "Sign in to TX.WTF" "Site: < $base >" "Username: [ada" "Password: []" "[ Sign in ]" \
-    "[ ] Advanced options" "No account here? [ Create an account ]"
+    "[ ] Advanced options" "No account here? [ Create an account ]" \
+    "How busy is it? [ Site traffic ]"
   check_not "ari snapshot ($backend): ... the session's length only under them" \
     "$out/snap-$backend-signin.txt" "Session:"
   # Under the Site combo, the site as its sign-in page shows it (GET /social/site-info): its
@@ -1395,6 +1397,22 @@ check "ari snapshot: Stats where the site refuses them (403 CountryRefused): sai
 check_not "ari snapshot: ... still signed in" "$out/snap-view-stats-refused.txt" "Last minute" \
   "Sign in to TX.WTF" "session has expired"
 public_stats '{}'
+# Signed out: --start stats with no session kept opens the site's traffic in the sign-in form's
+# place (its Site traffic), asked without a session.
+mkdir -p "$work/snap-nosession" && chmod 700 "$work/snap-nosession"
+"$ARI" snapshot --width 80 --height 50 --net-allow "$base" \
+  --credential-store "$work/snap-nosession/credentials" "$main" --instance "$base" --start stats \
+  >"$out/snap-view-stats-signed-out.txt" 2>&1
+check "ari snapshot: Stats signed out (--start stats, no session): in the sign-in form's place" \
+  "$out/snap-view-stats-signed-out.txt" "Site traffic at $hostport" "[ Back ]" \
+  "Last minute   12.37 requests a second" "Countries: (*) Day  ( ) Week" "thousands: ["
+check_not "ari snapshot: ... the form not beside it" "$out/snap-view-stats-signed-out.txt" \
+  "Username: [" "$bar"
+if grep -F '"path": "/stats/public"' "$out/stub.log" | grep -qF '"authorization": "none"'; then
+  pass "ari snapshot: ... asked of GET /stats/public without a session"
+else
+  fail "ari snapshot: ... no GET /stats/public without a session in the stub's log" "$out/stub.log"
+fi
 
 # The card's first row: the full handle, @user@instance, then the display name cut to fit the
 # 65 columns beside the avatar.
@@ -2377,6 +2395,23 @@ else
     keys Enter # past the bar and Refresh to Sign out
     step "$t: ada signs out at 80x24" "Signed out."
 
+    # The site's traffic before signing in: the sign-in form's Site traffic (past the password,
+    # Sign in, Advanced options and Create an account), in the form's place; Back, the form again
+    # with its Username focused.
+    start "$backend" "$work/xdg-outstats-$backend" "$base"
+    step "$t: the sign-in form, for its Site traffic" "How busy is it? [ Site traffic ]"
+    form_focus
+    for _ in $(seq 5); do keys Tab; done
+    keys Enter # Site traffic
+    step "$t: Site traffic, signed out" "Site traffic to " "[ Back ]" \
+      "Last minute   12.37 requests a second" \
+      "80,000 requests in the last day, by country (10 or more clients):"
+    check_not "$t: ... in the form's place" \
+      "$out/tmux-$(slug "$t: Site traffic, signed out").txt" "Username: ["
+    keys Enter # Back
+    step "$t: Back: the sign-in form" "Username: [" "How busy is it? [ Site traffic ]"
+    type_text ada
+    step "$t: ... its Username focused" "Username: [ada"
     # A new account, where sign-up is invite-only: the sign-in form's Create an account (past
     # the password, Sign in and Advanced options), the form filled in with an invite code, then
     # signed in to it at Settings, where a code was "emailed" at sign-up, as txwtf does. Send code
