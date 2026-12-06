@@ -114,8 +114,9 @@ on TX.WTF is tracked as T-items in the TX.WTF repository.
     with the most requests over the last day or week with their shares (and their regions, once
     txwtf lists them), and requests a day for 30 days in libcvc's chart, asked again every minute
     while shown. A section the site hides is left out, and a site that has turned them off or
-    refuses them says so. The way in is the nicotina menu's Stats, and `--start stats`. Next:
-    the same figures before signing in, from the sign-in form, as the web app's "Site traffic".
+    refuses them says so. The way in is the nicotina menu's Stats, and `--start stats`; before
+    signing in, the sign-in form's Site traffic (as the web app's, under its login form), asked
+    without a session, and `--start stats` with no session kept.
   - Drafted: the moderation baseline, as the owner set it (2026-11-14): txwtf's dislike score and
     each reader's threshold first, with an administrator's delete; a reports queue waits.
     Dislike on a post (and on a card's icons where they are clickable); your content filter on

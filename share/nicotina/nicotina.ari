@@ -227,6 +227,7 @@ windows:
       session: {to: session, mode: rw}
   - include: starting_window
   - include: signin_window
+  - include: stats_out_window
   - include: register_window
   - include: twofactor_window
   - include: app_window
