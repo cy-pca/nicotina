@@ -1,5 +1,6 @@
-"""tests/web_smoke.py ARIGL_WEB SHELL_ARI: nicotina as an application of libcvc's shell, in a web
-page, in headless Chromium (docs/COMPONENTS.md 3.12), as thistledown runs it beside its hub app.
+"""tests/web_smoke.py ARIGL_WEB SHELL_ARI PLAYWRIGHT: nicotina as an application of libcvc's
+shell, in a web page, in headless Chromium (docs/COMPONENTS.md 3.12), as thistledown runs it
+beside its hub app.
 
 ARIGL_WEB is arigl-web's share/arigl-web; SHELL_ARI is libcvc's components/shell.ari, the one the
 same release installs beside ari. The test stages a page as a site would: arigl-web, the shell as
@@ -14,10 +15,12 @@ shell's credentials and nothing else. tests/stub_txwtf.py serves the page and TX
   - the other application, which never signs in, asks who it is with nicotina's credential and
     is answered as ada: one sign-in for both.
 
-What the stub saw is the evidence (its request log, one JSON line a request). Run with a python
-that has playwright 1.55+ and its chromium-headless-shell (arigl-web needs JSPI: Chromium 137+).
-WEB_SMOKE_OUT names a directory for the log, a screenshot and the page's output. Exits 0 when
-every check passes.
+What the stub saw is the evidence (its request log, one JSON line a request). PLAYWRIGHT is a
+cvcpkg prefix with `playwright`, its `nodejs22` and `playwright-chromium-headless-shell`
+(`cvcpkg install playwright playwright-chromium-headless-shell`): tests/web_page.js drives the page
+on that node with that Playwright and its headless Chromium (arigl-web needs JSPI: Chromium 137+;
+1.64's is 156). The python needs nothing but its standard library. WEB_SMOKE_OUT names a directory
+for the log, a screenshot and the page's output. Exits 0 when every check passes.
 """
 
 from __future__ import annotations
@@ -75,6 +78,41 @@ def stage(page: str, arigl_web: str, shell_ari: str, origin: str) -> None:
                    "preload": ["apps.json", "peer.ari", "nicotina/shell_entry.json"] + docs}, f)
 
 
+class Page:
+    """The page in headless Chromium, through tests/web_page.js on the prefix's node."""
+
+    def __init__(self, prefix: str, stderr) -> None:
+        self.proc = subprocess.Popen([os.path.join(prefix, "bin", "node"),
+                                      os.path.join(HERE, "web_page.js"), prefix],
+                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr,
+                                     text=True)
+        self.version = self._reply()
+
+    def _reply(self):
+        line = self.proc.stdout.readline()
+        if not line:
+            raise RuntimeError(f"tests/web_page.js exited ({self.proc.wait()})")
+        r = json.loads(line)
+        if not r.get("ok"):
+            raise RuntimeError("tests/web_page.js: " + str(r.get("error")))
+        return r.get("value")
+
+    def __call__(self, op: str, **kw):
+        self.proc.stdin.write(json.dumps({"op": op, **kw}) + "\n")
+        self.proc.stdin.flush()
+        return self._reply()
+
+    def close(self) -> None:
+        try:
+            self("close")
+        except (OSError, RuntimeError, ValueError):
+            pass
+        try:
+            self.proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+
+
 def seen(log: str) -> list[dict]:
     out = []
     try:
@@ -99,11 +137,10 @@ def wait_for(log: str, pred, seconds: float) -> bool:
 
 
 def main() -> int:
-    if len(sys.argv) != 3:
+    if len(sys.argv) != 4:
         print(__doc__.strip().splitlines()[0], file=sys.stderr)
         return 2
-    arigl_web, shell_ari = sys.argv[1], sys.argv[2]
-    from playwright.sync_api import sync_playwright
+    arigl_web, shell_ari, playwright = sys.argv[1], sys.argv[2], sys.argv[3]
 
     out = os.environ.get("WEB_SMOKE_OUT") or tempfile.mkdtemp(prefix="nicotina-web-smoke.")
     os.makedirs(out, exist_ok=True)
@@ -116,7 +153,7 @@ def main() -> int:
     stub = subprocess.Popen([sys.executable, "-I", "-B", os.path.join(HERE, "stub_txwtf.py"),
                              "--port", str(port), "--web", page_dir, "--log", log],
                             stderr=open(os.path.join(out, "stub.stderr"), "w"))
-    console: list[str] = []
+    page = None
     try:
         for _ in range(100):
             try:
@@ -124,56 +161,58 @@ def main() -> int:
                 break
             except OSError:
                 time.sleep(0.1)
-        with sync_playwright() as pw:
-            browser = pw.chromium.launch(headless=True)
-            page = browser.new_page(viewport={"width": 800, "height": 600})
-            page.on("console", lambda m: console.append(m.text))
-            page.goto(f"{origin}/web/")
-            try:
-                page.wait_for_function("window.ariadneWeb && window.ariadneWeb.state !== 'loading'",
-                                       timeout=180_000)
-            except Exception:
-                pass
-            state = page.evaluate("window.ariadneWeb ? window.ariadneWeb.state : 'none'")
-            check(state == "running", f"the page runs the shell (state: {state})")
+        page = Page(playwright, open(os.path.join(out, "browser.stderr"), "w"))
+        print(f"headless Chromium {page.version}", flush=True)
+        page("goto", url=f"{origin}/web/")
+        page("wait_for_function", expr="window.ariadneWeb && window.ariadneWeb.state !== 'loading'",
+             timeout=180_000)
+        state = page("evaluate", expr="window.ariadneWeb ? window.ariadneWeb.state : 'none'")
+        check(state == "running", f"the page runs the shell (state: {state})")
 
-            check(wait_for(log, lambda r: r.get("path") == "/social/site-info", 60),
-                  "nicotina asks the page's own site, shell_entry.json's, for its page")
+        check(wait_for(log, lambda r: r.get("path") == "/social/site-info", 60),
+              "nicotina asks the page's own site, shell_entry.json's, for its page")
 
-            # The form opens with its Username field focused: keys alone, as a person types them
-            # (no coordinates: the page's scale differs by release and display).
-            time.sleep(3)  # the page's loading cover goes, and the canvas takes keys
-            page.keyboard.type("ada", delay=40)
-            page.keyboard.press("Tab")
-            page.keyboard.type(stub_txwtf.PASSWORD, delay=40)
-            # Sign in, where an 800x600 page draws it: libcvc 4.0.12's size, then 4.0.11's (a
-            # field there, harmless here). Each click waits to see the stub asked to sign in.
-            for at in SIGN_IN:
-                page.mouse.click(*at)
-                if wait_for(log, lambda r: r.get("path") == "/user/login", 5):
-                    break
-            check(wait_for(log, lambda r: r.get("path") == "/user/login" and r.get("status") == 200, 30),
-                  "signing in on nicotina's form: TX.WTF gives a token")
-            check(wait_for(log, lambda r: str(r.get("path", "")).startswith("/social/timeline/home")
-                           and r.get("user") == "ada", 30),
-                  "... nicotina loads ada's feed with it")
-            check(wait_for(log, lambda r: r.get("path") == "/user/?from=peer" and r.get("user") == "ada", 30),
-                  "the application beside it, never signed in, is ada with nicotina's credential")
-            logins = sum(1 for r in seen(log) if r.get("path") == "/user/login")
-            check(logins == 1, f"... with one sign-in (TX.WTF saw {logins})")
+        # The form opens with its Username field focused: keys alone, as a person types them
+        # (no coordinates: the page's scale differs by release and display).
+        time.sleep(3)  # the page's loading cover goes, and the canvas takes keys
+        page("type", text="ada", delay=40)
+        page("press", key="Tab")
+        page("type", text=stub_txwtf.PASSWORD, delay=40)
+        # Sign in, where an 800x600 page draws it: libcvc 4.0.12's size, then 4.0.11's (a
+        # field there, harmless here). Each click waits to see the stub asked to sign in.
+        for at in SIGN_IN:
+            page("click", x=at[0], y=at[1])
+            if wait_for(log, lambda r: r.get("path") == "/user/login", 5):
+                break
+        check(wait_for(log, lambda r: r.get("path") == "/user/login" and r.get("status") == 200, 30),
+              "signing in on nicotina's form: TX.WTF gives a token")
+        check(wait_for(log, lambda r: str(r.get("path", "")).startswith("/social/timeline/home")
+                       and r.get("user") == "ada", 30),
+              "... nicotina loads ada's feed with it")
+        check(wait_for(log, lambda r: r.get("path") == "/user/?from=peer" and r.get("user") == "ada", 30),
+              "the application beside it, never signed in, is ada with nicotina's credential")
+        logins = sum(1 for r in seen(log) if r.get("path") == "/user/login")
+        check(logins == 1, f"... with one sign-in (TX.WTF saw {logins})")
 
-            warnings = page.evaluate("window.ariadneWeb ? window.ariadneWeb.warnings : []") or []
-            other = [w for w in warnings if "optional requirement" not in str(w)]
-            check(not other, "no warning but the host's optional requirements"
-                  + ("" if not other else ": " + " | ".join(map(str, other[:3]))))
-            page.screenshot(path=os.path.join(out, "page.png"))
-            with open(os.path.join(out, "page-output.txt"), "w") as f:
-                f.write("\n".join(page.evaluate("window.ariadneWeb ? window.ariadneWeb.log : []") or []))
-            browser.close()
+        warnings = page("evaluate",
+                        expr="window.ariadneWeb ? window.ariadneWeb.warnings : []") or []
+        other = [w for w in warnings if "optional requirement" not in str(w)]
+        check(not other, "no warning but the host's optional requirements"
+              + ("" if not other else ": " + " | ".join(map(str, other[:3]))))
+        page("screenshot", path=os.path.join(out, "page.png"))
+        with open(os.path.join(out, "page-output.txt"), "w") as f:
+            f.write("\n".join(page("evaluate",
+                                   expr="window.ariadneWeb ? window.ariadneWeb.log : []") or []))
     finally:
         stub.terminate()
-        with open(os.path.join(out, "console.txt"), "w") as f:
-            f.write("\n".join(console))
+        if page:
+            try:
+                console = page("console")
+            except (OSError, RuntimeError, ValueError):
+                console = []
+            page.close()
+            with open(os.path.join(out, "console.txt"), "w") as f:
+                f.write("\n".join(console))
         shutil.rmtree(work, ignore_errors=True)
     failed = sum(1 for ok, _ in results if not ok)
     print(f"\n{len(results) - failed} passed, {failed} failed; outputs in {out}")
