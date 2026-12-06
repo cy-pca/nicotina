@@ -68,6 +68,14 @@ def main():
             missing = [a for a in allowed if a not in directives.get(name, [])]
             check(not missing, f"{name} lists the page config's {len(allowed)} --net-allow sites"
                   + (f" (missing {' '.join(missing)})" if missing else ""))
+        # ... and connect-src each one's WebSocket origin (wss:// for https://): signed in, nicotina
+        # opens its live updates there, and Firefox refuses a socket an https:// source doesn't
+        # name, leaving a blank page (2026-12-06).
+        sockets = ["wss://" + a[len("https://"):] if a.startswith("https://") else
+                   "ws://" + a[len("http://"):] for a in allowed]
+        missing = [w for w in sockets if w not in directives.get("connect-src", [])]
+        check(not missing, f"connect-src lists their {len(sockets)} WebSocket origins"
+              + (f" (missing {' '.join(missing)})" if missing else ""))
         status, headers, _ = get(f"{base}/{site}", follow=False)
         check(status in (301, 302) and headers.get("Location", "").endswith(f"/{site}/"),
               f"/{site} redirects to /{site}/")

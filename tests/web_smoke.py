@@ -15,6 +15,12 @@ shell's credentials and nothing else. tests/stub_txwtf.py serves the page and TX
   - the other application, which never signs in, asks who it is with nicotina's credential and
     is answered as ada: one sign-in for both.
 
+
+Then the cyberpcangel.com page, as nicotina-deploy.sh serves it: main.ari alone, its TX.WTF on
+another origin (the stub with --cors), with the deploy's own Content-Security-Policy. Signed in,
+nicotina's live updates connect to the site's socket, and the console shows no CSP violation (a
+socket the CSP didn't name left Firefox with a blank page, 2026-12-06).
+
 What the stub saw is the evidence (its request log, one JSON line a request). PLAYWRIGHT is a
 cvcpkg prefix with `playwright`, its `nodejs22` and `playwright-chromium-headless-shell`
 (`cvcpkg install playwright playwright-chromium-headless-shell`): tests/web_page.js drives the page
@@ -136,6 +142,71 @@ def wait_for(log: str, pred, seconds: float) -> bool:
     return False
 
 
+def wait_port(port: int) -> None:
+    for _ in range(100):
+        try:
+            socket.create_connection(("127.0.0.1", port), timeout=0.2).close()
+            return
+        except OSError:
+            time.sleep(0.1)
+
+
+def deployed(page, arigl_web: str, work: str, out: str) -> None:
+    """The cyberpcangel.com page: main.ari alone, its TX.WTF on another origin (CORS), and served
+    with the CSP deploy/cyberpcangel/nicotina-deploy.sh gives it. Signed in, nicotina's live
+    updates must reach the site's socket with no CSP violation: Firefox refused one an https://
+    source didn't name and stopped with a blank page (2026-12-06); Chromium refuses it too,
+    saying so in the console, which this checks."""
+    pa, pb = free_port(), free_port()
+    origin, site = f"http://127.0.0.1:{pa}", f"http://localhost:{pb}"
+    d = os.path.join(work, "deployed")
+    shutil.copytree(arigl_web, d)
+    shutil.copytree(os.path.join(REPO, "share", "nicotina"), d, dirs_exist_ok=True)
+    with open(os.path.join(d, "ariadne.config.json"), "w") as f:
+        json.dump({"title": "nicotina", "src": "main.ari", "src_param": False,
+                   "flags": ["--net-allow", site], "args": ["--instance", site]}, f)
+    csp = subprocess.run(["bash", os.path.join(REPO, "deploy", "cyberpcangel", "nicotina-deploy.sh"),
+                          "--print-csp", site], capture_output=True, text=True, check=True).stdout.strip()
+    log_a, log_b = os.path.join(out, "deployed-page.log"), os.path.join(out, "deployed-site.log")
+    stub = os.path.join(HERE, "stub_txwtf.py")
+    procs = [subprocess.Popen([sys.executable, "-I", "-B", stub, "--port", str(pa), "--web", d,
+                               "--web-csp", csp, "--log", log_a],
+                              stderr=open(os.path.join(out, "deployed-page.stderr"), "w")),
+             subprocess.Popen([sys.executable, "-I", "-B", stub, "--cors", "--port", str(pb),
+                               "--log", log_b],
+                              stderr=open(os.path.join(out, "deployed-site.stderr"), "w"))]
+    try:
+        wait_port(pa)
+        wait_port(pb)
+        before = len(page("console"))
+        page("goto", url=f"{origin}/web/")
+        page("wait_for_function", expr="window.ariadneWeb && window.ariadneWeb.state !== 'loading'",
+             timeout=180_000)
+        time.sleep(3)
+        page("type", text="ada", delay=40)
+        page("press", key="Tab")
+        page("type", text=stub_txwtf.PASSWORD, delay=40)
+        for at in SIGN_IN:
+            page("click", x=at[0], y=at[1])
+            if wait_for(log_b, lambda r: r.get("path") == "/user/login", 5):
+                break
+        check(wait_for(log_b, lambda r: r.get("path") == "/user/login" and r.get("status") == 200, 30),
+              "the cyberpcangel.com page, its TX.WTF on another origin: signed in")
+        check(wait_for(log_b, lambda r: r.get("path") == "/ws/events" and r.get("status") == 101
+                       and r.get("user") == "ada", 30),
+              "... its live updates connect to the site's socket, through the deploy's CSP")
+        lines = page("console")[before:]
+        refused = [l for l in lines if "Content Security Policy" in l or "Content-Security-Policy" in l
+                   or "Refused to connect" in l]
+        check(not refused, "... with no CSP violation" + ("" if not refused else ": " + refused[0][:200]))
+        state = page("evaluate", expr="window.ariadneWeb ? window.ariadneWeb.state : 'none'")
+        check(state == "running", f"... and the page still running (state: {state})")
+        page("screenshot", path=os.path.join(out, "deployed.png"))
+    finally:
+        for q in procs:
+            q.terminate()
+
+
 def main() -> int:
     if len(sys.argv) != 4:
         print(__doc__.strip().splitlines()[0], file=sys.stderr)
@@ -203,6 +274,8 @@ def main() -> int:
         with open(os.path.join(out, "page-output.txt"), "w") as f:
             f.write("\n".join(page("evaluate",
                                    expr="window.ariadneWeb ? window.ariadneWeb.log : []") or []))
+
+        deployed(page, arigl_web, work, out)
     finally:
         stub.terminate()
         if page:
