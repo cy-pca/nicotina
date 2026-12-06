@@ -239,9 +239,12 @@ functions: |
     (let ((r (nic-send "session" "POST" "/ws/ticket" nil)))
       (if (nic-ok? r)
         (let ((tk (nic-text (nic-opt (nic-json r) "ticket" ""))))
-          (let ((c (ws-open (ses-ws-url)
-                            (dict "query" (dict "channels" (str-concat "notifications.user." (nic-sget "session.me.id"))
-                                                "ticket" tk)))))
+          ;; A socket the host or the browser refuses (a page's CSP, say) may throw rather than
+          ;; fail: either way it is down, and what's new is asked every 30 s instead.
+          (let ((c (try (ws-open (ses-ws-url)
+                                 (dict "query" (dict "channels" (str-concat "notifications.user." (nic-sget "session.me.id"))
+                                                     "ticket" tk)))
+                        (catch (e) (dict "ok" nil "error" (str-concat "ws-open: " (str e)))))))
             (if (nic-opt c "ok" nil)
               (begin (state-set "session.ws" (nic-text (nic-opt c "handle" ""))) (ses-live "connecting"))
               (ses-live-later (nic-text (nic-opt c "error" ""))))))

@@ -19,7 +19,9 @@ shell's credentials and nothing else. tests/stub_txwtf.py serves the page and TX
 Then the cyberpcangel.com page, as nicotina-deploy.sh serves it: main.ari alone, its TX.WTF on
 another origin (the stub with --cors), with the deploy's own Content-Security-Policy. Signed in,
 nicotina's live updates connect to the site's socket, and the console shows no CSP violation (a
-socket the CSP didn't name left Firefox with a blank page, 2026-12-06).
+socket the CSP didn't name left Firefox with a blank page, 2026-12-06). And once more with a CSP
+that refuses the socket: nicotina stays signed in, shows the feed, and asks what's new every
+30 s instead.
 
 What the stub saw is the evidence (its request log, one JSON line a request). PLAYWRIGHT is a
 cvcpkg prefix with `playwright`, its `nodejs22` and `playwright-chromium-headless-shell`
@@ -151,7 +153,7 @@ def wait_port(port: int) -> None:
             time.sleep(0.1)
 
 
-def deployed(page, arigl_web: str, work: str, out: str) -> None:
+def deployed(page, arigl_web: str, work: str, out: str, refused: bool = False) -> None:
     """The cyberpcangel.com page: main.ari alone, its TX.WTF on another origin (CORS), and served
     with the CSP deploy/cyberpcangel/nicotina-deploy.sh gives it. Signed in, nicotina's live
     updates must reach the site's socket with no CSP violation: Firefox refused one an https://
@@ -159,7 +161,7 @@ def deployed(page, arigl_web: str, work: str, out: str) -> None:
     saying so in the console, which this checks."""
     pa, pb = free_port(), free_port()
     origin, site = f"http://127.0.0.1:{pa}", f"http://localhost:{pb}"
-    d = os.path.join(work, "deployed")
+    d = os.path.join(work, "deployed-refused" if refused else "deployed")
     shutil.copytree(arigl_web, d)
     shutil.copytree(os.path.join(REPO, "share", "nicotina"), d, dirs_exist_ok=True)
     with open(os.path.join(d, "ariadne.config.json"), "w") as f:
@@ -167,14 +169,17 @@ def deployed(page, arigl_web: str, work: str, out: str) -> None:
                    "flags": ["--net-allow", site], "args": ["--instance", site]}, f)
     csp = subprocess.run(["bash", os.path.join(REPO, "deploy", "cyberpcangel", "nicotina-deploy.sh"),
                           "--print-csp", site], capture_output=True, text=True, check=True).stdout.strip()
-    log_a, log_b = os.path.join(out, "deployed-page.log"), os.path.join(out, "deployed-site.log")
+    if refused:  # the CSP the pages had before 2026-12-06: the site's socket not named
+        csp = csp.replace(" ws://" + site[len("http://"):], "")
+    tag = "deployed-refused" if refused else "deployed"
+    log_a, log_b = os.path.join(out, tag + "-page.log"), os.path.join(out, tag + "-site.log")
     stub = os.path.join(HERE, "stub_txwtf.py")
     procs = [subprocess.Popen([sys.executable, "-I", "-B", stub, "--port", str(pa), "--web", d,
                                "--web-csp", csp, "--log", log_a],
-                              stderr=open(os.path.join(out, "deployed-page.stderr"), "w")),
+                              stderr=open(os.path.join(out, tag + "-page.stderr"), "w")),
              subprocess.Popen([sys.executable, "-I", "-B", stub, "--cors", "--port", str(pb),
                                "--log", log_b],
-                              stderr=open(os.path.join(out, "deployed-site.stderr"), "w"))]
+                              stderr=open(os.path.join(out, tag + "-site.stderr"), "w"))]
     try:
         wait_port(pa)
         wait_port(pb)
@@ -190,18 +195,32 @@ def deployed(page, arigl_web: str, work: str, out: str) -> None:
             page("click", x=at[0], y=at[1])
             if wait_for(log_b, lambda r: r.get("path") == "/user/login", 5):
                 break
-        check(wait_for(log_b, lambda r: r.get("path") == "/user/login" and r.get("status") == 200, 30),
-              "the cyberpcangel.com page, its TX.WTF on another origin: signed in")
-        check(wait_for(log_b, lambda r: r.get("path") == "/ws/events" and r.get("status") == 101
-                       and r.get("user") == "ada", 30),
-              "... its live updates connect to the site's socket, through the deploy's CSP")
-        lines = page("console")[before:]
-        refused = [l for l in lines if "Content Security Policy" in l or "Content-Security-Policy" in l
-                   or "Refused to connect" in l]
-        check(not refused, "... with no CSP violation" + ("" if not refused else ": " + refused[0][:200]))
+        if not refused:
+            check(wait_for(log_b, lambda r: r.get("path") == "/user/login" and r.get("status") == 200, 30),
+                  "the cyberpcangel.com page, its TX.WTF on another origin: signed in")
+            check(wait_for(log_b, lambda r: r.get("path") == "/ws/events" and r.get("status") == 101
+                           and r.get("user") == "ada", 30),
+                  "... its live updates connect to the site's socket, through the deploy's CSP")
+            lines = page("console")[before:]
+            violations = [l for l in lines if "Content Security Policy" in l
+                          or "Content-Security-Policy" in l or "Refused to connect" in l]
+            check(not violations, "... with no CSP violation"
+                  + ("" if not violations else ": " + violations[0][:200]))
+        else:
+            # A CSP that refuses the socket: signed in all the same, the feed, and what's new asked
+            # every 30 s instead (Chromium refuses it quietly; Firefox throws, transfix/libcvc#1750).
+            check(wait_for(log_b, lambda r: str(r.get("path", "")).startswith("/social/timeline/home")
+                           and r.get("user") == "ada", 30),
+                  "a CSP that refuses the site's socket: signed in, ada's feed all the same")
+            check(not any(r.get("path") == "/ws/events" for r in seen(log_b)),
+                  "... no socket reached the site")
+            asked = lambda: sum(1 for r in seen(log_b) if r.get("path") == "/notifications/count")
+            first = asked()
+            time.sleep(35)
+            check(asked() > first, f"... what's new asked again within 35 s ({first}, then {asked()})")
         state = page("evaluate", expr="window.ariadneWeb ? window.ariadneWeb.state : 'none'")
         check(state == "running", f"... and the page still running (state: {state})")
-        page("screenshot", path=os.path.join(out, "deployed.png"))
+        page("screenshot", path=os.path.join(out, tag + ".png"))
     finally:
         for q in procs:
             q.terminate()
@@ -276,6 +295,7 @@ def main() -> int:
                                    expr="window.ariadneWeb ? window.ariadneWeb.log : []") or []))
 
         deployed(page, arigl_web, work, out)
+        deployed(page, arigl_web, work, out, refused=True)
     finally:
         stub.terminate()
         if page:
