@@ -21,5 +21,6 @@ import:
   - dm.ari
   - mail.ari
   - admin.ari
+  - stats.ari
   - ../site.ari
 

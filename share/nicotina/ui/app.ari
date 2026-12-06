@@ -12,6 +12,7 @@
 #   dms, dm   your direct messages, and one conversation (ui/dm.ari)
 #   mail, mailmsg, mailnew
 #             the site's webmail: a mailbox's folder, one message, an email to write (ui/mail.ari)
+#   stats     the site's traffic figures, as anyone may see them (ui/stats.ari)
 #   admin     for the instance's administrators: its users, groups, invite codes, settings and
 #             system log; auser, agroup and agperm, one account, one group and its permissions
 #             (ui/admin.ari)
@@ -108,6 +109,11 @@ units:
         tooltip: Mail
         selected: (or (= (state-get "ui.screen") "mail") (= (state-get "ui.screen") "mailmsg")
                       (= (state-get "ui.screen") "mailnew"))
+      - button: "📊"
+        icon: (state-get "bar.icon.stats")
+        on: (state-set "ui.cmd" "stats")
+        tooltip: Site traffic
+        selected: (= (state-get "ui.screen") "stats")
       - button: "🛠"
         icon: (state-get "bar.icon.admin")
         on: (state-set "ui.cmd" "admin")
@@ -124,7 +130,8 @@ units:
   # In words. A terminal draws a button as its label in brackets, so the bar is 70 columns; the
   # unread count follows it as a bare number (" 2"), so the row stays within the window's 74
   # columns, its scroll bar beside them. (Forward is in the nicotina menu here: the bar has no
-  # room for it, nor for Admin, which an administrator finds on their profile and in the menu.)
+  # room for it, nor for Stats, which is in the menu, nor for Admin, which an administrator finds
+  # on their profile and in the menu.)
   # DMs comes last, so the buttons before it keep their places in the focus order.
   nav_words:
     type: group
@@ -246,6 +253,11 @@ units:
         children:
           - include: mailnew_view
       - type: group
+        id: v_stats
+        visible_when: (= (state-get "ui.screen") "stats")
+        children:
+          - include: stats_view
+      - type: group
         id: v_admin
         visible_when: (= (state-get "ui.screen") "admin")
         children:
@@ -294,6 +306,9 @@ functions: |
           (if (= view "compose") (set ok true))
           (if (= view "viewer")
             (set ok (load-viewer arg (int (if (= (nth-or parts 2) "") "0" (nth-or parts 2))))))
+          ;; the site's traffic figures (ui/stats.ari), for anyone
+          (if (= view "stats")
+            (begin (say "Loading the site's traffic...") (set ok (load-stats))))
           ;; the Admin view (admin|users ...), one account (auser|7), one group (agroup|2)
           (if (= view "admin")
             (set ok (if (admin?) (load-admin-part (if (= arg "") "users" arg)) (not-admin))))
@@ -382,7 +397,7 @@ functions: |
   ;; aren't asked for at all.
   (defun nav-keys ()
     (list "back" "forward" "home" "tags" "search" "alerts" "profile" "compose" "dms"
-          "mail" "admin" "following" "everyone" "friends"))
+          "mail" "stats" "admin" "following" "everyone" "friends"))
   (defun nav-named? ()
     (> (length (collections.filter (nav-keys)
                  (lambda (k) (!= (string.trim (sget (str-concat "ui.nav_emoji." k))) ""))))

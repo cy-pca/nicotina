@@ -1,0 +1,351 @@
+# ui/stats.ari — the Stats view: the site's traffic figures, as anyone may see them (txwtf's
+# GET /stats/public, its docs/STATISTICS.md "Public stats"; no administrator's rights). The
+# nicotina menu's Stats goes here, and --start stats.
+#
+#   stats    requests a second over the last minute, hour and day, and today's busiest minute;
+#            the live connections and the users online; the countries with the most requests
+#            over the last day or week, each with its share (and its regions, once txwtf lists
+#            them); requests a day over the last 30 days, in libcvc's chart: (a terminal draws a
+#            32-column sparkline). Asked again every minute while it shows (stats-tick), as
+#            txwtf computes the figures at most once a minute.
+#
+# A site may hide any of the four sections (its null fields): the view leaves each out and says
+# which. A site that has turned the figures off (404) or refuses them (403: its country policy's
+# CountryRefused) is said so, in the view.
+
+meta:
+  name: nicotina stats
+  min_libcvc: 4.0.9
+
+units:
+  stats_view:
+    type: group
+    children:
+      - text: ""
+        bind: stats.head
+        color: [0.6, 0.6, 0.6]
+      - text: ""
+        bind: stats.note
+        color: [0.95, 0.75, 0.3]
+        visible_when: (!= (state-get "stats.note") "")
+      # Requests a second, and who is here now: a figure a row, a name 14 columns wide.
+      - type: group
+        repeat: (state-get "stats.tiles")
+        children:
+          - type: group
+            layout: {kind: horizontal, col_widths: [112, auto]}
+            children:
+              - text: ""
+                bind: stats.tiles.{i}.name
+                color: [0.45, 0.65, 0.95]
+              - text: ""
+                bind: stats.tiles.{i}.line
+      # The countries with the most requests over the window picked: a row is the country, its
+      # requests, its share and a bar of it (cells 23, 10 and 8 columns wide, as Admin's
+      # Traffic), and Other last.
+      - type: group
+        visible_when: (= (state-get "stats.has_countries") "1")
+        children:
+          - separator
+          # Both windows are made as the reply comes; the choice only shows one.
+          - radio_row: Countries
+            bind: stats.window
+            options: [Day, Week]
+          - type: group
+            visible_when: (= (state-get "stats.window") "Day")
+            children:
+              - text: ""
+                bind: stats.day.head
+                color: [0.6, 0.6, 0.6]
+              - type: group
+                repeat: (state-get "stats.day.rows")
+                children:
+                  - type: group
+                    layout: {kind: horizontal, col_widths: [184, 80, 64, auto]}
+                    children:
+                      - text: ""
+                        bind: stats.day.rows.{i}.value
+                      - text: ""
+                        bind: stats.day.rows.{i}.count
+                      - text: ""
+                        bind: stats.day.rows.{i}.share
+                        color: [0.6, 0.6, 0.6]
+                      - text: ""
+                        bind: stats.day.rows.{i}.bar
+                        color: [0.45, 0.65, 0.95]
+              - type: group
+                visible_when: (= (state-get "stats.day.has_regions") "1")
+                children:
+                  - text: Regions
+                    color: [0.6, 0.6, 0.6]
+                  - type: group
+                    repeat: (state-get "stats.day.regions")
+                    children:
+                      - type: group
+                        layout: {kind: horizontal, col_widths: [184, 80, 64, auto]}
+                        children:
+                          - text: ""
+                            bind: stats.day.regions.{i}.value
+                          - text: ""
+                            bind: stats.day.regions.{i}.count
+                          - text: ""
+                            bind: stats.day.regions.{i}.share
+                            color: [0.6, 0.6, 0.6]
+                          - text: ""
+                            bind: stats.day.regions.{i}.bar
+                            color: [0.45, 0.65, 0.95]
+          - type: group
+            visible_when: (= (state-get "stats.window") "Week")
+            children:
+              - text: ""
+                bind: stats.week.head
+                color: [0.6, 0.6, 0.6]
+              - type: group
+                repeat: (state-get "stats.week.rows")
+                children:
+                  - type: group
+                    layout: {kind: horizontal, col_widths: [184, 80, 64, auto]}
+                    children:
+                      - text: ""
+                        bind: stats.week.rows.{i}.value
+                      - text: ""
+                        bind: stats.week.rows.{i}.count
+                      - text: ""
+                        bind: stats.week.rows.{i}.share
+                        color: [0.6, 0.6, 0.6]
+                      - text: ""
+                        bind: stats.week.rows.{i}.bar
+                        color: [0.45, 0.65, 0.95]
+              - type: group
+                visible_when: (= (state-get "stats.week.has_regions") "1")
+                children:
+                  - text: Regions
+                    color: [0.6, 0.6, 0.6]
+                  - type: group
+                    repeat: (state-get "stats.week.regions")
+                    children:
+                      - type: group
+                        layout: {kind: horizontal, col_widths: [184, 80, 64, auto]}
+                        children:
+                          - text: ""
+                            bind: stats.week.regions.{i}.value
+                          - text: ""
+                            bind: stats.week.regions.{i}.count
+                          - text: ""
+                            bind: stats.week.regions.{i}.share
+                            color: [0.6, 0.6, 0.6]
+                          - text: ""
+                            bind: stats.week.regions.{i}.bar
+                            color: [0.45, 0.65, 0.95]
+      # Requests a day, the last 30 UTC days, x counted back from the last (0).
+      - type: group
+        visible_when: (= (state-get "stats.has_daily") "1")
+        children:
+          - separator
+          - text: ""
+            bind: stats.daily_head
+            color: [0.6, 0.6, 0.6]
+          - text: ""
+            bind: stats.daily_line
+          - chart: Requests a day (thousands)
+            bind: stats.daily
+            height: 140
+
+# The Stats view's functions. dec1 and share-bar are ui/admin.ari's; posted-at is
+# ui/text.ari's.
+functions: |
+  ;; n as text with its thousands apart: 41000 -> 41,000.
+  (defun stats-count (n)
+    (begin
+      (set digits (text (int n)))
+      (set sign (if (string.starts-with digits "-") "-" ""))
+      (if (= sign "-") (set digits (string.substring digits 1 (- (string.length digits) 1))))
+      (set grouped "")
+      (while (> (string.length digits) 3)
+        (begin
+          (set grouped (str-concat "," (string.substring digits (- (string.length digits) 3) 3) grouped))
+          (set digits (string.substring digits 0 (- (string.length digits) 3)))))
+      (str-concat sign digits grouped)))
+  ;; n things, its thousands apart: 1 user, 41,000 requests.
+  (defun stats-plural (n one many) (str-concat (stats-count n) " " (if (= (int n) 1) one many)))
+  ;; A rate to two decimals at most: 12.37, 8.4, 0.86.
+  (defun stats-rate (x) (text (/ (math.round (* (float x) 100)) 100.0)))
+  (defun stats-share (x) (str-concat (dec1 (* 100 (float x))) "%"))
+  ;; An ISO 8601 time's hour and minute (txwtf's are UTC): 2026-12-06T09:41:00+00:00 -> 09:41.
+  (defun stats-hhmm (iso) (let ((s (text iso))) (if (>= (string.length s) 16) (string.substring s 11 5) s)))
+  ;; Whether a section came (a hidden one is null, which opt reads as absent).
+  (defun stats-has? (b k) (!= (type-of (opt b k nil)) "nil"))
+
+  ;; The figures, from the reply (b): the tiles, the countries over a day and a week, the 30
+  ;; days' chart, and which sections the site hides.
+  (defun stats-show (b)
+    (begin
+      (set rates (opt b "rates" nil))
+      (set live (opt b "live" nil))
+      (set tiles (list))
+      (if (stats-has? b "rates")
+        (let ((peak (opt rates "peak_minute" nil)))
+          (begin
+            (append tiles (dict "name" "Last minute"
+                                "line" (str-concat (stats-rate (opt rates "per_second_minute" 0))
+                                                   " requests a second")))
+            (append tiles (dict "name" "Last hour"
+                                "line" (str-concat (stats-rate (opt rates "per_second_hour" 0))
+                                                   " requests a second")))
+            (append tiles (dict "name" "Last day"
+                                "line" (str-concat (stats-rate (opt rates "per_second_day" 0))
+                                                   " requests a second")))
+            (append tiles (dict "name" "Today's peak"
+                                "line" (if (= (type-of peak) "nil") "none yet today"
+                                         (clip (str-concat (stats-rate (opt peak "per_second" 0))
+                                                           " a second, at " (stats-hhmm (opt peak "t" ""))
+                                                           " UTC (" (stats-count (opt peak "requests" 0))
+                                                           " requests in the minute)")
+                                               58)))))))
+      (if (stats-has? b "live")
+        (begin
+          (append tiles (dict "name" "Connections"
+                              "line" (stats-plural (opt live "connections" 0)
+                                             "live connection" "live connections")))
+          (append tiles (dict "name" "Online"
+                              "line" (let ((m (int (/ (int (opt live "online_seconds" 300)) 60))))
+                                       (str-concat (stats-plural (opt live "users_online" 0)
+                                                           "user" "users")
+                                                   " in the last "
+                                                   (if (= m 1) "minute"
+                                                     (str-concat (text m) " minutes"))))))))
+      (state-set-tree "stats.tiles" tiles)
+      (state-set "stats.has_countries" (if (stats-has? b "countries") "1" ""))
+      (stats-countries b)
+      (state-set "stats.has_daily" (if (stats-has? b "daily") "1" ""))
+      (stats-daily b)
+      ;; what the site leaves out
+      (set hidden (collections.filter (list "rates" "live" "countries" "daily")
+                    (lambda (k) (not (stats-has? b k)))))
+      (state-set "stats.note"
+        (if (= (length hidden) 0) ""
+          (clip (str-concat "This site doesn't show "
+                            (string.join
+                              (collections.map hidden
+                                (lambda (k) (if (= k "rates") "requests a second"
+                                              (if (= k "live") "who is here now"
+                                                (if (= k "countries") "the countries"
+                                                  "requests a day")))))
+                              ", ")
+                            ".")
+                (WIDE))))
+      (state-set "stats.head"
+        (clip (str-concat "Site traffic to " (posted-at (opt b "generated_at" "")) " UTC;"
+                          " asked again every minute.")
+              (WIDE)))))
+  ;; A row of the countries' (or regions') table.
+  (defun stats-row (value count share)
+    (dict "value" (clip (if (= (text value) "") "-" (text value)) 22)
+          "count" (stats-count count)
+          "share" (stats-share share)
+          "bar" (share-bar share)))
+  ;; One window's table (day or week: the countries section's, c): stats.<name>.head, .rows (the
+  ;; countries, then Other) and .regions (states, provinces: not in txwtf's reply yet; shown when
+  ;; it has them).
+  (defun stats-window-rows (c name span)
+    (let ((w (opt c name nil)) (k (str-concat "stats." name)))
+      (if (= (type-of w) "nil")
+        (state-set-tree k (dict "head" "" "rows" (list) "regions" (list) "has_regions" ""))
+        (let ((total (int (opt w "total" 0)))
+              (other (opt w "other" (dict))))
+          (begin
+            (set rows (collections.map (opt w "countries" (list))
+                        (lambda (e) (stats-row (opt e "country" "") (opt e "requests" 0)
+                                               (opt e "share" 0)))))
+            (if (> (int (opt other "requests" 0)) 0)
+              (append rows (stats-row "Other" (opt other "requests" 0) (opt other "share" 0))))
+            (set regions (collections.map (opt w "regions" (list))
+                           (lambda (e) (stats-row (opt e "region" (opt e "name" ""))
+                                                  (opt e "requests" 0) (opt e "share" 0)))))
+            (state-set-tree k
+              (dict "head" (clip (if (= total 0) (str-concat "No requests in " span ".")
+                                   (str-concat (stats-plural total "request" "requests") " in "
+                                               span ", by country ("
+                                               (text (opt c "min_clients" 10))
+                                               " or more clients):"))
+                                 (WIDE))
+                    "rows" (if (= total 0) (list) rows)
+                    "regions" (if (= total 0) (list) regions)
+                    "has_regions" (if (and (> total 0) (> (length regions) 0)) "1" ""))))))))
+  (defun stats-countries (b)
+    (let ((c (opt b "countries" nil)))
+      (begin
+        (stats-window-rows c "day" "the last day")
+        (stats-window-rows c "week" "the last week"))))
+  ;; Requests a day as a chart's one curve, in thousands (a terminal's sparkline prints its
+  ;; newest value and range, which would read 6.36e+04 whole), x the days back from the last (0);
+  ;; and a line of the figures themselves: today so far, and the busiest day.
+  (defun stats-daily (b)
+    (let ((days (opt b "daily" (list))))
+      (let ((n (length days)))
+        (begin
+          (state-set-tree "stats.daily"
+            (dict "s" (if (= n 0) (list)
+                        (list (dict "label" "thousands" "style" "c0"
+                                    "x" (string.join (collections.map (collections.range n)
+                                                       (lambda (i) (text (- (+ i 1) n))))
+                                                     ",")
+                                    "y" (string.join (collections.map days
+                                                       (lambda (d) (text (/ (math.round (/ (float (opt d "requests" 0)) 100))
+                                                                            10.0))))
+                                                     ","))))
+                  "m" (list)))
+          (set top nil)
+          (for d days
+            (if (or (= (type-of top) "nil") (> (int (opt d "requests" 0)) (int (opt top "requests" 0))))
+              (set top d)))
+          (state-set "stats.daily_head"
+            (if (= n 0) "No days to show."
+              (clip (str-concat "Requests a day, the " (text n) " days to "
+                                (text (opt (nth days (- n 1)) "date" "")) " (x: days from then).")
+                    (WIDE))))
+          (state-set "stats.daily_line"
+            (if (= n 0) ""
+              (clip (str-concat "Today so far " (stats-count (opt (nth days (- n 1)) "requests" 0))
+                                "; the busiest day " (text (opt top "date" "")) ", "
+                                (stats-plural (opt top "requests" 0) "request" "requests") ".")
+                    (WIDE))))))))
+
+  ;; GET /stats/public. It needs no session, but goes with this one: txwtf's country policy lets
+  ;; an exempt account through by its session alone. True when the view has something to show:
+  ;; the figures, or why there are none (turned off: 404; refused: 403).
+  (defun load-stats ()
+    (let ((r (get-authed "/stats/public")))
+      (if (ok? r)
+        (let ((b (reply-json r)))
+          (begin
+            (stats-show b)
+            (state-set "stats.next" (+ (time-now) 60))
+            true))
+        (if (or (= (status r) 404) (= (status r) 403))
+          (begin
+            (if (= (status r) 404) (stats-none "This site doesn't publish its traffic figures." "")
+              (stats-none "The site refused its traffic figures (HTTP 403)."
+                          (clip (text (opt (reply-json r) "detail" "")) (WIDE))))
+            true)
+          (begin
+            (if (= (status r) 0) (unreachable r)
+              (fail (if (= (status r) 429) "Asked too often: the figures again in a minute."
+                      (str-concat "Couldn't load the traffic figures (HTTP " (str (status r)) ")."))))
+            ;; the figures shown stay, and are asked for again in a minute
+            (state-set "stats.next" (+ (time-now) 60))
+            nil)))))
+  ;; No figures: the view says why (and the site's own words, if any), and asks no more until it
+  ;; is opened again (or Refresh).
+  (defun stats-none (why words)
+    (begin
+      (state-set "stats.head" why)
+      (state-set "stats.note" words)
+      (state-set-tree "stats.tiles" (list))
+      (state-set "stats.has_countries" "")
+      (state-set "stats.has_daily" "")
+      (state-set "stats.next" "")))
+  ;; Every minute while the view shows (stats-tick, quietly).
+  (defun stats-tick ()
+    (if (= (state-get "ui.screen") "stats")
+      (load-stats)))

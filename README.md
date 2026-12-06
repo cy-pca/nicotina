@@ -365,7 +365,8 @@ ARI=$NICOTINA_ARI ARIGL=$NICOTINA_ARIGL tests/run.sh
   signup`), open and invite-only; your email address on Settings, verified, and not yet (with
   Send code and Verify). The Admin view's parts, an account and a
   group, as ada, the stub's administrator, with Delete on anyone's post, and none of it for
-  anyone else.
+  anyone else. The site's traffic figures (Stats) as grace, no administrator; a site that hides
+  some of them, one that has turned them off, and one that refuses them.
 - `arigl snapshot`, as text (`--terminal`) and as a PNG.
 - `ari snapshot`, direct messages: the conversations, a plaintext one with its box, and an
   encrypted one on a host that keeps no keys (locked, saying why, with no box).
@@ -385,7 +386,7 @@ ARI=$NICOTINA_ARI ARIGL=$NICOTINA_ARIGL tests/run.sh
   the Admin view: an account disabled (its sign-in refused), enabled and made an administrator; a
   group's members and its permissions; a group made and deleted; sign-up and invite codes; the
   site's title; the log; an administrator whose rights went, refused by the instance but still
-  signed in.
+  signed in. Stats: its countries over a week, and (FTXUI) the nicotina menu's Stats.
 
 **`tests/e2ee.sh`: an encrypted conversation with TX.WTF's own web client crypto.**
 - **The two sides.** nicotina, on a host that keeps keys (libcvc 3.7.14), is one side;
@@ -497,7 +498,8 @@ The client uses only an instance's public API:
   `GET`/`PUT /social/settings/read-level`. For an administrator, the
   Admin view uses `GET /user/list`, `PUT /user/update`, `PUT /group/user/sysadmin`, `/group/...`,
   `/perms/...`, `/invite/...`, `/site/...` and `GET /logs/` (see
-  [ui/admin.ari](share/nicotina/ui/admin.ari)). The stub in `tests/` follows
+  [ui/admin.ari](share/nicotina/ui/admin.ari)). Stats, for anyone, is `GET /stats/public` (see
+  [ui/stats.ari](share/nicotina/ui/stats.ari)). The stub in `tests/` follows
   [tx.wtf's schema](https://tx.wtf/openapi.json) (txwtf 0.4.0), and the errors tx.wtf
   answers that the schema doesn't list (401 `Not authenticated` without a token);
 - from M1, the `/ws/events` WebSocket for live updates, and OIDC sign-in (instances
