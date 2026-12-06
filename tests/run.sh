@@ -799,9 +799,9 @@ for backend in ftxui tvision; do
       '  - load: name-probe-mod.ari' '    name: n' >"$work/name-probe.ari"
     if "$ARI" snapshot --width 60 --height 4 "$work/name-probe.ari" 2>/dev/null |
       grep -qF 'probe-named'; then
-      two_menus=" nicotina  $hostport  $hostport2 "
+      two_menus=" Sites  $hostport  $hostport2 "
     else
-      two_menus=" nicotina  nicotina 1  nicotina 2 "
+      two_menus=" Sites  nicotina 1  nicotina 2 "
     fi
   fi
   # Two sites at once: the store keeps a session on each, ada's on this site under "txwtf" (the
@@ -2430,7 +2430,7 @@ else
     stop
   done
 
-  # Two sites at once (FTXUI): signed in here, the nicotina menu's Sign in to another site opens
+  # Two sites at once (FTXUI): signed in here, the Sites menu's Sign in to another site opens
   # a second sign-in form, at the next site (the second stub, --sites); signed in there too, each
   # has its menu. The second's own Sign out closes its window and its menu; opened again, it
   # signs in again; Sign out of every site leaves this site's form. The Site combo moves a form
@@ -2442,7 +2442,7 @@ else
   step "$t: the sign-in form, at --instance's site" "Site: < $base >" "Username: [ada"
   form_focus; keys Tab; type_text "correct horse"; keys Tab; keys Enter
   step "$t: signed in to the first" "Signed in to $hostport." "$bar"
-  keys F10; keys Enter # the nicotina menu's first item
+  keys F10; keys Enter # the Sites menu's first item
   step "$t: Sign in to another site: a form at the next site" "Site: < $base2 >"
   form_focus; keys Tab; type_text "correct horse"; keys Tab; keys Enter
   step "$t: signed in to the second as well: a menu each" "Signed in to $hostport2." \
