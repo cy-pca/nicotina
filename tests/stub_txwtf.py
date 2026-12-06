@@ -207,6 +207,8 @@ NO_LIVE = False  # --no-live
 APPS = None  # --apps DIR: GET /apps/NAME serves DIR/NAME
 POST_HTML_FILE = None  # --post-html-file FILE: charles's post at the top of the feed, once it exists
 WEB = None  # --web DIR: GET /web/PATH serves DIR/PATH
+CORS = False  # --cors: answer pages on other origins (Access-Control-Allow-Origin, preflights)
+WEB_CSP = None  # --web-csp POLICY: the Content-Security-Policy the page is served with (--web)
 WEB_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css",
              ".wasm": "application/wasm", ".json": "application/json", ".ari": "text/plain",
              ".policy": "text/plain", ".png": "image/png", ".svg": "image/svg+xml"}
@@ -1277,6 +1279,8 @@ def make_handler(state):
                                                                "application/octet-stream"))
                 self.send_header("Content-Length", str(len(data)))
                 self.send_header("Cache-Control", "no-store")
+                if WEB_CSP:
+                    self.send_header("Content-Security-Policy", WEB_CSP)
                 self.end_headers()
                 self.wfile.write(data)
                 return 200, None
@@ -2101,6 +2105,24 @@ def make_handler(state):
                 }
             )
 
+        def end_headers(self):
+            # --cors: a page on another origin may call it, as tx.wtf answers cyberpcangel.com's
+            if CORS and self.headers.get("Origin"):
+                self.send_header("Access-Control-Allow-Origin", self.headers["Origin"])
+                self.send_header("Vary", "Origin")
+            super().end_headers()
+
+        def do_OPTIONS(self):
+            # a CORS preflight: any method, the headers nicotina's requests carry
+            self.send_response(204 if CORS else 405)
+            if CORS:
+                self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+                self.send_header("Access-Control-Allow-Headers",
+                                 self.headers.get("Access-Control-Request-Headers", "*"))
+                self.send_header("Access-Control-Max-Age", "600")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
         def do_GET(self):
             self.run("GET")
 
@@ -2143,6 +2165,10 @@ def main():
                     help="no /ws/ticket (404), as a txwtf without live updates for clients")
     ap.add_argument("--apps", metavar="DIR",
                     help="serve DIR's files at GET /apps/NAME (an .aria as an application's pack)")
+    ap.add_argument("--web-csp", metavar="POLICY",
+                    help="serve --web's files with this Content-Security-Policy, as a site does")
+    ap.add_argument("--cors", action="store_true",
+                    help="answer a page on another origin: CORS headers and preflights")
     ap.add_argument("--web", metavar="DIR",
                     help="serve DIR's tree at GET /web/PATH (a browser page at the site's origin)")
     ap.add_argument("--post-html-file", metavar="FILE",
@@ -2150,10 +2176,12 @@ def main():
                     "text FILE's HTML")
     args = ap.parse_args()
 
-    global LIVE, ADMIN, MAIL, NO_LIVE, APPS, POST_HTML_FILE, WEB
+    global LIVE, ADMIN, MAIL, NO_LIVE, APPS, POST_HTML_FILE, WEB, CORS, WEB_CSP
     NO_LIVE = args.no_live
     APPS = os.path.abspath(args.apps) if args.apps else None
     WEB = os.path.realpath(args.web) if args.web else None
+    CORS = args.cors
+    WEB_CSP = args.web_csp
     POST_HTML_FILE = os.path.abspath(args.post_html_file) if args.post_html_file else None
     state = State(args.log)
     LIVE = state

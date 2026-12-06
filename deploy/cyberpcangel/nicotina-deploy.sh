@@ -23,7 +23,8 @@ set -euo pipefail
 umask 022
 
 # cyberpcangel-deploy.yml looks for this line, to see that the installed script is the record.
-echo "nicotina-deploy.sh sha256: $(sha256sum "$0" | cut -d' ' -f1)"
+# (--print-csp, below, prints the CSP alone.)
+[[ "${1:-}" == --print-csp ]] || echo "nicotina-deploy.sh sha256: $(sha256sum "$0" | cut -d' ' -f1)"
 
 SITES=(nicotina nicotina-term)
 # Sites a payload may have: stage.sh makes nicotina-pixels only from an arigl-web whose terminal
@@ -53,6 +54,29 @@ INSTANCES=(
   https://dev2.tx.wtf
 )
 CONNECT="${INSTANCES[*]}"
+
+# The pages' Content-Security-Policy. connect-src names each instance's WebSocket origin too
+# (wss:// for https://): nicotina's live updates open /ws/events there once signed in, and an
+# https:// source doesn't cover wss:// in every browser. Firefox refuses the socket, and arigl-web
+# stops with a blank page (2026-12-06). media-src is the players' (below, the Apache config).
+CSP_FOR() { # CSP_FOR ORIGIN...: the policy for pages that reach these instances
+  local sockets=() o
+  for o in "$@"; do
+    case "$o" in https://*) sockets+=("wss://${o#https://}") ;; http://*) sockets+=("ws://${o#http://}") ;; esac
+  done
+  echo "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; \
+connect-src 'self' $* ${sockets[*]}; img-src 'self' data: blob:; media-src 'self' blob: $*; \
+font-src 'self' data:; object-src 'none'; \
+base-uri 'self'; form-action 'none'; frame-ancestors 'self'"
+}
+CSP=$(CSP_FOR "${INSTANCES[@]}")
+# --print-csp [ORIGIN...]: print the CSP (for these instances instead of INSTANCES) and do nothing
+# else. tests/web_smoke.py serves its page with it.
+if [[ "${1:-}" == --print-csp ]]; then
+  shift
+  if [[ $# -gt 0 ]]; then CSP_FOR "$@"; else echo "$CSP"; fi
+  exit 0
+fi
 MAX_BYTES=$((512 * 1024 * 1024))
 # Overridable only so the script can be tested off the box; the forced command sets neither.
 APACHE=${NICOTINA_APACHE_ETC:-/etc/apache2}
@@ -94,10 +118,6 @@ echo "### apache config"
 for m in headers deflate; do
   apache2ctl -M 2>/dev/null | grep -q "${m}_module" || a2enmod -q "$m"
 done
-CSP="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; \
-connect-src 'self' $CONNECT; img-src 'self' data: blob:; media-src 'self' blob: $CONNECT; \
-font-src 'self' data:; object-src 'none'; \
-base-uri 'self'; form-action 'none'; frame-ancestors 'self'"
 CONF="$APACHE/conf-available/nicotina.conf"
 NEW=$(mktemp)
 {

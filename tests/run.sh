@@ -149,6 +149,19 @@ then
 else
   fail "fleet.policy [$policy_sites], the web --net-allow [$web_sites] and CSP [$csp_sites] differ"
 fi
+# ... and the CSP's connect-src lets each one's live updates through: its wss:// origin too
+# (an https:// source doesn't cover wss:// in Firefox, which then blanked the page at sign-in).
+csp_connect=$(bash "$root/deploy/cyberpcangel/nicotina-deploy.sh" --print-csp | tr ';' '\n' |
+  sed -n 's/^ *connect-src //p')
+no_socket=""
+for s in $policy_sites; do
+  case " $csp_connect " in *" wss://$s "*) ;; *) no_socket="$no_socket wss://$s" ;; esac
+done
+if [ -n "$policy_sites" ] && [ -z "$no_socket" ]; then
+  pass "the web pages' CSP lets each site's live updates (wss://) through"
+else
+  fail "the web pages' CSP connect-src lacks:$no_socket"
+fi
 # The web payload: stage.sh, with a stand-in arigl-web, makes one that nicotina-deploy.sh's checks
 # accept (it then stops at the docroot, which only the box has). A document file a page doesn't
 # serve, like fleet.policy, would fail the deploy on the box.

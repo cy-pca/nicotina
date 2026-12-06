@@ -120,7 +120,12 @@ verify.py          every staged file served byte for byte, the CSP, the redirect
 - **Apache** (`nicotina.conf`, scoped to the sites' directories): `application/wasm`, deflate, no
   directory listings, no rewrites into WordPress, `DirectoryIndex ari.html` for the terminal sites,
   `Cache-Control: no-cache` (a redeploy shows on the next load), and
-  `Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://tx.wtf ... https://dev2.tx.wtf; img-src 'self' data: blob:; media-src 'self' blob: https://tx.wtf ... https://dev2.tx.wtf; ...; frame-ancestors 'self'`, where `...` is the fleet's other sites (`INSTANCES`).
+  `Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://tx.wtf ... https://dev2.tx.wtf wss://tx.wtf ... wss://dev2.tx.wtf; img-src 'self' data: blob:; media-src 'self' blob: https://tx.wtf ... https://dev2.tx.wtf; ...; frame-ancestors 'self'`, where `...` is the fleet's other sites (`INSTANCES`).
+  `connect-src` names each site's WebSocket origin (`wss://`) too: signed in, nicotina opens its
+  live updates there (`/ws/events`), and an `https://` source doesn't cover `wss://` in every
+  browser. Without them Firefox refused the socket and arigl-web stopped with a blank page right
+  after sign-in (2026-12-06). `nicotina-deploy.sh --print-csp [ORIGIN...]` prints the policy, and
+  tests/web_smoke.py serves its cyberpcangel-style page with it.
   `'unsafe-inline'` styles are for xterm.js's DOM renderer, which it falls back to without WebGL2.
   `media-src` is for the `video:` and `audio:` players, which are the browser's own `<video>` and
   `<audio>`: without it they fall back to `default-src 'self'`, and Chrome refuses every
