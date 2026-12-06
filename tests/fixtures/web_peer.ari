@@ -1,0 +1,46 @@
+# tests/fixtures/web_peer.ari — the application beside nicotina in tests/web_smoke.py's shell, as
+# the sublevels hub app is beside it on thistledown (docs/COMPONENTS.md 3.12): another catalog
+# application, so the same principal and the same credentials, and none of nicotina's state. It
+# never signs in. Each frame it checks, on the host alone, whether nicotina's credential for the
+# page's site is there (net-auth-has?); the first time it is, it asks TX.WTF who that is, once, as
+# GET /user/?from=peer, which the stub logs with the account it was signed in as.
+
+meta:
+  name: Peer
+  min_libcvc: 4.0.9
+
+requires: [net, net.auth, json-parse]
+
+# The site, as the page staged it for nicotina.
+data:
+  entry: {uri: nicotina/shell_entry.json, as: json}
+
+functions: |
+  ;; nicotina's name for a site's credential (site.ari's site-cred-name): txwtf. and the host, each
+  ;; character a name can't hold made -.
+  (defun peer-site () (state-get "data.entry.json.instance"))
+  (defun peer-cred ()
+    (begin
+      (set h (string.replace (string.replace (peer-site) "https://" "") "http://" ""))
+      (for c (list ":" "/" "[" "]" "@") (set h (string.replace h c "-")))
+      (string.join (list "txwtf." h) "")))
+
+init: |
+  (state-set "peer.said" "waiting for a sign-in")
+  (state-set "peer.asked" "")
+
+on_tick: |
+  (if (and (= (state-get "peer.asked") "") (is-string (peer-site))
+           (net-auth-has? (peer-cred) (peer-site)))
+    (begin
+      (state-set "peer.asked" "1")
+      (let ((r (http-get (string.join (list (peer-site) "/user/?from=peer") "")
+                         (dict "auth" (peer-cred) "headers" (dict "Accept" "application/json")))))
+        (state-set "peer.said"
+          (string.join (list "asked: " (str (get-attr r "status"))) "")))))
+
+windows:
+  - window: Peer
+    children:
+      - text: ""
+        bind: peer.said

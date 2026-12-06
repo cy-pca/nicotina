@@ -7,6 +7,8 @@
 |---|---|
 | `unit` | `tests/run.sh`: the client against the stub instance (`tests/stub_txwtf.py`) |
 | `integration` | `tests/local.sh`: the client against a real txwtf server on a fresh SQLite database. `cy-pca/txwtf-cp312` is installed from cvcpkg.org |
+| `packages` | the recipes built, packed and installed (`ci/check-packages.sh`) |
+| `web` | `tests/web_smoke.py`: nicotina as an application of libcvc's shell in a web page (arigl-web), in headless Chromium, the page and the stub on one origin |
 
 Both run the `ari` and `arigl` packages from cvcpkg.org (`ci/install-hosts.sh`), as a person
 installs them. nicotina targets the stock, packaged hosts, so CI never builds libcvc: a feature
@@ -23,6 +25,10 @@ from apt:
 - the hosts and their libraries;
 - txwtf;
 - tmux, Xvfb and Mesa.
+
+The one exception is the `web` job's browser. Playwright 1.55 comes from PyPI, and its headless
+Chromium (137+, which arigl-web's JSPI needs) from Playwright's own download host. Nothing comes
+from apt: the runner already has Chromium's libraries.
 
 **The integration job needs no secret.** cy-pca/txwtf is public and publishes `txwtf-cp312` to
 cvcpkg.org's public `cy-pca` organization on every v* tag, so the job installs it anonymously and

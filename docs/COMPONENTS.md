@@ -629,7 +629,9 @@ cy-pca/sublevels#122 and #123). Neither app mounts the other.
   `src` is libcvc's `shell.ari` staged as a file, with `args: ["--catalog", "apps.json", "--open",
   "nicotina,..."]`, and `preload` naming the catalog and every document its applications use. In
   that page nicotina runs as it does natively: its window, its site's menu in the shell's bar, its
-  tray icons in the shell's tray, and no warnings (S0, 2026-12-02).
+  tray icons in the shell's tray, and no warnings (S0, 2026-12-02). `tests/web_smoke.py` checks
+  it in headless Chromium: such a page at the stub's origin, a sign-in on nicotina's form, nicotina's
+  feed, and a second application answered as the same account (CI's `web` job).
 
 ## 4. What a host gets, and what it doesn't
 
