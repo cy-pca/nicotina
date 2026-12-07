@@ -180,6 +180,28 @@ def summary(phase: dict, fetched: list[dict], sizes: dict) -> dict:
     }
 
 
+# The sign-in form's Username and Password fields and its Sign in button, in an 800x600 page or a
+# larger one (the window keeps its place): libcvc 4.0.12.
+USERNAME_AT, PASSWORD_AT, SIGN_IN_AT = (150, 186), (150, 212), (56, 238)
+
+
+def sign_in(page, log: str, tries: int = 3) -> bool:
+    """ada signs in: each field clicked, emptied and typed, then Sign in. A keystroke a slow runner
+    drops (a password typed right after Tab arrived empty, 2026-12-07) is a 400: type it again."""
+    for _ in range(tries):
+        for at, text in ((USERNAME_AT, "ada"), (PASSWORD_AT, stub_txwtf.PASSWORD)):
+            page("click", x=at[0], y=at[1])
+            time.sleep(0.3)
+            page("press", key="Control+A")
+            page("press", key="Backspace")
+            page("type", text=text, delay=80)
+            time.sleep(0.3)
+        page("click", x=SIGN_IN_AT[0], y=SIGN_IN_AT[1])
+        if wait_for(log, lambda r: r.get("path") == "/user/login" and r.get("status") == 200, 10):
+            return True
+    return False
+
+
 def settle(log: str, quiet: float, longest: float) -> None:
     """Wait until no picture has been asked for for `quiet` seconds (at most `longest`)."""
     end = time.time() + longest
@@ -266,13 +288,9 @@ def main() -> int:
         page("wait_for_function", expr="window.ariadneWeb && window.ariadneWeb.state !== 'loading'",
              timeout=180_000)
         time.sleep(3)
-        page("type", text="ada", delay=40)
-        page("press", key="Tab")
-        page("type", text=stub_txwtf.PASSWORD, delay=40)
-        for at in [(56, 238), (42, 186)]:
-            page("click", x=at[0], y=at[1])
-            if wait_for(log, lambda r: r.get("path") == "/user/login", 5):
-                break
+        if not sign_in(page, log):
+            print("FAIL  signing in (the stub never answered 200 to /user/login)", flush=True)
+            return 1
         if not wait_for(log, lambda r: str(r.get("path", "")).startswith("/social/timeline/home"), 30):
             print("FAIL  the feed never loaded", flush=True)
             return 1
