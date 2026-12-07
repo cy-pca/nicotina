@@ -25,6 +25,8 @@ units:
             bind: "{p}.g0_url"
             size: "100%"
             max_height: 500
+            max_aspect: 3     # a long screenshot or a thin banner shows its middle in a 1:3 box
+            fit: cover
             on_click: (if (has? "ui.group_click") (begin (state-set "view.post" (state-get "{pid}")) (state-set "view.i" (state-get "{p}.g0_vi")) (state-set "ui.cmd" "view")))
             visible_when: (= (state-get "{p}.g0_kind") "image")
           - video: video

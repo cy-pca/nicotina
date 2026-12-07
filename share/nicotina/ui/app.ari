@@ -191,16 +191,19 @@ units:
       - separator
       - type: group
         id: v_feed
+        max_width: 680      # a readable column in a maximized window (libcvc group.max_width)
         visible_when: (= (state-get "ui.screen") "feed")
         children:
           - include: feed_view
       - type: group
         id: v_post
+        max_width: 680      # a readable column in a maximized window (libcvc group.max_width)
         visible_when: (= (state-get "ui.screen") "post")
         children:
           - include: post_view
       - type: group
         id: v_profile
+        max_width: 680      # a readable column in a maximized window (libcvc group.max_width)
         visible_when: (= (state-get "ui.screen") "profile")
         children:
           - include: profile_view
