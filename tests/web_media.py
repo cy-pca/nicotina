@@ -314,7 +314,7 @@ def main() -> int:
         if a.maximize_at:
             time.sleep(1)
             mx, my = (int(v) for v in a.maximize_at.split(","))
-            page("click", x=mx, y=my)
+            page("click", x=mx, y=my, delay=700)  # held: a loaded runner's frame can miss a tap
         settle(log, 6, 120)
         phase("feed")
         page("screenshot", path=os.path.join(out, "1-feed.png"))
