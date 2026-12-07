@@ -114,18 +114,25 @@ def png_bytes(width: int, height: int, k: int) -> bytes:
             + chunk(b"IDAT", zlib.compress(b"".join(rows), 1)) + chunk(b"IEND", b""))
 
 
-def make_pictures(folder: str, previews: bool, width: int, height: int) -> int:
-    """DIR/feed.json and its pictures (and their previews); returns the pictures' bytes."""
+def make_pictures(folder: str, previews: bool, width: int, height: int, odd: bool = False) -> int:
+    """DIR/feed.json and its pictures (and their previews); returns the pictures' bytes. `odd`:
+    the first post's picture a long screenshot (1:10) and the sixth's a banner (20:1)."""
     try:
         from PIL import Image, ImageFilter  # noqa: F401
         pil = True
     except ImportError:
         pil = False
     posts, total, n = [], 0, 0
+    size = (width, height)
     for i, c in enumerate(COUNTS):
         names = []
         for _ in range(c):
             stem = f"p{n:02d}"
+            width, height = size
+            if odd and i == 0:
+                width, height = size[0] // 4, size[0] * 10 // 4
+            elif odd and i == 5:
+                width, height = size[0], size[0] // 20
             if pil:
                 from PIL import Image
                 noise = Image.effect_noise((width, height), 48).convert("RGB")
@@ -144,7 +151,8 @@ def make_pictures(folder: str, previews: bool, width: int, height: int) -> int:
                     f.write(png_bytes(width, height, n))
                 if previews:  # no JPEG writer in the standard library: a small PNG
                     with open(os.path.join(folder, stem + ".preview.png"), "wb") as f:
-                        f.write(png_bytes(800, 800 * height // width, n))
+                        k = 800 / max(width, height)  # txwtf's 800 px box, its shape kept
+                        f.write(png_bytes(max(1, round(width * k)), max(1, round(height * k)), n))
             total += os.path.getsize(os.path.join(folder, name))
             names.append(name)
             n += 1
@@ -228,6 +236,8 @@ def main() -> int:
     ap.add_argument("--back-at", default="", help="where Back is, X,Y")
     ap.add_argument("--out", default=os.environ.get("WEB_MEDIA_OUT", ""))
     ap.add_argument("--check", action="store_true", help="the regression test's checks")
+    ap.add_argument("--odd-shapes", action="store_true",
+                    help="the first post's picture a long screenshot (1:10), the sixth's a banner (20:1)")
     ap.add_argument("--profile", action="store_true",
                     help="Chromium's CPU profile of each phase (OUT/PHASE.cpuprofile), its top functions")
     a = ap.parse_args()
@@ -237,7 +247,7 @@ def main() -> int:
     w, h = (int(v) for v in a.size.split("x"))
     pics = os.path.join(work, "pictures")
     os.makedirs(pics)
-    total = make_pictures(pics, a.previews, w, h)
+    total = make_pictures(pics, a.previews, w, h, a.odd_shapes)
     sizes = {n: os.path.getsize(os.path.join(pics, n)) for n in os.listdir(pics)}
     print(f"{sum(COUNTS)} pictures, {w}x{h}, {total / 2**20:.1f} MB"
           + (" (with previews)" if a.previews else ""), flush=True)
