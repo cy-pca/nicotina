@@ -870,6 +870,13 @@ functions: |
         (str-concat "[" (kind (text (opt a "mime_type" ""))) "] " (text (opt a "filename" ""))
                     " · " (human-size (opt a "file_size" 0))
                     (if (= alt "") "" (str-concat " · " alt))))))
+  ;; The picture a grid or a card draws for an attachment: txwtf's preview (800 px, made for a
+  ;; picture over 1 MB, for feeds) where it has one, else the file. The viewer shows the file.
+  ;; A feed of phone photos decoded each in full, and redid it after every look at one in the
+  ;; viewer (2026-12-06).
+  (defun tile-src (m)
+    (let ((p (opt m "preview_url" nil)))
+      (if (and (= (type-of p) "string") (!= p "")) p (opt m "url" nil))))
   ;; A post's pictures and videos, in order, each with its place among what the viewer shows
   ;; (every attachment with a URL but a file): the tiles of its grid.
   (defun tiles-of (media)
@@ -880,7 +887,7 @@ functions: |
             (begin
               (if (or (= (kind (text (opt m "mime_type" ""))) "image")
                       (= (kind (text (opt m "mime_type" ""))) "video"))
-                (set tiles (append tiles (dict "url" (picture-url (opt m "url" nil))
+                (set tiles (append tiles (dict "url" (picture-url (tile-src m))
                                                "kind" (kind (text (opt m "mime_type" "")))
                                                "vi" (text vn)))))
               (set vn (+ vn 1)))))

@@ -439,7 +439,7 @@ functions: |
         (set pic (let ((pics (collections.filter media
                                (lambda (m) (and (= (kind (text (opt m "mime_type" ""))) "image")
                                                 (!= (opt m "url" "") ""))))))
-                   (if (= (length pics) 0) "" (picture-url (opt (nth pics 0) "url" nil)))))
+                   (if (= (length pics) 0) "" (picture-url (tile-src (nth pics 0))))))
         (set vid (first-of media "video"))
         (set au (first-of media "audio"))
         (set only (only-visual media))
