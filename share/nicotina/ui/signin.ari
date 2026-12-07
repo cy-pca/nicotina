@@ -120,13 +120,27 @@ units:
           - button: Create an account
             on: (state-set "ui.cmd" "signup")
             enabled_when: (!= (state-get "ui.busy") "1")
+      # The site's traffic figures, before signing in (ui/stats.ari's stats_out_window), as the
+      # web app's "Site traffic" under its login form. Where nicotina's controller runs (its
+      # state has stats.out); the sign-in component (components/signin.ari) has no Stats view.
+      - type: group
+        layout: {kind: horizontal}
+        visible_when: (state-exists "stats.out")
+        children:
+          - text: "How busy is it? "
+            color: [0.6, 0.6, 0.6]
+          - button: Site traffic
+            on: (state-set "ui.cmd" "stats-out")
+            enabled_when: (!= (state-get "ui.busy") "1")
 
   signin_window:
     window: Sign in to TX.WTF
     bind: app.signin_title
     id: signin
     pos: [16, 32]
-    visible_when: (= (state-get "ui.screen") "signin")
+    # Not while the site's traffic stands in for it (ui/stats.ari's stats_out_window): Back opens
+    # it again, its Username focused.
+    visible_when: (and (= (state-get "ui.screen") "signin") (!= (state-get "stats.out") "1"))
     children:
       - include: signin_form
 
@@ -318,6 +332,7 @@ functions: |
                                   "v_verify" "" "email_line" "" "email_code" "" "email_note" ""))
       (state-set "reg.password" "")
       (state-set "reg.password2" "")
+      (state-set "stats.out" "") ;; the sign-in form itself, not the site's traffic over it
       (state-set-tree "tab" (dict "rows" (list) "items" (list) "offset" 0 "more" "" "page" ""))
       (state-set-tree "prof" (dict "self" "" "following" "" "bg_pic_shown" ""))
       (state-set-tree "alerts" (dict "rows" (list) "head" "" "badge" "" "badge_n" ""))
@@ -444,11 +459,16 @@ functions: |
   ;; it, if any.
   (defun resume () (begin (ses-resume) (site-titles) (session-after (session-did) "resume")))
   ;; No session to resume (or it didn't come back): the form, or for --start signup a new
-  ;; account's form.
+  ;; account's form; for --start stats the site's traffic in the form's place (stats-out, which
+  ;; nicotina's controller runs: ui/stats.ari), and Stats again once signed in.
   (defun resume-form ()
     (if (and (= (state-get "ui.start") "signup") (!= (state-get "ui.screen") "signin"))
       (begin (state-set "ui.start" "feed") (signup-form))
-      (state-set "ui.screen" (if (= (state-get "ui.screen") "boot") "signin" (state-get "ui.screen")))))
+      (let ((first (= (state-get "ui.screen") "boot")))
+        (begin
+          (state-set "ui.screen" (if first "signin" (state-get "ui.screen")))
+          (if (and first (= (state-get "ui.start") "stats") (state-exists "stats.out"))
+            (state-set "ui.cmd" "stats-out"))))))
   (defun signin-screen? ()
     (let ((s (state-get "ui.screen")))
       (or (= s "boot") (= s "signin") (= s "2fa") (= s "register"))))
