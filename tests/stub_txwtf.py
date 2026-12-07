@@ -176,6 +176,13 @@ write once it knows the stub's port).
 
 For a browser page at the site's own origin, as thistledown serves its web client beside TX.WTF:
 --web DIR serves DIR's tree at GET /web/PATH (a page, its scripts, its wasm, its documents).
+
+For a feed heavy with pictures (tests/web_media.py): --media-feed DIR puts the posts DIR/feed.json
+lists at the top of the home feed, [{"author": ..., "content": ..., "pictures": [NAME, ...]}],
+each picture an attachment at /uploads/feed/NAME served from DIR as txwtf's /uploads mount
+serves a file (Starlette's StaticFiles: an ETag and a Last-Modified, no Cache-Control). Where
+DIR has NAME's preview (STEM.preview.jpg or .png), the attachment's preview_url names it, as txwtf
+gives one for a picture over 1 MB.
 """
 
 import argparse
@@ -209,6 +216,7 @@ POST_HTML_FILE = None  # --post-html-file FILE: charles's post at the top of the
 WEB = None  # --web DIR: GET /web/PATH serves DIR/PATH
 CORS = False  # --cors: answer pages on other origins (Access-Control-Allow-Origin, preflights)
 WEB_CSP = None  # --web-csp POLICY: the Content-Security-Policy the page is served with (--web)
+MEDIA_FEED = None  # --media-feed DIR: DIR/feed.json's posts at the top of the home feed
 WEB_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css",
              ".wasm": "application/wasm", ".json": "application/json", ".ari": "text/plain",
              ".policy": "text/plain", ".png": "image/png", ".svg": "image/svg+xml"}
@@ -718,6 +726,32 @@ def public_stats():
              "requests": 52000 + 1500 * ((29 - i) % 5) + 400 * i}
             for i in range(30)]
     return body
+
+
+def media_feed_posts(folder):
+    """--media-feed: DIR/feed.json's posts, newest first, above the home feed's (ids from 2000)."""
+    with open(os.path.join(folder, "feed.json")) as f:
+        listed = json.load(f)
+    out = []
+    for k, p in enumerate(listed):
+        atts = []
+        for j, name in enumerate(p.get("pictures", [])):
+            stem = name.rsplit(".", 1)[0]
+            preview = next((stem + ".preview" + ext for ext in (".jpg", ".png")
+                            if os.path.exists(os.path.join(folder, stem + ".preview" + ext))),
+                           stem + ".preview.jpg")
+            atts.append({"id": 20000 + 10 * k + j, "filename": name,
+                         "mime_type": "image/png" if name.endswith(".png") else "image/jpeg",
+                         "file_size": os.path.getsize(os.path.join(folder, name)),
+                         "url": "/uploads/feed/" + name,
+                         "preview_url": "/uploads/feed/" + preview
+                         if os.path.exists(os.path.join(folder, preview)) else None,
+                         "display_order": j, "alt_text": None, "description": None,
+                         "deleted": False})
+        out.append(post(p.get("author", "charles"), 2000 + len(listed) - k,
+                        "2026-11-%02dT12:00:00" % (28 - k % 27), p.get("content", ""), None,
+                        (0, 0, 0, 0), atts))
+    return out
 
 
 def all_posts():
@@ -1240,6 +1274,36 @@ def make_handler(state):
             self.wfile.write(data)
             return status
 
+        def media_file(self, name):
+            """--media-feed's pictures, as Starlette's StaticFiles answers: an ETag and a
+            Last-Modified, a 304 to a request that has them, and no Cache-Control."""
+            fpath = os.path.join(MEDIA_FEED, os.path.basename(unquote(name)))
+            try:
+                st = os.stat(fpath)
+            except OSError:
+                return self.reply(404, {"detail": "Not Found"})
+            etag = '"%x-%x"' % (int(st.st_mtime), st.st_size)
+            modified = datetime.datetime.fromtimestamp(st.st_mtime, datetime.timezone.utc).strftime(
+                "%a, %d %b %Y %H:%M:%S GMT")
+            if self.headers.get("If-None-Match") == etag:
+                self.send_response(304)
+                self.send_header("ETag", etag)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return 304
+            with open(fpath, "rb") as f:
+                data = f.read()
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png" if name.endswith(".png") else "image/jpeg")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("ETag", etag)
+            self.send_header("Last-Modified", modified)
+            self.send_header("Content-Disposition", "attachment")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(data)
+            return 200
+
         def handle_one(self, method):
             with state.lock:
                 post_from_file()
@@ -1347,6 +1411,8 @@ def make_handler(state):
                 if value is None:
                     return self.reply(404, {"detail": "Not Found"}), None
                 return self.reply(200, value), None
+            if method == "GET" and MEDIA_FEED and path.startswith("/uploads/feed/"):
+                return self.media_file(path[len("/uploads/feed/"):]), None
             if method == "GET" and (path.startswith("/uploads/") or path.startswith("/static/")):
                 # no auth, as txwtf serves them
                 with state.lock:
@@ -2171,17 +2237,22 @@ def main():
                     help="answer a page on another origin: CORS headers and preflights")
     ap.add_argument("--web", metavar="DIR",
                     help="serve DIR's tree at GET /web/PATH (a browser page at the site's origin)")
+    ap.add_argument("--media-feed", metavar="DIR",
+                    help="DIR/feed.json's posts, with DIR's pictures, at the top of the home feed")
     ap.add_argument("--post-html-file", metavar="FILE",
                     help="once FILE exists, a post of charles's at the top of the home feed, its "
                     "text FILE's HTML")
     args = ap.parse_args()
 
-    global LIVE, ADMIN, MAIL, NO_LIVE, APPS, POST_HTML_FILE, WEB, CORS, WEB_CSP
+    global LIVE, ADMIN, MAIL, NO_LIVE, APPS, POST_HTML_FILE, WEB, CORS, WEB_CSP, MEDIA_FEED
     NO_LIVE = args.no_live
     APPS = os.path.abspath(args.apps) if args.apps else None
     WEB = os.path.realpath(args.web) if args.web else None
     CORS = args.cors
     WEB_CSP = args.web_csp
+    if args.media_feed:
+        MEDIA_FEED = os.path.abspath(args.media_feed)
+        FEED[:0] = media_feed_posts(MEDIA_FEED)
     POST_HTML_FILE = os.path.abspath(args.post_html_file) if args.post_html_file else None
     state = State(args.log)
     LIVE = state
