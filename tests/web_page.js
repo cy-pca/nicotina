@@ -12,7 +12,8 @@
 // a line on stdout, {"ok": true, "value": ...} or {"ok": false, "error": ...}:
 //
 //   goto url | wait_for_function expr timeout (value: whether it came true) | evaluate expr
-//   type text delay | press key | click x y | screenshot path | console (the page's lines so far)
+//   type text delay | press key | click x y [delay: ms held] | screenshot path | console (the page's
+//   lines so far)
 //   init_script script (run in the page before its own scripts, from the next goto on)
 //   wheel x y dy (the mouse wheel over x, y) | profile_start | profile_stop path (Chromium's
 //   CPU profile so far, written to path; the value: the functions taking the most time) | close
@@ -44,7 +45,7 @@ async function main() {
     evaluate: (r) => page.evaluate(r.expr),
     type: (r) => page.keyboard.type(r.text, { delay: r.delay || 0 }),
     press: (r) => page.keyboard.press(r.key),
-    click: (r) => page.mouse.click(r.x, r.y),
+    click: (r) => page.mouse.click(r.x, r.y, { delay: r.delay || 0 }),
     init_script: (r) => page.addInitScript(r.script).then(() => null),
     wheel: (r) => page.mouse.move(r.x, r.y).then(() => page.mouse.wheel(0, r.dy)),
     screenshot: (r) => page.screenshot({ path: r.path }).then(() => null),

@@ -16,18 +16,21 @@ units:
     args: {p: post, pid: post.pid}
     type: group
     children:
-      # One: the whole picture or video, as wide as the post at its own shape.
+      # One: the whole picture or video, as wide as the post at its own shape, no taller than
+      # 500 px (txwtf's web app's limit): a long screenshot is drawn narrower, not down the feed.
       - type: group
         visible_when: (= (state-get "{p}.gn") "1")
         children:
           - image: ""
             bind: "{p}.g0_url"
             size: "100%"
+            max_height: 500
             on_click: (if (has? "ui.group_click") (begin (state-set "view.post" (state-get "{pid}")) (state-set "view.i" (state-get "{p}.g0_vi")) (state-set "ui.cmd" "view")))
             visible_when: (= (state-get "{p}.g0_kind") "image")
           - video: video
             src: (state-get "{p}.g0_url")
             size: "100%"
+            max_height: 500
             controls: false
             autoplay: true
             muted: true
