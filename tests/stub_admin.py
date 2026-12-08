@@ -29,11 +29,23 @@ dicts of get_groups_members, InviteCodeResponse, InviteOnlyModeResponse and Syst
                                one series over a range (TrafficSeriesResponse), made up the same
                                way each run from each bucket's distance to `to`
   GET  /admin/traffic/top?by=&hours=&limit=   the busiest values of a label (TrafficTopResponse)
+  GET  /admin/traffic/country-policy, PUT it {mode, countries, admit_unknown, exempt_federation,
+       exempt_backchannel, exempt_users}: the country policy (CountryPolicyResponse); it is
+       only kept here, never applied
+  GET  /admin/traffic/public, PUT it {enabled, hidden_sections, min_clients, max_countries}: what
+       /stats/public shows (PublicStatsConfigResponse), which the stub's /stats/public follows
+  GET  /perms/user?user_id=    the account's permission codes: its own (UserReadPermissionsSelf,
+                               every account's) or, for an administrator, anyone's
 
-Only an administrator (ada, is_admin) may use them; anyone else gets what txwtf answers for a
-missing permission: 401 {"detail": "Access Denied!! (AccessDenied)"} (map_txwtf_errors maps
-AccessDenied to 401, so a client must not take every 401 for an expired session), and from the
-traffic routes 403 with the same detail (txwtf/api/traffic.py maps AccessDenied to 403). What an admin
+Only an administrator (ada, is_admin) may use them, except the traffic's live, series and top,
+which mary may use too: she is in txwtf's site_admin group (StatsTrafficView), and no
+administrator. Anyone else gets what txwtf answers for a missing permission: 401 {"detail":
+"Access Denied!! (AccessDenied)"} (map_txwtf_errors maps AccessDenied to 401, so a client must not
+take every 401 for an expired session), and from the /admin/traffic/ routes 403 with the same
+detail (their routers map AccessDenied to 403). A query or body of the wrong type gets FastAPI's
+422, its detail a list ({type, loc, msg, input}); a value out of range txwtf checks itself, a 400
+with a string. While the stub refuses a country (its POST /stub/public-stats refuse), the
+/admin/traffic/ routes answer 403 CountryRefused as txwtf's country policy does. What an admin
 changes holds for the stub's run: a disabled account can't sign in (400 "Disabled user N
 (DisabledUser)", as authorized_session_launch refuses it) and its tokens stop working, and each
 change is a new entry at the top of the system log, as txwtf logs them.
@@ -58,8 +70,15 @@ PERMISSIONS = {
     "GroupRemovePermission": 37, "SiteTitleSet": 89, "SystemLogRead": 130,
     "SystemLogReadSelf": 131, "UserListRead": 132, "StatsUserView": 173,
     "SocialPostCreateAsUser": 255, "SocialPostReadAsUser": 257, "SocialHashtagRead": 296,
-    "InviteCodeAdmin": 300,
+    "InviteCodeAdmin": 300, "UserReadPermissionsSelf": 18, "TrafficCountryPolicyGet": 364,
+    "TrafficCountryPolicySet": 365, "StatsTrafficView": 367, "TrafficPublicStatsGet": 368,
+    "TrafficPublicStatsSet": 369,
 }
+
+# txwtf's site_admin group (its codes.py): StatsTrafficView among the site's settings, without
+# is_admin. mary is in it here, and no administrator.
+SITE_ADMINS = {"mary"}
+SITE_ADMIN_GRANTS = ["StatsTrafficView", "SystemLogReadSelf"]
 
 # The system log, newest first: (time, username or None, event code, description, endpoint).
 LOG = [
@@ -138,13 +157,18 @@ SITE = {
 TRAFFIC_SERIES = {
     "requests": "count", "requests.geo": "count", "logins": "count", "refusals": "count",
     "ws.sessions": "count", "bytes.in": "sum", "bytes.out": "sum", "latency_ms": "mean",
-    "sessions.active": "gauge", "connections.live": "node_gauge",
+    "clients": "count", "federation.activities": "count", "ws.messages": "count",
+    "sessions.active": "gauge", "federation.peers.live": "gauge", "connections.live": "node_gauge",
 }
 TRAFFIC_TOP_BY = {
     "group": ("requests", "group"), "status_class": ("requests", "status_class"),
-    "country": ("requests.geo", "country"), "refusal_reason": ("refusals", "reason"),
+    "country": ("requests.geo", "country"), "region": ("requests.geo", "region"),
+    "client": ("clients", "family"), "refusal_reason": ("refusals", "reason"),
     "login_method": ("logins", "method"),
 }
+# latency_ms's histogram edges (txwtf.core.traffic.HISTOGRAMS): a count per bucket, the last
+# above 10 s.
+LATENCY_EDGES = (5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000)
 TRAFFIC_TIERS = {"10s": 10, "1m": 60, "1h": 3600}
 
 # The last complete minute, every node's together (TrafficLiveResponse).
@@ -153,9 +177,11 @@ TRAFFIC_LIVE = {
     "window_seconds": 60, "requests": 742, "requests_per_second": 742 / 60,
     "requests_by_status_class": {"2xx": 700, "3xx": 12, "4xx": 25, "5xx": 5},
     "latency_ms_avg": 18.4, "latency_ms_max": 412.0,
+    "latency_ms_p50": 9.2, "latency_ms_p95": 85.0, "latency_ms_p99": 240.0,
     "bytes_in_per_second": 2150.0, "bytes_out_per_second": 48640.0,
     "logins": {"fail": 1, "ok": 3}, "refusals": {"auth": 1, "country": 2, "rate_limit": 5},
     "ws_sessions": {"accepted": 4, "refused": 1},
+    "clients": {"bot": 40, "browser": 520, "nicotina": 150, "other": 2, "sdk": 30},
     "connections_live": 42.0, "connections_live_by_node": {"node-a": 20.0, "node-b": 22.0},
     "sessions_active": 17.0,
 }
@@ -166,6 +192,9 @@ TRAFFIC_TOP = {
     "status_class": [("2xx", 2800), ("3xx", 50), ("4xx", 130), ("5xx", 20)],
     "country": [("US", 1460), ("DE", 610), ("GB", 380), ("ZZ", 240), ("BR", 160), ("JP", 90),
                 ("FR", 40), ("CA", 10), ("NL", 6), ("SE", 2), ("NO", 2)],
+    # only requests whose region is known (txwtf's top leaves the rest out)
+    "region": [("US-TX", 700), ("US-CA", 420), ("DE-BY", 330), ("GB-ENG", 280)],
+    "client": [("browser", 2100), ("nicotina", 600), ("bot", 160), ("sdk", 120), ("other", 20)],
     "refusal_reason": [("rate_limit", 30), ("country", 12), ("auth", 6)],
     "login_method": [("password", 40), ("2fa", 22), ("oidc", 9), ("oauth", 3)],
 }
@@ -201,18 +230,62 @@ def _traffic_points(name, kind, frm, to, step, want, keep):
                                            ({"node": "node-b"}, 22.0)]
         elif name == "sessions.active":
             rows = [({}, 17.0 + k % 3)]
+        elif name == "federation.peers.live":
+            rows = [({}, 3.0 + k % 2)]
+        elif name == "latency_ms":
+            # (labels, requests, their summed ms, fastest, slowest, the histogram's counts)
+            n = int(700 * per)
+            hist = [int(c * per) for c in (100, 180, 160, 120, 80, 40, 14, 4, 2, 0, 0, 0)]
+            rows = [({"group": "social"}, n, n * (15.0 + k % 5), 1.0, 400.0 + k % 3, hist)]
+        elif name in ("bytes.in", "bytes.out"):
+            kb = 2 if name == "bytes.in" else 48 + k % 4
+            rows = [({"proto": "http", "group": "social"}, int(kb * 1024 * 60 * per))]
+        elif name == "logins":
+            rows = [({"method": "password", "result": "ok"}, int(3 * per)),
+                    ({"method": "password", "result": "fail"}, int(per) if k % 4 == 1 else 0)]
+        elif name == "refusals":
+            rows = [({"reason": "rate_limit"}, int(5 * per)),
+                    ({"reason": "country"}, int(2 * per) if k % 3 == 0 else 0),
+                    ({"reason": "auth"}, int(per))]
+        elif name == "ws.sessions":
+            rows = [({"result": "accepted", "tls": "yes"}, int(4 * per)),
+                    ({"result": "refused", "tls": "yes"}, int(per) if k % 5 == 2 else 0)]
+        elif name == "ws.messages":
+            rows = [({"direction": "in", "kind": "ping"}, int(12 * per)),
+                    ({"direction": "out", "kind": "pong"}, int(12 * per)),
+                    ({"direction": "out", "kind": "event"}, int((30 + k % 6) * per))]
+        elif name == "federation.activities":
+            rows = [({"direction": "in", "result": "accepted", "peer": "peer.example"},
+                     int(6 * per)),
+                    ({"direction": "out", "result": "delivered", "peer": "peer.example"},
+                     int((8 + k % 2) * per))]
+        elif name == "clients":
+            rows = [({"family": f}, int(c * per)) for f, c in
+                    (("browser", 520), ("nicotina", 150), ("sdk", 30), ("bot", 40), ("other", 2))]
         else:
             rows = [({}, int(10 * per))]
-        rows = [(lab, v) for lab, v in rows
-                if v and all(lab.get(key) == val for key, val in want.items())]
-        if kind == "node_gauge":
+        rows = [row for row in rows
+                if row[1] and all(row[0].get(key) == val for key, val in want.items())]
+        none = {"p50": None, "p95": None, "p99": None, "hist": None}
+        if kind == "mean":  # latency_ms: count, sum, min, max, and the percentiles from hist
+            groups = {}
+            for lab, n, total, lo, hi, hist in rows:
+                key = tuple((g, lab.get(g, "")) for g in keep)
+                c, s, a, b, h = groups.get(key, (0, 0.0, lo, hi, [0] * len(hist)))
+                groups[key] = (c + n, s + total, min(a, lo), max(b, hi),
+                               [x + y for x, y in zip(h, hist)])
+            for key, (c, s, lo, hi, hist) in sorted(groups.items()):
+                out.append({"t": t.isoformat(), "labels": dict(key), "value": s / c, "count": c,
+                            "sum": s, "min": lo, "max": hi, **_percentiles(hist, lo, hi),
+                            "hist": hist})
+        elif kind == "node_gauge":
             if rows:
                 if "node" in keep:
                     out += [{"t": t.isoformat(), "labels": lab, "value": v, "count": None,
-                             "sum": None, "min": None, "max": None} for lab, v in rows]
+                             "sum": None, "min": None, "max": None, **none} for lab, v in rows]
                 else:
                     out.append({"t": t.isoformat(), "labels": {}, "value": sum(v for _, v in rows),
-                                "count": None, "sum": None, "min": None, "max": None})
+                                "count": None, "sum": None, "min": None, "max": None, **none})
         else:
             groups = {}
             for lab, v in rows:
@@ -221,12 +294,40 @@ def _traffic_points(name, kind, frm, to, step, want, keep):
             for key, v in sorted(groups.items()):
                 if kind == "count":
                     agg = {"count": v, "sum": float(v), "min": 1.0, "max": 1.0, "value": float(v)}
+                elif kind == "sum":  # bytes: an event per request, value their sum
+                    agg = {"count": int(60 * per), "sum": float(v), "min": 0.0, "max": float(v),
+                           "value": float(v)}
                 else:  # a gauge sampled six times a minute
                     n = max(1, int(6 * per))
                     agg = {"count": n, "sum": v * n, "min": v, "max": v, "value": v}
-                out.append({"t": t.isoformat(), "labels": dict(key), **agg})
+                out.append({"t": t.isoformat(), "labels": dict(key), **agg, **none})
         t += timedelta(seconds=step)
     return out
+
+
+def _percentiles(hist, lo, hi):
+    """p50, p95 and p99 from a histogram's counts over LATENCY_EDGES, interpolated within a bucket
+    (the first from the fastest, the last to the slowest), as txwtf's reads give them."""
+    total = sum(hist)
+    out = {}
+    for name, q in (("p50", 0.5), ("p95", 0.95), ("p99", 0.99)):
+        if not total:
+            out[name] = None
+            continue
+        rank, seen = q * total, 0
+        for i, c in enumerate(hist):
+            if c and seen + c >= rank:
+                a = lo if i == 0 else LATENCY_EDGES[i - 1]
+                b = hi if i == len(LATENCY_EDGES) else LATENCY_EDGES[i]
+                out[name] = round(a + (b - a) * (rank - seen) / c, 1)
+                break
+            seen += c
+    return out
+
+
+def _unprocessable(loc, msg, value, kind="int_parsing"):
+    """FastAPI's 422 detail: a list of what pydantic found wrong."""
+    return {"detail": [{"type": kind, "loc": list(loc), "msg": msg, "input": value}]}
 
 
 def _q(query, key, default=None):
@@ -242,8 +343,15 @@ class Admin:
     """The admin side of the stub's state. accounts: username -> the stub's USERS or AUTHORS
     entry (each has id, name and created_time or not); posts_of(username) counts their posts."""
 
-    def __init__(self, accounts, avatar_of, posts_of):
+    def __init__(self, accounts, avatar_of, posts_of, public_config=None):
         self.lock = threading.RLock()  # patch_profile runs inside _admin's hold too
+        # stub_txwtf's PUBLIC_CONFIG: what /stats/public shows (PUT /admin/traffic/public sets
+        # it), and refuse, a country the stub's country policy refuses
+        self.public = public_config if public_config is not None else {}
+        self.traffic_denied = set()
+        self.traffic_fail = 0  # the next series reads that fail (stub_txwtf's /stub/traffic)
+        self.policy = {"mode": "off", "countries": [], "admit_unknown": True,
+                       "exempt_federation": True, "exempt_backchannel": True, "exempt_users": []}
         self.accounts = accounts
         self.avatar_of = avatar_of
         self.posts_of = posts_of
@@ -269,6 +377,12 @@ class Admin:
 
     def is_admin(self, username):
         return username in self.admins
+
+    def traffic_viewer(self, username):
+        """StatsTrafficView: the admin group's and site_admin's (txwtf/core/codes.py), unless a
+        test took it away (stub_txwtf's /stub/traffic deny)."""
+        return (username in self.admins or username in SITE_ADMINS) and \
+            username not in self.traffic_denied
 
     def invite_check(self, code):
         """(valid, why not) for a sign-up's invite code, as txwtf's validate_invite_code."""
@@ -357,13 +471,30 @@ class Admin:
         }
         traffic = {("GET", "/admin/traffic/live"), ("GET", "/admin/traffic/series"),
                    ("GET", "/admin/traffic/top")}
+        settings = {("GET", "/admin/traffic/country-policy"),
+                    ("PUT", "/admin/traffic/country-policy"),
+                    ("GET", "/admin/traffic/public"), ("PUT", "/admin/traffic/public")}
         invite_one = path.startswith("/invite/codes/") and path.split("/")[3].isdigit()
         if route == ("GET", "/perms/codes"):  # public, as txwtf's
             return (h.reply(200, dict(PERMISSIONS)),)
+        if route == ("GET", "/perms/user"):
+            return (self._perms_user(h, query, user),)
+        if (route in traffic or route in settings) and self.public.get("refuse"):
+            # txwtf's country policy, before any route (txwtf/api/country_policy.py)
+            country = self.public["refuse"]
+            return (h.reply(403, {
+                "detail": "This server does not accept connections from your country "
+                          f"({country}).", "error": "CountryRefused", "country": country},
+                {"Cache-Control": "no-store"}),)
         if route in traffic:
-            if user not in self.admins:  # StatsTrafficView: the admin and site admin groups'
+            if not self.traffic_viewer(user):  # StatsTrafficView
                 return (h.reply(403, {"detail": ACCESS_DENIED}),)
             return (self._traffic(h, route[1], query),)
+        if route in settings:
+            if user not in self.admins:  # TrafficCountryPolicyGet ... : the admin group's
+                return (h.reply(403, {"detail": ACCESS_DENIED}),)
+            with self.lock:
+                return (self._traffic_settings(h, method, route[1], user),)
         if route not in known and not invite_one:
             return None
         if user not in self.admins:
@@ -376,6 +507,10 @@ class Admin:
         if route == "/admin/traffic/live":
             return h.reply(200, dict(TRAFFIC_LIVE))
         if route == "/admin/traffic/series":
+            with self.lock:
+                failing, self.traffic_fail = self.traffic_fail > 0, max(0, self.traffic_fail - 1)
+            if failing:
+                return h.reply(500, {"detail": "Internal Server Error"})
             name = _q(query, "name")
             kind = TRAFFIC_SERIES.get(name)
             if kind is None:
@@ -413,12 +548,22 @@ class Admin:
         by = _q(query, "by")
         if by not in TRAFFIC_TOP_BY:
             return h.reply(400, {"detail": f"by must be one of {', '.join(TRAFFIC_TOP_BY)}"})
-        try:
-            hours, limit = int(_q(query, "hours", "24")), int(_q(query, "limit", "10"))
-        except ValueError:
-            return h.reply(422, {"detail": "hours and limit: integers"})
-        if not (1 <= hours <= 1095 * 24 and 1 <= limit <= 100):
-            return h.reply(422, {"detail": "hours: 1 to 26280; limit: 1 to 100"})
+        bounds = {"hours": (24, 1095 * 24), "limit": (10, 100)}
+        got = {}
+        for key, (default, most) in bounds.items():
+            raw = _q(query, key, str(default))
+            try:
+                got[key] = int(raw)
+            except ValueError:
+                return h.reply(422, _unprocessable(
+                    ("query", key), "Input should be a valid integer, unable to parse string "
+                    "as an integer", raw))
+            if not 1 <= got[key] <= most:
+                bad = ("greater_than_equal", "Input should be greater than or equal to 1") \
+                    if got[key] < 1 else ("less_than_equal",
+                                          f"Input should be less than or equal to {most}")
+                return h.reply(422, _unprocessable(("query", key), bad[1], raw, bad[0]))
+        hours, limit = got["hours"], got["limit"]
         counts = [(v, c * hours) for v, c in TRAFFIC_TOP[by]]
         total = sum(c for _, c in counts)
         to = datetime.now(timezone.utc)
@@ -427,6 +572,92 @@ class Admin:
             "end": to.isoformat(), "total": total,
             "entries": [{"value": v, "count": c, "share": c / total if total else 0.0}
                         for v, c in sorted(counts, key=lambda vc: (-vc[1], vc[0]))[:limit]]})
+
+    def _perms_user(self, h, query, user):
+        """GET /perms/user?user_id=: an account's codes, from its groups (and site_admin's)."""
+        raw = _q(query, "user_id")
+        try:
+            uid = int(raw)
+        except (TypeError, ValueError):
+            return h.reply(422, _unprocessable(("query", "user_id"), "Input should be a valid "
+                                               "integer, unable to parse string as an integer",
+                                               raw))
+        who = self._name_of(uid)
+        if who is None:
+            return h.reply(400, {"detail": f"No user {uid} (UserDoesNotExist)"})
+        if who != user and user not in self.admins:  # UserReadPermissions
+            return h.reply(401, {"detail": ACCESS_DENIED})
+        with self.lock:
+            codes = {PERMISSIONS["UserReadPermissionsSelf"]}
+            for gid, members in self.members.items():
+                if who in members:
+                    codes.update(self.grants.get(gid, []))
+            if who in self.admins:
+                codes.update(PERMISSIONS[n] for n in (
+                    "StatsTrafficView", "TrafficCountryPolicyGet", "TrafficCountryPolicySet",
+                    "TrafficPublicStatsGet", "TrafficPublicStatsSet"))
+            if who in SITE_ADMINS:
+                codes.update(PERMISSIONS[n] for n in SITE_ADMIN_GRANTS)
+        return h.reply(200, sorted(codes))
+
+    def _traffic_settings(self, h, method, route, user):
+        """The country policy and the public figures' settings, as txwtf's routers answer them:
+        the whole of it back, a 400 for a value it refuses, FastAPI's 422 for a wrong type.
+        txwtf logs a change to its logger, not the system log, so neither is an entry here."""
+        body = h.json_body() if method == "PUT" else None
+        if method == "PUT" and not isinstance(body, dict):
+            return h.reply(422, _unprocessable(("body",), "Input should be a valid dictionary",
+                                               body, "dict_type"))
+        if route == "/admin/traffic/country-policy":
+            if method == "PUT":
+                for key in ("admit_unknown", "exempt_federation", "exempt_backchannel"):
+                    if key in body and not isinstance(body[key], bool):
+                        return h.reply(422, _unprocessable(
+                            ("body", key), "Input should be a valid boolean", body[key],
+                            "bool_type"))
+                mode = body.get("mode", "off")
+                if mode not in ("off", "deny", "allow"):
+                    return h.reply(400, {"detail": f"mode must be off, deny or allow, not {mode}"})
+                countries = [str(c).strip().upper() for c in body.get("countries") or []]
+                bad = [c for c in countries if len(c) != 2 or not c.isalpha()]
+                if bad:
+                    return h.reply(400, {"detail": "not ISO 3166-1 alpha-2 country codes: "
+                                                   + ", ".join(bad)})
+                users = [str(u).strip() for u in body.get("exempt_users") or []]
+                unknown = [u for u in users if u not in self.accounts]
+                if unknown:
+                    return h.reply(400, {"detail": "no such user: " + ", ".join(unknown)})
+                self.policy = {"mode": mode, "countries": sorted(set(countries)),
+                               "admit_unknown": body.get("admit_unknown", True),
+                               "exempt_federation": body.get("exempt_federation", True),
+                               "exempt_backchannel": body.get("exempt_backchannel", True),
+                               "exempt_users": users}
+            return h.reply(200, {**self.policy, "geoip_available": True})
+        if method == "PUT":
+            for key in ("min_clients", "max_countries"):
+                if key in body and (isinstance(body[key], bool) or not isinstance(body[key], int)):
+                    return h.reply(422, _unprocessable(
+                        ("body", key), "Input should be a valid integer, unable to parse string "
+                        "as an integer", body[key]))
+            hidden = list(body.get("hidden_sections") or [])
+            unknown = [s for s in hidden if s not in ("rates", "live", "countries", "daily")]
+            if unknown:
+                return h.reply(400, {"detail": "unknown section(s): " + ", ".join(unknown)
+                                               + "; known: rates, live, countries, daily"})
+            mc, mx = body.get("min_clients", 10), body.get("max_countries", 10)
+            if not 2 <= mc <= 1000:
+                return h.reply(400, {"detail": "min_clients must be between 2 and 1000"})
+            if not 1 <= mx <= 50:
+                return h.reply(400, {"detail": "max_countries must be between 1 and 50"})
+            self.public.update({"enabled": bool(body.get("enabled", True)),
+                                "hidden_sections": hidden, "min_clients": mc,
+                                "max_countries": mx})
+        return h.reply(200, {
+            "enabled": self.public.get("enabled", True),
+            "hidden_sections": list(self.public.get("hidden_sections") or []),
+            "min_clients": self.public.get("min_clients", 10),
+            "max_countries": self.public.get("max_countries", 10),
+            "sections": ["rates", "live", "countries", "daily"], "distinct_clients": "local"})
 
     def _admin(self, h, method, route, path, query, user):
         invite_one = path.startswith("/invite/codes/") and path.split("/")[3].isdigit()

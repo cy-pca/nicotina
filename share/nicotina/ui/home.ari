@@ -123,7 +123,7 @@ units:
                 visible_when: (and (= "{actions}" "1") (= (state-get "prof.self") "1"))
               - button: Admin
                 on: (state-set "ui.cmd" "admin")
-                visible_when: (and (= "{actions}" "1") (= (state-get "prof.self") "1") (= (state-get "ui.admin") "1"))
+                visible_when: (and (= "{actions}" "1") (= (state-get "prof.self") "1") (or (= (state-get "ui.admin") "1") (= (state-get "ui.traffic") "1")))
               - button: Follow
                 on: (state-set "ui.cmd" "follow")
                 visible_when: (and (= "{actions}" "1") (!= (state-get "prof.self") "1") (!= (state-get "prof.following") "1"))
@@ -304,11 +304,12 @@ units:
 functions: |
   ;; Yours: kept in me.* (the Details window, the sign-in form after signing out), and shown
   ;; in the profile view as prof.*. [ Refresh ][ Sign out ] take 23 columns, and an
-  ;; administrator's [ Admin ] 9 more. Whether you are one is ui.admin (the Admin view's way
-  ;; in, and main.ari's menu).
+  ;; administrator's [ Admin ] 9 more (as does an account that may see the traffic alone,
+  ;; ui.traffic, which a sign-in has found by now). Whether you are one is ui.admin (the Admin
+  ;; view's way in, and main.ari's menu).
   (defun show-profile (p)
     (let ((admin (if (opt p "is_admin" nil) true nil)))
-      (let ((d (profile-of p (if admin 32 23))))
+      (let ((d (profile-of p (if (or admin (traffic?)) 32 23))))
         (begin
           (state-set "login.username" (text (opt p "username" "")))
           (state-set "ui.admin" (if admin "1" ""))

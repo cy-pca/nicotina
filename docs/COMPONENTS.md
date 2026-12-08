@@ -534,6 +534,14 @@ don't have to. Lean on websocket updates").
     "...: not live, trying again in 4 s", "...: not live, asked every 30 s").
 - **A host** reads `session.live` and `session.news.kick` the same way. Its own views see an event
   as soon as `session` does.
+- **The traffic channel.** The same socket holds txwtf's `traffic.live` while a view wants it: the
+  view sets `session.traffic.want` to `1`, and `session` sends `subscribe` once the socket is on
+  (again after each reconnect) and `unsubscribe` once the view clears it. Each push (`GET
+  /admin/traffic/live`'s figures, every 10 s) lands in `session.traffic.data` as JSON text, with
+  `session.traffic.seq` counting them. `session.traffic.sub` says `asked`, `on` or `refused`; `why`
+  is `permission` when txwtf took the channel away for want of `StatsTrafficView`, `not allowed`
+  when it refused the subscribe; `session.traffic.gen` counts pushes and refusals both. nicotina's
+  Admin Traffic part uses it and asks the GET itself only when no push came for 15 s.
 
 ### 3.10 What's new, for any host
 

@@ -499,8 +499,12 @@ The client uses only an instance's public API:
   `POST`/`DELETE /social/posts/{id}/dislike`, and the content filter
   `GET`/`PUT /social/settings/read-level`. For an administrator, the
   Admin view uses `GET /user/list`, `PUT /user/update`, `PUT /group/user/sysadmin`, `/group/...`,
-  `/perms/...`, `/invite/...`, `/site/...` and `GET /logs/` (see
-  [ui/admin.ari](share/nicotina/ui/admin.ari)). Stats, for anyone, is `GET /stats/public` (see
+  `/perms/...`, `/invite/...`, `/site/...`, `GET /logs/` and the traffic admin API:
+  `GET /admin/traffic/live`, `/admin/traffic/series` and `/admin/traffic/top`, the
+  `traffic.live` channel on `/ws/events`, `GET`/`PUT /admin/traffic/country-policy` and
+  `GET`/`PUT /admin/traffic/public` (see [ui/admin.ari](share/nicotina/ui/admin.ari)). An
+  account that may see the traffic without being an administrator (txwtf's site_admin group) is
+  found by `GET /perms/user` and `GET /perms/codes`. Stats, for anyone, is `GET /stats/public` (see
   [ui/stats.ari](share/nicotina/ui/stats.ari)). The stub in `tests/` follows
   [tx.wtf's schema](https://tx.wtf/openapi.json) (txwtf 0.4.0), and the errors tx.wtf
   answers that the schema doesn't list (401 `Not authenticated` without a token);

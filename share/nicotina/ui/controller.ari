@@ -79,9 +79,15 @@
 #
 # For an administrator (ui.admin, the account's is_admin), the Admin view (ui/admin.ari):
 #   admin    the view, at the part admin.tab names; admin-tab another part, in place; admin-find,
-#            admin-prev, admin-next, admin-log-filter its list again; traffic-range, traffic-top
-#            the Traffic part's charts and busiest values for what was picked, and by itself
-#            every 10 s while that part shows, traffic-live its last minute (quietly, as a poll)
+#            admin-prev, admin-next, admin-log-filter its list again; traffic-range, traffic-chart,
+#            traffic-top the Traffic part's charts, its picked chart and busiest values for what
+#            was picked. By itself while that part shows: traffic-push each minute the site's
+#            socket brings (components/session.ari's traffic.*, which this keeps subscribed while
+#            the part shows: session.traffic.want), and every 10 s traffic-live, the minute asked
+#            for where none was pushed for 15 s (quietly, as a poll). An account that may see the
+#            traffic alone (ui.traffic: txwtf's site_admin group) has admin at that part.
+#   tpolicy, tpublic  the country policy and what the public traffic figures show; tpolicy-save,
+#            tpublic-save send the form
 #   auser, agroup  one account, one group; auser-disable, -enable, -admin, -unadmin, -2fa-off
 #            change the account; group-create, agroup-add, -remove, -lead, -unlead, -delete
 #            (which asks: agroup-delete-yes, agroup-keep) the groups; agperm a group's
@@ -174,18 +180,30 @@ functions: |
       ;; The Admin view (ui/admin.ari): ui.admin is "1" for an account the instance makes an
       ;; administrator (is_admin, from GET /user/), where main.ari's menu reads it too.
       (state-set "ui.admin" "")
+      (state-set "ui.traffic" "")
       (state-set-tree "admin" (dict "tab" "Users" "uq" "" "uoff" 0 "ioff" 0 "loff" 0 "log_event" 0
                                     "users" (list) "groups" (list) "invites" (list) "log" (list)
                                     "users_head" "" "groups_head" "" "invites_head" "" "log_head" ""
                                     "signup" "Open" "gname" "" "gdesc" "" "iuses" "" "inote" ""
                                     "prev" "" "next" "" "page" ""))
-      ;; Its Traffic part: the minute's figures (tiles), the charts' curves (req, conn), the
-      ;; busiest values (top); when to ask for the minute again (next, "" not at all) and,
-      ;; over an hour, the charts (charts_next).
-      (state-set-tree "traffic" (dict "range" "1 h" "by" "Countries" "head" "" "tiles" (list)
-                                      "range_head" "" "req" (dict "s" (list) "m" (list))
-                                      "conn" (dict "s" (list) "m" (list)) "top" (list)
-                                      "top_head" "" "next" "" "charts_next" ""))
+      ;; Its Traffic part: the minute's figures (tiles), the charts' curves (req, conn, and more,
+      ;; the one chart picks), the busiest values (top; top_ok once loaded); when to ask for the
+      ;; minute again (next, "" not at all), when one was last pushed (pushed), the session's
+      ;; traffic.gen last seen (gen) and, over an hour, when the charts are due ("" now).
+      (state-set-tree "traffic" (dict "range" "1 h" "by" "Countries" "chart" "Latency" "head" ""
+                                      "tiles" (list) "range_head" ""
+                                      "req" (dict "s" (list) "m" (list))
+                                      "conn" (dict "s" (list) "m" (list))
+                                      "more" (dict "s" (list) "m" (list)) "top" (list)
+                                      "top_head" "" "top_ok" "" "next" "" "charts_next" ""
+                                      "pushed" "" "gen" ""))
+      ;; The country policy's form and the public figures' (ui/admin.ari's tpolicy, tpublic).
+      (state-set-tree "tpolicy" (dict "head" "" "note" "" "mode" "off" "countries" ""
+                                      "admit_unknown" true "exempt_federation" true
+                                      "exempt_backchannel" true "exempt_users" "" "err" ""))
+      (state-set-tree "tpublic" (dict "head" "" "note" "" "enabled" true "hide_rates" (NO)
+                                      "hide_live" (NO) "hide_countries" (NO) "hide_daily" (NO)
+                                      "min_clients" "" "max_countries" "" "err" ""))
       ;; The Stats view (ui/stats.ari): what it shows, the countries' window (each window's
       ;; table under day and week), and when to ask again (next, "" not at all).
       (state-set-tree "stats" (dict "out" "" "window" "Day" "head" "" "note" "" "tiles" (list)
@@ -256,7 +274,14 @@ functions: |
       (if (and (= (state-get "ui.cmd") "") (!= (state-get "ui.busy") "1") (stats-shown?)
                (!= (sget "stats.next") "") (>= (time-now) (float (sget "stats.next"))))
         (state-set "ui.cmd" "stats-tick"))
-      ;; The Admin view's Traffic part, while it shows: its last minute every 10 s (traffic-live).
+      ;; The Admin view's Traffic part, while it shows: the site's socket holds traffic.live
+      ;; (session.traffic.want), and each push is shown (traffic-push); every 10 s, the minute
+      ;; asked for where none was pushed lately (traffic-live).
+      (let ((want (if (traffic-wanted?) "1" "")))
+        (if (!= want (sget "session.traffic.want")) (state-set "session.traffic.want" want)))
+      (if (and (= (state-get "ui.cmd") "") (!= (state-get "ui.busy") "1") (traffic-wanted?)
+               (!= (sget "session.traffic.gen") (sget "traffic.gen")))
+        (state-set "ui.cmd" "traffic-push"))
       (if (and (= (state-get "ui.cmd") "") (!= (state-get "ui.busy") "1")
                (= (state-get "ui.screen") "admin") (= (state-get "admin.tab") "Traffic")
                (!= (sget "traffic.next") "") (>= (time-now) (float (sget "traffic.next"))))
@@ -266,7 +291,8 @@ functions: |
           (set cmd (state-get "ui.cmd"))
           (state-set "ui.cmd" "")
           ;; the poll is quiet: the buttons stay as they are, and no spinner turns
-          (if (and (!= cmd "news-take") (!= cmd "traffic-live") (!= cmd "stats-tick"))
+          (if (and (!= cmd "news-take") (!= cmd "traffic-live") (!= cmd "traffic-push")
+                   (!= cmd "stats-tick"))
             (state-set "ui.busy" "1"))
 
           (try
@@ -539,7 +565,7 @@ functions: |
                   (begin
                     (state-set "admin.uoff" 0) (state-set "admin.ioff" 0) (state-set "admin.loff" 0)
                     (go (str-concat "admin|" (admin-key (state-get "admin.tab")))))
-                  (not-admin)))
+                  (if (traffic?) (go "admin|traffic") (not-admin))))
               (if (= cmd "admin-tab") ;; another part, in place (as a profile's tab)
                 (let ((e (str-concat "admin|" (admin-key (state-get "admin.tab")))))
                   (begin
@@ -550,8 +576,14 @@ functions: |
               (if (= cmd "admin-log-filter")
                 (begin (state-set "admin.loff" 0) (if (load-admin-log) (say ""))))
               (if (= cmd "traffic-range") (if (load-traffic-charts) (if (load-traffic-top) (say ""))))
+              (if (= cmd "traffic-chart") (if (load-traffic-more) (say "")))
               (if (= cmd "traffic-top") (if (load-traffic-top) (say "")))
               (if (= cmd "traffic-live") (traffic-tick))
+              (if (= cmd "traffic-push") (traffic-push))
+              (if (= cmd "tpolicy") (go "tpolicy"))
+              (if (= cmd "tpublic") (go "tpublic"))
+              (if (= cmd "tpolicy-save") (tpolicy-save))
+              (if (= cmd "tpublic-save") (tpublic-save))
               (if (or (= cmd "admin-prev") (= cmd "admin-next"))
                 (let ((tab (if (= (state-get "ui.screen") "agperm") "agperm" (state-get "admin.tab"))))
                   (let ((k (if (= tab "Users") "admin.uoff" (if (= tab "Invites") "admin.ioff"
