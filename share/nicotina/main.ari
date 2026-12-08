@@ -224,7 +224,10 @@ functions: |
 # read nicotina > nicotina (the sublevels shell-menus design, 2026-12-06). A later libcvc may splice
 # a menu marked as the application's own straight in (role: app); until then a distinct title.
 menubar:
+  # role: app (libcvc 4.0.14, SH19): in a shell its items go straight into Apps > nicotina, before
+  # each site's submenu and the shell's commands for nicotina; alone, it is the bar's Sites menu.
   - menu: Sites
+    role: app
     items:
       # Another site's sign-in form, in a window of its own: at the first site of the Site combo
       # no window is at, and the combo picks another.
@@ -234,9 +237,12 @@ menubar:
       - menu_item: Sign out of every site
         on: (sign-out-all)
         enabled_when: (> (int (state-get "slots.signed_in")) 0)
-      - separator
+      # Quit, alone; in a shell, the shell's Quit nicotina is the same and stands just below.
+      - separator: ""
+        visible_when: (= (state-get "ariadne.mounted") "0")
       - menu_item: Quit
         on: quit
+        visible_when: (= (state-get "ariadne.mounted") "0")
   # The tray, at the bar's right end, one for every site signed in to (transfix/libcvc#1241, the
   # release after libcvc 4.0.0; an older host loads it as nothing, with a warning):
   #   the mail icon  how many conversations have a message not read yet, every site's together;

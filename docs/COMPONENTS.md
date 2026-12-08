@@ -637,7 +637,12 @@ cy-pca/sublevels#122 and #123). Neither app mounts the other.
   `src` is libcvc's `shell.ari` staged as a file, with `args: ["--catalog", "apps.json", "--open",
   "nicotina,..."]`, and `preload` naming the catalog and every document its applications use. In
   that page nicotina runs as it does natively: its window, its site's menu in the shell's bar, its
-  tray icons in the shell's tray, and no warnings (S0, 2026-12-02). `tests/web_smoke.py` checks
+  tray icons in the shell's tray, and no warnings (S0, 2026-12-02). From libcvc 4.0.14 (SH19) the
+  shell's bar is Apps, Settings, Help, Windows, and nicotina's menu is Apps > nicotina. main.ari's
+  Sites menu has `role: app`, so its items come first, straight in it (Sign in to another site,
+  Sign out of every site), then each site's submenu, then the shell's commands for nicotina; its
+  own Quit hides while mounted (`ariadne.mounted`), the shell's Quit nicotina doing the same.
+  Alone, Sites is the bar's menu as before (`tests/shell.sh` step 4). `tests/web_smoke.py` checks
   it in headless Chromium: such a page at the stub's origin, a sign-in on nicotina's form, nicotina's
   feed, and a second application answered as the same account (CI's `web` job).
 
