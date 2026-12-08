@@ -175,10 +175,12 @@ menubar:
     enabled_when: (and (!= (state-get "ui.screen") "signin") (!= (state-get "ui.screen") "2fa") (!= (state-get "ui.screen") "register")
                        (!= (state-get "ui.screen") "boot") (!= (state-get "ui.screen") "closed")
                        (!= (state-get "ui.busy") "1"))
-  # The instance's administration: for the accounts it makes administrators (ui.admin).
+  # The instance's administration: for the accounts it makes administrators (ui.admin), and its
+  # traffic for an account that may see it alone (ui.traffic).
   - menu_item: Admin
     on: (state-set "ui.cmd" "admin")
-    enabled_when: (and (= (state-get "ui.admin") "1") (!= (state-get "ui.busy") "1"))
+    enabled_when: (and (or (= (state-get "ui.admin") "1") (= (state-get "ui.traffic") "1"))
+                       (!= (state-get "ui.busy") "1"))
   - menu_item: Refresh
     on: (state-set "ui.cmd" "refresh")
     enabled_when: (and (!= (state-get "ui.screen") "signin") (!= (state-get "ui.screen") "2fa") (!= (state-get "ui.screen") "register")

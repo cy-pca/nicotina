@@ -5,8 +5,9 @@
 #
 # The tests run in order and share the state: a resume with no session kept, a guest, a session
 # the host makes itself and hands over (adopt), no token anywhere in the state, the live
-# connection (on, an event pushed through it, connected again after the stub drops it), and a
-# sign-out, which closes it.
+# connection (on, an event pushed through it, connected again after the stub drops it), the
+# traffic.live channel on it (subscribed while wanted, its pushes, subscribed again on a new
+# socket, unsubscribed, taken away once the permission goes), and a sign-out, which closes it.
 
 meta:
   name: nicotina session tests
@@ -85,6 +86,39 @@ tests:
     (stub "/stub/drop" (dict))
     (assert (until "sessions.stub.live" "down") (nic-sget "sessions.stub.live"))
     (assert (until "sessions.stub.live" "on") (nic-sget "sessions.stub.live_why"))
+  traffic_live_pushed_while_wanted: |
+    ;; ada holds StatsTrafficView: subscribed, and the minute pushed at once
+    (state-set "sessions.stub.traffic.want" "1")
+    (assert (until "sessions.stub.traffic.sub" "on") (nic-sget "sessions.stub.traffic.sub"))
+    (set n 0)
+    (while (and (< n 50) (= (nic-sget "sessions.stub.traffic.data") "")) (begin (sleep 0.2) (set n (+ n 1))))
+    (set d (json-parse (nic-sget "sessions.stub.traffic.data")))
+    (assert (= (get-attr d "requests") 742) (nic-sget "sessions.stub.traffic.data"))
+    (assert (= (get-attr d "latency_ms_p95") 85.0) "the percentiles, as GET /admin/traffic/live's")
+    (assert (>= (int (nic-sget "sessions.stub.traffic.seq")) 1) (nic-sget "sessions.stub.traffic.seq"))
+  traffic_live_asked_again_on_a_new_socket: |
+    (set seq (int (nic-sget "sessions.stub.traffic.seq")))
+    (stub "/stub/drop" (dict))
+    (assert (until "sessions.stub.live" "down") (nic-sget "sessions.stub.live"))
+    (assert (until "sessions.stub.traffic.sub" "on") (nic-sget "sessions.stub.traffic.sub"))
+    (set n 0)
+    (while (and (< n 50) (<= (int (nic-sget "sessions.stub.traffic.seq")) seq)) (begin (sleep 0.2) (set n (+ n 1))))
+    (assert (> (int (nic-sget "sessions.stub.traffic.seq")) seq) "pushed again on the new socket")
+  traffic_live_unsubscribed_once_not_wanted: |
+    (state-set "sessions.stub.traffic.want" "")
+    (assert (until "sessions.stub.traffic.sub" "") (nic-sget "sessions.stub.traffic.sub"))
+    (assert (= (nic-sget "sessions.stub.traffic.data") "") "the last push dropped")
+  traffic_live_taken_away_without_the_permission: |
+    (state-set "sessions.stub.traffic.want" "1")
+    (assert (until "sessions.stub.traffic.sub" "on") (nic-sget "sessions.stub.traffic.sub"))
+    ;; the permission goes; at the next push txwtf sends unsubscribed, reason permission
+    (stub "/stub/traffic" (dict "deny" "ada" "push" true))
+    (assert (until "sessions.stub.traffic.why" "permission") (nic-sget "sessions.stub.traffic.why"))
+    (assert (= (nic-sget "sessions.stub.traffic.sub") "refused"))
+    (stub "/stub/traffic" (dict "deny" ""))
+    (state-set "sessions.stub.traffic.want" "")
+    (assert (until "sessions.stub.traffic.sub" "") (nic-sget "sessions.stub.traffic.sub"))
+    (assert (= (nic-sget "sessions.stub.traffic.why") "") "asked afresh next time")
   signs_out: |
     (assert (= (ask "signout") "out"))
     (assert (= (nic-sget "sessions.stub.reason") "signed-out"))

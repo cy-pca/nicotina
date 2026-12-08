@@ -58,6 +58,9 @@ functions: |
   (defun ok? (r) (and (>= (status r) 200) (< (status r) 300)))
   ;; Whether this account is the instance's administrator (ui.admin, from GET /user/'s is_admin).
   (defun admin? () (= (state-get "ui.admin") "1"))
+  ;; Whether it may see the site's traffic (ui.traffic: StatsTrafficView, an administrator's or
+  ;; txwtf's site_admin group's), the Admin view's Traffic part.
+  (defun traffic? () (= (state-get "ui.traffic") "1"))
   ;; Whether the host keeps a notification feed (session.caps.notify), and a key's text, "" when absent.
   (defun feed? () (= (state-get "session.caps.notify") "1"))
   (defun sget (k) (if (state-exists k) (text (state-get k)) ""))

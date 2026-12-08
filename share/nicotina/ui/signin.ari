@@ -372,6 +372,7 @@ functions: |
       (if (and (feed?) (= (sget "ui.polls") "1")) (notify-clear-all))
       ;; the next account to sign in may not be an administrator
       (state-set "ui.admin" "")
+      (state-set "ui.traffic" "")
       (state-set "admin.uq" "")
       (state-set "admin.tab" "Users")
       (state-set "ui.screen" "signin")
