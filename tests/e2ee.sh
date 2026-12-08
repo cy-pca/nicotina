@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
 # tests/e2ee.sh: an end-to-end encrypted conversation between nicotina, on a host that keeps the
 # keys (libcvc 3.7.14's --e2ee-store, the e2ee-* verbs), and TX.WTF's own web client crypto
-# (txwtf/static/js/e2ee.js, in tests/e2ee_peer.js), through the stub instance.
+# (txwtf-spa's js/e2ee.js, in tests/e2ee_peer.js), through the stub instance.
 #
-#   ARI=/path/to/ari TXWTF_JS=<txwtf>/txwtf/static/js tests/e2ee.sh
+#   ARI=/path/to/ari TXWTF_SPA=<prefix> tests/e2ee.sh
+#
+# The web client's scripts come from txwtf-spa (cy-pca/txwtf-spa), the TX.WTF web app:
+# TXWTF_SPA names a prefix it is installed in (cvcpkg install cy-pca/txwtf-spa --prefix ...) or
+# a cy-pca/txwtf-spa checkout; TXWTF_JS still names the js/ directory itself.
 #
 # ada is nicotina; mary is e2ee.js, in conversation 902 (encrypted, empty at the start):
 #  1. ada opens it: the host makes her keys and publishes them, and it is empty, with a box.
@@ -19,7 +23,8 @@
 # showing a private key or a token, the key store open to others.
 #
 # It needs a host with --e2ee-store, node 18+ with libsodium-wrappers-sumo 0.7.15 on NODE_PATH
-# (the build TX.WTF's page loads), TXWTF_JS, and tmux; without one of them it says so and skips.
+# (the build TX.WTF's page loads), txwtf-spa's scripts (TXWTF_SPA or TXWTF_JS), and tmux; without
+# one of them it says so and skips.
 set -uo pipefail
 
 # shellcheck source=tests/lib.sh
@@ -32,7 +37,13 @@ why_not=
 ari_help=$("$ARI" --help 2>&1 || true) # whole: grep -q on a pipe can SIGPIPE ari under pipefail
 grep -q -- '--e2ee-store' <<<"$ari_help" || why_not="this ari has no --e2ee-store (libcvc 3.7.14)"
 command -v node >/dev/null || why_not="no node"
-[ -n "${TXWTF_JS:-}" ] && [ -f "$TXWTF_JS/e2ee.js" ] || why_not="TXWTF_JS names no txwtf/static/js"
+if [ -z "${TXWTF_JS:-}" ] && [ -n "${TXWTF_SPA:-}" ]; then
+  for d in "$TXWTF_SPA/share/txwtf-spa/web/js" "$TXWTF_SPA/web/js" "$TXWTF_SPA/js"; do
+    [ -f "$d/e2ee.js" ] && { TXWTF_JS=$d; break; }
+  done
+fi
+[ -n "${TXWTF_JS:-}" ] && [ -f "$TXWTF_JS/e2ee.js" ] \
+  || why_not="no txwtf-spa scripts (TXWTF_SPA names no txwtf-spa prefix or checkout, TXWTF_JS no js/)"
 node -e "require('libsodium-wrappers-sumo')" 2>/dev/null || why_not="node has no libsodium-wrappers-sumo"
 command -v tmux >/dev/null || why_not="no tmux"
 if [ -n "$why_not" ]; then

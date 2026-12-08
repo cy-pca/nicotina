@@ -403,11 +403,13 @@ ARI=$NICOTINA_ARI ARIGL=$NICOTINA_ARIGL tests/run.sh
 - **The checks.** The server holds only ciphertext, the key store is owner-only, and no output
   shows a key or a token.
 - **What it needs.** A host with `--e2ee-store`, node with `libsodium-wrappers-sumo` 0.7.15 (the
-  build the TX.WTF page loads), and `TXWTF_JS` naming a txwtf checkout's `txwtf/static/js`.
-  Without them it skips.
+  build the TX.WTF page loads), and the TX.WTF web app's scripts. Those are `txwtf-spa`
+  (cy-pca/txwtf-spa): `TXWTF_SPA` names a prefix it is installed in, or a checkout of it.
+  `TXWTF_JS` still names the `js/` directory itself. Without them it skips.
 
 ```bash
-TXWTF_JS=~/src/txwtf/txwtf/static/js NODE_PATH=... ARI=$NICOTINA_ARI tests/e2ee.sh
+cvcpkg install cy-pca/txwtf-spa --prefix ~/opt/txwtf-spa
+TXWTF_SPA=~/opt/txwtf-spa NODE_PATH=... ARI=$NICOTINA_ARI tests/e2ee.sh
 ```
 
 **`tests/shell.sh`: nicotina in libcvc's application shell** (libcvc's ARIADNE_SHELL.md 4.12, the
