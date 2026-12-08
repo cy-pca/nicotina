@@ -2537,17 +2537,18 @@ else
       fail "$t: the session is still in the store after signing out"
     fi
 
-    form_focus; keys Tab; type_text "not the password"; keys Tab; keys Enter
+    # Enter in the password presses Sign in (its default: button), as in the forms below
+    form_focus; keys Tab; type_text "not the password"; keys Enter
     step "$t: a wrong password" "Wrong username or password." "Sign in to TX.WTF"
 
     start "$backend" "$xdg" "$base" -- --user grace
     step "$t: --user fills in the form" "Username: [grace"
-    form_focus; keys Tab; type_text "correct horse"; keys Tab; keys Enter
+    form_focus; keys Tab; type_text "correct horse"; keys Enter
     step "$t: the emailed code is asked for" "Two-step verification" "Signing in as grace" \
       "We emailed you a code. It expires in 5 minutes."
-    form_focus; type_text 000000; keys Tab; keys Enter
+    form_focus; type_text 000000; keys Enter # Enter in Code presses Verify
     step "$t: a wrong code" "That code didn't work. Try again, or go Back." "Code: []"
-    keys BTab; type_text 123456; keys Tab; keys Enter
+    type_text 123456; keys Enter # the field kept the focus
     step "$t: the right code signs in: her feed, empty" "$bar" \
       "Your feed is empty. Follow people, or pick Everyone."
     for _ in $(seq 5); do keys Tab; done

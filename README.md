@@ -108,6 +108,12 @@ all (below).
 - With `--credential-store`, every site's session is kept, and the next start opens each one,
   signed in.
 
+### Enter in a form
+
+Enter in a field of the sign-in form presses **Sign in**, as a click would; in the new account's
+form it presses **Create account**, and in the emailed code's form, or Settings' email code,
+**Verify** (libcvc 4.0.15's `default:` button).
+
 ### A new account, and your email address
 
 The sign-in form's **Create an account** opens a new account's form at the site picked, as the

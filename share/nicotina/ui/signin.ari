@@ -90,7 +90,9 @@ units:
       - type: group
         layout: {kind: horizontal}
         children:
+          # Enter in Username or Password presses it (libcvc 4.0.15: default: on a button).
           - button: Sign in
+            default: true
             on: (state-set "ui.cmd" "login")
             enabled_when: (!= (state-get "ui.busy") "1")
           # While another site's window is open (main.ari's peers): this form can go.
@@ -180,6 +182,7 @@ units:
         layout: {kind: horizontal}
         children:
           - button: Create account
+            default: true          # Enter in any field of the form
             on: (state-set "ui.cmd" "signup-send")
             enabled_when: (!= (state-get "ui.busy") "1")
           - button: Back
@@ -211,6 +214,7 @@ units:
         layout: {kind: horizontal}
         children:
           - button: Verify
+            default: true          # Enter in Code
             on: (state-set "ui.cmd" "verify")
             enabled_when: (!= (state-get "ui.busy") "1")
           - button: Back

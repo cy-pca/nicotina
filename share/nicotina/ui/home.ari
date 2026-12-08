@@ -248,6 +248,7 @@ units:
                   - input_text: Code
                     bind: set.email_code
                   - button: Verify
+                    default: true  # Enter in Code
                     on: (state-set "ui.cmd" "email-verify")
               - text: ""
                 bind: set.email_note
