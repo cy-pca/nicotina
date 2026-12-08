@@ -2700,12 +2700,13 @@ else
     fail "$t: the store keeps $(sessions_in "$store") sessions, not 2"
   fi
   # The second's menu: up from its first item past those the host adds at its end (Quit, then
-  # Restart, which would keep the session; from libcvc 4.0.12 Permissions... before them too) to
-  # its own last, Sign out.
+  # Restart, which would keep the session; from libcvc 4.0.12 Permissions... before them too, and
+  # from 4.0.14 Bring to front before those, SH19a) to its own last, Sign out.
   keys F10; keys Right; keys Right; keys Up; keys Up; keys Up
   case "$("$ARI" info 2>/dev/null | head -1)" in
     *"libcvc 4.0."[0-9]")"*|*"libcvc 4.0.1"[01]")"*|*"libcvc 3."*) ;;
-    *) keys Up ;;
+    *"libcvc 4.0.1"[23]")"*) keys Up ;;
+    *) keys Up; keys Up ;;
   esac
   keys Enter
   step "$t: the second's Sign out: its window and menu go" "Signed in to $hostport." "$bar"

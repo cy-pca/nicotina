@@ -141,8 +141,6 @@ run_shell shell-open orrery.aria
 served "$out/shell-stub.log" >"$out/shell-served.txt"
 check "the application in the post opens at once, its badge in its title: the stub's origin, pinned" \
   "$out/shell-open.txt" "Orrery [$hostport, pinned, signed" "Mercury Venus Earth Mars"
-check "... beside nicotina, as the shell's own application: its menu in the shell's bar" \
-  "$out/shell-open.txt" " nicotina " " Orrery "
 check_not "... with no sheet before it" "$out/shell-open.txt" "Open Orrery?"
 check "... its dataset loaded from the pack" "$out/shell-open.txt" "Sun: ready"
 check "... and it finds no session of nicotina's: the shell keeps credentials per principal" \
@@ -157,13 +155,23 @@ else
 fi
 check_not "... its request for the account never left the shell (no credential to send), nor came as ada's" \
   "$out/shell-served.txt" "none None GET /user/" "valid ada GET /apps/orrery.aria"
+# The shell's bar is Apps, Settings, Help, Windows (libcvc 4.0.14, SH19): each running application
+# is a submenu of Apps, the one opened from the post beside nicotina.
+run_shell shell-open-apps orrery.aria Apps
+check "... beside nicotina, as the shell's own application: its menu in the shell's Apps menu" \
+  "$out/shell-open-apps.txt" "nicotina ▸" "Orrery ▸"
 
-# 4. nicotina's menu in the shell's bar: its application menu, titled by its name, holds main.ari's
-# own menu as Sites, not a second "nicotina" (docs/COMPONENTS.md 3.12).
-run_shell shell-menu about-orrery " nicotina "
+# 4. nicotina's menu in the shell: Apps > nicotina, its application menu, holds main.ari's own menu
+# as Sites, not a second "nicotina" (docs/COMPONENTS.md 3.12).
+run_shell shell-menu about-orrery Apps nicotina Sites
 check "nicotina's menu in the shell: main.ari's own menu inside it is Sites" \
-  "$out/shell-menu.txt" "Sites" "Sign in to another site"
-check_not "... not nicotina > nicotina" "$out/shell-menu.txt" "nicotina ▸"
+  "$out/shell-menu.txt" "Sites ▸" "Sign in to another site"
+n=$(grep -o "nicotina ▸" "$out/shell-menu.txt" | wc -l)
+if [ "$n" = 1 ]; then
+  pass "... not nicotina > nicotina"
+else
+  fail "nicotina ▸ shows $n times in its own menu" "$out/shell-menu.txt"
+fi
 
 no_secrets_in_output "$work/tokens"
 finish
