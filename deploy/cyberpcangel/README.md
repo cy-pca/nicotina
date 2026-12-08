@@ -18,6 +18,17 @@ on, in the first release after 4.0.10. Before that the page would draw half-bloc
 nicotina-term. ari also speaks kitty's graphics protocol, but through Unicode placeholders,
 which no browser terminal draws yet.
 
+**cvc-image-worker.js.** Each site also gets arigl-web's `cvc-image-worker.js`, beside its
+`arigl.js` or `ari.js`, when the package has it: libcvc's single-threaded pages have it from
+transfix/libcvc#1775 on, in the first release after that merges. The page hands each still
+picture to the worker, where the browser decodes it (`createImageBitmap`, read back through an
+`OffscreenCanvas`) off the page's thread. A package without the file decodes with stb on the
+page's thread, as before: about half a second of a frame for each 3000x2250 photo, which is what
+made a feed of pictures slow. `stage.sh` copies it only when it is there, so an older package
+still stages. It is a same-origin worker, which the CSP allows: with no `worker-src`,
+`script-src 'self'` decides. A `blob:` worker would need the CSP to list `blob:`, which it
+doesn't. verify.py checks that each site serves it as JavaScript with the page's CSP.
+
 Both run `main.ari` against **https://tx.wtf**. The sign-in form's Site combo offers every site
 of the TX.WTF fleet, the 15 in [share/nicotina/fleet.policy](../../share/nicotina/fleet.policy).
 cyberpcangel.com is not a TX.WTF instance, so the API is cross-origin, and the page config names
