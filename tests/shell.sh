@@ -161,16 +161,25 @@ run_shell shell-open-apps orrery.aria Apps
 check "... beside nicotina, as the shell's own application: its menu in the shell's Apps menu" \
   "$out/shell-open-apps.txt" "nicotina ▸" "Orrery ▸"
 
-# 4. nicotina's menu in the shell: Apps > nicotina, its application menu, holds main.ari's own menu
-# as Sites, not a second "nicotina" (docs/COMPONENTS.md 3.12).
-run_shell shell-menu about-orrery Apps nicotina Sites
-check "nicotina's menu in the shell: main.ari's own menu inside it is Sites" \
-  "$out/shell-menu.txt" "Sites ▸" "Sign in to another site"
+# 4. nicotina's menu in the shell: Apps > nicotina, its application menu, has main.ari's own menu's
+# items first, straight in it (role: app, libcvc 4.0.14), with no Sites submenu and no second
+# "nicotina", then the site signed in to, then the shell's commands for nicotina. main.ari's own
+# Quit is hidden there, the shell's Quit nicotina doing the same (docs/COMPONENTS.md 3.12).
+run_shell shell-menu about-orrery Apps nicotina
+check "nicotina's menu in the shell: main.ari's own items first, straight in it" \
+  "$out/shell-menu.txt" "Sign in to another site" "Sign out of every site" "$hostport ▸" \
+  "Quit nicotina"
+check_not "... not under a Sites submenu" "$out/shell-menu.txt" "Sites ▸"
 n=$(grep -o "nicotina ▸" "$out/shell-menu.txt" | wc -l)
 if [ "$n" = 1 ]; then
   pass "... not nicotina > nicotina"
 else
   fail "nicotina ▸ shows $n times in its own menu" "$out/shell-menu.txt"
+fi
+if grep -E "│ Quit +│" "$out/shell-menu.txt" >/dev/null; then
+  fail "... main.ari's own Quit shows beside the shell's Quit nicotina" "$out/shell-menu.txt"
+else
+  pass "... main.ari's own Quit hidden, the shell's Quit nicotina doing it"
 fi
 
 no_secrets_in_output "$work/tokens"
