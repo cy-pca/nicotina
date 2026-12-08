@@ -6,12 +6,13 @@
 PAYLOAD is stage.sh's OUT. For each site it has (nicotina, nicotina-term, and nicotina-pixels when
 stage.sh made it) every staged file must be served byte for byte, uncompressed, with the page's Content-Security-Policy; the site's directory
 URL must serve its page (index.html, or ari.html for the terminal), and the URL without the
-trailing slash must redirect to it. cvc-image-worker.js, where stage.sh staged it, must be served as
-JavaScript, and the CSP must let the page start it. Python's urllib only (the CI runner's curl is
-broken).
+trailing slash must redirect to it. libcvc's page helpers (cvc-*.js, where stage.sh staged them) must
+be served as JavaScript, and the CSP must let the page load them; no Permissions-Policy may turn off
+the mic or camera a conference uses. Python's urllib only (the CI runner's curl is broken).
 """
 import json
 import pathlib
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -60,6 +61,17 @@ def main():
         # Chrome refuses every attachment from the instance ("Media load rejected by URL safety
         # check").
         check("media-src 'self' blob:" in csp, "Content-Security-Policy lets video and audio play")
+        # A conference's mic and camera (cvcMedia's AudioWorklet and SDL's getUserMedia): a
+        # Permissions-Policy (none today; a site-wide header from the WordPress beside these
+        # would be one) must leave them to the page, or the browser refuses them with no prompt.
+        policy = headers.get("Permissions-Policy", "")
+        off = []
+        for feature in ("microphone", "camera"):
+            m = re.search(rf"(?:^|,)\s*{feature}=(\([^)]*\)|\S+)", policy)
+            if m and "self" not in m.group(1) and "*" not in m.group(1):
+                off.append(f"{feature}={m.group(1)}")
+        check(not off, "no Permissions-Policy turns off the mic or camera"
+              + (f" ({', '.join(off)})" if off else ""))
         # Each site the page config lets the document reach (--net-allow) must be in the CSP's
         # connect-src and media-src too, or the browser blocks it: the Site combo would offer a
         # site the page can't sign in to.
@@ -85,15 +97,20 @@ def main():
             rel = f.relative_to(root).as_posix()
             status, fheaders, body = get(f"{base}/{site}/{rel}")
             check(status == 200 and body == f.read_bytes(), rel)
-            if rel == "cvc-image-worker.js":
-                # The worker the page decodes pictures in (stage.sh stages it when arigl-web has
-                # it). The page's CSP must let it start a same-origin worker (worker-src, else
-                # child-src, script-src, default-src); a worker runs under its own response's CSP,
-                # so that must be the page's; and a worker script must be served as JavaScript.
-                # Otherwise the page decodes its pictures on its own thread, as before the worker.
-                src = next((directives[d] for d in ("worker-src", "child-src", "script-src",
-                                                    "default-src") if d in directives), [])
-                check("'self'" in src, "  Content-Security-Policy lets the page start it")
+            if re.fullmatch(r"cvc-[a-z0-9-]+\.js", rel):
+                # libcvc's page helpers (stage.sh stages each the package has), which the module
+                # loads from beside itself: a worker (cvc-image-worker.js, the pictures) or an
+                # AudioWorklet module (cvc-audio-worklet.js, a conference's mic and speaker). The
+                # CSP must let the page load them from 'self' as a script (script-src, else
+                # default-src) and as a worker (worker-src, else child-src, script-src,
+                # default-src). Refused, the module falls back to stb on the page's thread, or to
+                # a blob: URL this CSP refuses too. A worker runs under its own response's CSP,
+                # so that must be the page's, and a worker or worklet must be served as JavaScript.
+                for chain in (("script-src", "default-src"),
+                              ("worker-src", "child-src", "script-src", "default-src")):
+                    src = next((directives[d] for d in chain if d in directives), [])
+                    check("'self'" in src, f"  Content-Security-Policy lets the page load it"
+                          f" ({chain[0]})")
                 kind = fheaders.get("Content-Type", "").split(";")[0].strip()
                 check(kind in ("text/javascript", "application/javascript"),
                       f"  served as JavaScript ({kind or 'no type'})")
