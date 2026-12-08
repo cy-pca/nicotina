@@ -6,9 +6,9 @@
 PAYLOAD is stage.sh's OUT. For each site it has (nicotina, nicotina-term, and nicotina-pixels when
 stage.sh made it) every staged file must be served byte for byte, uncompressed, with the page's Content-Security-Policy; the site's directory
 URL must serve its page (index.html, or ari.html for the terminal), and the URL without the
-trailing slash must redirect to it. cvc-image-worker.js, where stage.sh staged it, must be served as
-JavaScript, and the CSP must let the page start it. Python's urllib only (the CI runner's curl is
-broken).
+trailing slash must redirect to it. cvc-image-worker.js and cvc-audio-worklet.js, where stage.sh
+staged them, must be served as JavaScript, and the CSP must let the page load them. Python's urllib
+only (the CI runner's curl is broken).
 """
 import json
 import pathlib
@@ -17,6 +17,10 @@ import urllib.error
 import urllib.request
 
 PAGES = {"nicotina": "index.html", "nicotina-term": "ari.html", "nicotina-pixels": "ari.html"}
+# The files a page's module loads by name from beside its .js, and the CSP directives that decide
+# whether it may, in fallback order: a worker's worker-src, an AudioWorklet's (addModule) script-src.
+BESIDE = {"cvc-image-worker.js": ("worker-src", "child-src", "script-src", "default-src"),
+          "cvc-audio-worklet.js": ("script-src", "default-src")}
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -85,15 +89,15 @@ def main():
             rel = f.relative_to(root).as_posix()
             status, fheaders, body = get(f"{base}/{site}/{rel}")
             check(status == 200 and body == f.read_bytes(), rel)
-            if rel == "cvc-image-worker.js":
-                # The worker the page decodes pictures in (stage.sh stages it when arigl-web has
-                # it). The page's CSP must let it start a same-origin worker (worker-src, else
-                # child-src, script-src, default-src); a worker runs under its own response's CSP,
-                # so that must be the page's; and a worker script must be served as JavaScript.
-                # Otherwise the page decodes its pictures on its own thread, as before the worker.
-                src = next((directives[d] for d in ("worker-src", "child-src", "script-src",
-                                                    "default-src") if d in directives), [])
-                check("'self'" in src, "  Content-Security-Policy lets the page start it")
+            if rel in BESIDE:
+                # A file the page's module loads by name (stage.sh stages each one arigl-web has):
+                # the page's CSP must let it load from 'self' (the directive that decides it, else
+                # the ones it falls back to); a worker runs under its own response's CSP, so that
+                # must be the page's; and a worker or worklet script must be served as JavaScript.
+                # Otherwise the page goes without it: pictures decoded on its own thread, or a
+                # conference's mic and speaker on SDL's.
+                src = next((directives[d] for d in BESIDE[rel] if d in directives), [])
+                check("'self'" in src, "  Content-Security-Policy lets the page load it")
                 kind = fheaders.get("Content-Type", "").split(";")[0].strip()
                 check(kind in ("text/javascript", "application/javascript"),
                       f"  served as JavaScript ({kind or 'no type'})")

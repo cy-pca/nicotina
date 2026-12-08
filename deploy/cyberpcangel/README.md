@@ -29,6 +29,24 @@ still stages. It is a same-origin worker, which the CSP allows: with no `worker-
 `script-src 'self'` decides. A `blob:` worker would need the CSP to list `blob:`, which it
 doesn't. verify.py checks that each site serves it as JavaScript with the page's CSP.
 
+**cvc-audio-worklet.js.** Each site also gets arigl-web's `cvc-audio-worklet.js` when the package
+has it (from transfix/libcvc#1412 on, arigl-web 4.0.3). These are cvcMedia's AudioWorklets, a
+conference's mic and speaker, as in cyprty's rooms. arigl.js loads them once a document joins a
+conference; nicotina doesn't join one yet, but a page that mounts conference components with it
+would. Without the file arigl.js tries the copy in arigl.wasm from a `blob:` URL. This CSP refuses
+that (`script-src` has no `blob:`), and the mic and speaker fall back to SDL's Web Audio on the
+page's thread, which a busy frame interrupts. `addModule` from the page's own directory is
+`script-src 'self'`. `stage.sh` says when a module loads one of these files and the package lacks
+it.
+
+What else a conference needs from these pages, checked in headless Chromium with this CSP:
+- the mic and the camera: no `Permissions-Policy`, so `getUserMedia` works on the page's origin;
+- the relay's socket (cyprty's is `wss://cyberpcangel.com/cyprty-ws`): `connect-src 'self'`
+  covers it in Chromium.
+  - Firefox is unchecked. It refused `wss://` for an `https://` source (2026-12-06), and may treat
+    `'self'` the same.
+  - A page here that joins a room should add `wss://cyberpcangel.com` to `connect-src` first.
+
 Both run `main.ari` against **https://tx.wtf**. The sign-in form's Site combo offers every site
 of the TX.WTF fleet, the 15 in [share/nicotina/fleet.policy](../../share/nicotina/fleet.policy).
 cyberpcangel.com is not a TX.WTF instance, so the API is cross-origin, and the page config names

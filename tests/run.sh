@@ -169,11 +169,12 @@ fi
 stage=$work/stage
 mkdir -p "$stage/web/xterm" "$stage/tmp" "$stage/apache/sites-enabled"
 # With xterm.js's image addon, stage.sh adds nicotina-pixels: the terminal page asking for its
-# pictures in pixels. With cvc-image-worker.js (libcvc's from transfix/libcvc#1775 on), each site
-# gets it beside its arigl.js or ari.js, which decode pictures in it.
+# pictures in pixels. With cvc-image-worker.js (libcvc's from transfix/libcvc#1775 on) and
+# cvc-audio-worklet.js (a conference's mic and speaker), each site gets them beside its arigl.js or
+# ari.js, which load them by name.
 for f in index.html arigl-web.js arigl-web.css arigl.js arigl.wasm ari.html ari.js ari.wasm \
          ari-web.js ari-web.css LICENSE THIRD_PARTY_NOTICES.md xterm/xterm.js xterm/addon-image.js \
-         cvc-image-worker.js; do
+         cvc-image-worker.js cvc-audio-worklet.js; do
   echo stand-in >"$stage/web/$f"
 done
 { bash "$root/deploy/cyberpcangel/stage.sh" "$stage/web" "$root/share/nicotina" "$stage/payload" &&
@@ -185,27 +186,32 @@ cat "$stage/payload/nicotina-pixels/ariadne.config.json" >"$out/web-pixels-confi
 check "nicotina-pixels' page config asks for pictures in pixels, and reaches the fleet" \
   "$out/web-pixels-config.txt" '"--graphics", "iterm",' '"--net-allow", "https://tx.wtf"'
 no_worker=""
-for f in nicotina/arigl.js nicotina/cvc-image-worker.js nicotina-term/ari.js \
-         nicotina-term/cvc-image-worker.js nicotina-pixels/ari.js nicotina-pixels/cvc-image-worker.js; do
-  [ -f "$stage/payload/$f" ] || no_worker="$no_worker $f"
+for s in nicotina nicotina-term nicotina-pixels; do
+  for f in cvc-image-worker.js cvc-audio-worklet.js; do
+    [ -f "$stage/payload/$s/$f" ] || no_worker="$no_worker $s/$f"
+  done
 done
 if [ -z "$no_worker" ]; then
-  pass "each site has the picture-decode worker beside its module"
+  pass "each site has the picture-decode worker and the audio worklets beside its module"
 else
   fail "the web payload lacks:$no_worker"
 fi
 # Without the addon there is no nicotina-pixels, and nicotina-deploy.sh still takes the payload;
-# without the worker (an arigl-web before transfix/libcvc#1775) no site has it, and it still stages.
-rm "$stage/web/xterm/addon-image.js" "$stage/web/cvc-image-worker.js"
+# without the worker and the worklets (an older arigl-web) no site has them, and it still stages,
+# saying that arigl.js loads the worklets it lacks.
+echo "locateFile('cvc-audio-worklet.js')" >"$stage/web/arigl.js"
+rm "$stage/web/xterm/addon-image.js" "$stage/web/cvc-image-worker.js" \
+  "$stage/web/cvc-audio-worklet.js"
 { bash "$root/deploy/cyberpcangel/stage.sh" "$stage/web" "$root/share/nicotina" "$stage/payload2" &&
   ls "$stage/payload2" && tar czf - -C "$stage/payload2" $(ls "$stage/payload2") |
   NICOTINA_TMPDIR="$stage/tmp" NICOTINA_APACHE_ETC="$stage/apache" \
     bash "$root/deploy/cyberpcangel/nicotina-deploy.sh"; } >"$out/web-payload2.txt" 2>&1 || true
-check "an arigl-web without the image addon or the worker still deploys" "$out/web-payload2.txt" \
-  "payload ok:"
+check "an arigl-web without the image addon, the worker or the worklets still deploys" \
+  "$out/web-payload2.txt" "payload ok:" "has no cvc-audio-worklet.js, which arigl.js loads"
 check_not "... with no nicotina-pixels" "$out/web-payload2.txt" "nicotina-pixels"
-find "$stage/payload2" -name cvc-image-worker.js >"$out/web-worker2.txt" 2>&1 || true
-check_not "... and no worker" "$out/web-worker2.txt" "cvc-image-worker.js"
+find "$stage/payload2" -name 'cvc-*.js' >"$out/web-worker2.txt" 2>&1 || true
+check_not "... and no worker or worklets" "$out/web-worker2.txt" "cvc-image-worker.js" \
+  "cvc-audio-worklet.js"
 launch launcher-nodisplay -- --instance "$base"
 check "launcher: no display gets ari" "$out/launcher-nodisplay.txt" "$ARI 'run' '--net'"
 launch launcher-ssh DISPLAY= SSH_CONNECTION="10.0.0.2 5000 10.0.0.1 22" -- --instance "$base"
