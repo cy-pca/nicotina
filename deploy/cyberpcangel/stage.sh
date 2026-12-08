@@ -43,15 +43,21 @@ site() {  # site DIR FILE...: the documents, the config, the licenses, then the 
   if [[ -n "$built_from" ]]; then printf '%s\n' "$built_from" > "$dir/.built-from"; fi
 }
 
-site "$out/nicotina" index.html arigl-web.js arigl-web.css arigl.js arigl.wasm
-term=(ari.html ari.js ari.wasm ari-web.js ari-web.css xterm)
+# The worker the pages decode pictures in, off the page's thread (createImageBitmap), which the
+# module loads from beside its .js (arigl.js, ari.js): libcvc's from transfix/libcvc#1775 on. A
+# package without it decodes them with stb on the page's thread, as before.
+worker=()
+if [[ -f "$web/cvc-image-worker.js" ]]; then worker=(cvc-image-worker.js); fi
+
+site "$out/nicotina" index.html arigl-web.js arigl-web.css arigl.js arigl.wasm "${worker[@]}"
+term=(ari.html ari.js ari.wasm ari-web.js ari-web.css xterm "${worker[@]}")
 if [[ -f "$web/ari_tvision.html" ]]; then term+=(ari_tvision.html ari_tvision.js ari_tvision.wasm); fi
 site "$out/nicotina-term" "${term[@]}"
 # The same FTXUI page with --graphics iterm, which an arigl-web whose ari.html loads xterm.js's
 # image addon draws in pixels: pictures as iTerm2 inline images, which the terminal scales to their
 # cells. An arigl-web without the addon would draw half-blocks there, so no site then.
 if [[ -f "$web/xterm/addon-image.js" ]]; then
-  site "$out/nicotina-pixels" ari.html ari.js ari.wasm ari-web.js ari-web.css xterm
+  site "$out/nicotina-pixels" ari.html ari.js ari.wasm ari-web.js ari-web.css xterm "${worker[@]}"
   sed -i 's/"flags": \[/"flags": [\n    "--graphics", "iterm",/' "$out/nicotina-pixels/ariadne.config.json"
   grep -q '"--graphics", "iterm",' "$out/nicotina-pixels/ariadne.config.json" ||
     { echo "stage: could not add --graphics iterm to nicotina-pixels' config" >&2; exit 1; }
