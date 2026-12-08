@@ -23,7 +23,7 @@
 
 meta:
   name: TX.WTF profile
-  min_libcvc: 4.0.9
+  min_libcvc: 4.0.14
 
 requires:
   - net

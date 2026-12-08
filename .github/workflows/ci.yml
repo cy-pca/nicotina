@@ -173,14 +173,14 @@ jobs:
             ~/nicotina-ci/deps/share/libcvc/ariadne/components/shell.ari ~/nicotina-ci/playwright
       # A feed of 30 phone-size pictures, one opened in the viewer, and Back (tests/web_media.py):
       # the feed draws txwtf's previews, and Back fetches, decodes and uploads none of them again.
-      # The 10 s in the viewer stay under arigl-web 4.0.12's 30 s idle drop; once a release has
-      # transfix/libcvc#1760 (a 5-minute idle), --dwell 40 checks a longer look too.
+      # 40 s in the viewer: past the 30 s idle drop of arigl-web before 4.0.14, which libcvc 4.0.14's
+      # media cache (transfix/libcvc#1760) made 5 minutes.
       - name: tests/web_media.py
         env:
           WEB_MEDIA_OUT: ${{ runner.temp }}/web-media
         run: |
           python3 tests/web_media.py ~/nicotina-web/share/arigl-web ~/nicotina-ci/playwright \
-            --previews --size 2400x1800 --dwell 10 --check
+            --previews --size 2400x1800 --dwell 40 --check
       - name: Keep the outputs
         if: always()
         uses: actions/upload-artifact@v4

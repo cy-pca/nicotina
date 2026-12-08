@@ -32,7 +32,7 @@ depends:
   build: []
   runtime:
     - name: ari
-      version: ">=4.0.9"
+      version: ">=4.0.14"
   host_tools: []
 
 build:
