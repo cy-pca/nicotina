@@ -4,8 +4,8 @@
 #
 #   stats    requests a second over the last minute, hour and day, and today's busiest minute;
 #            the live connections and the users online; the countries with the most requests
-#            over the last day or week, each with its share (and its regions, once txwtf lists
-#            them); requests a day over the last 30 days, in libcvc's chart: (a terminal draws a
+#            over the last day or week, each with its share, and the regions (states,
+#            provinces) with the most; requests a day over the last 30 days, in libcvc's chart: (a terminal draws a
 #            32-column sparkline). Asked again every minute while it shows (stats-tick), as
 #            txwtf computes the figures at most once a minute.
 #
@@ -267,8 +267,8 @@ functions: |
           "share" (stats-share share)
           "bar" (share-bar share)))
   ;; One window's table (day or week: the countries section's, c): stats.<name>.head, .rows (the
-  ;; countries, then Other) and .regions (states, provinces: not in txwtf's reply yet; shown when
-  ;; it has them).
+  ;; countries, then Other) and .regions (states, provinces, ISO 3166-2: txwtf lists those over
+  ;; the same threshold; none, and the table isn't shown).
   (defun stats-window-rows (c name span)
     (let ((w (opt c name nil)) (k (str-concat "stats." name)))
       (if (= (type-of w) "nil")
@@ -282,7 +282,7 @@ functions: |
             (if (> (int (opt other "requests" 0)) 0)
               (append rows (stats-row "Other" (opt other "requests" 0) (opt other "share" 0))))
             (set regions (collections.map (opt w "regions" (list))
-                           (lambda (e) (stats-row (opt e "region" (opt e "name" ""))
+                           (lambda (e) (stats-row (opt e "region" "")
                                                   (opt e "requests" 0) (opt e "share" 0)))))
             (state-set-tree k
               (dict "head" (clip (if (= total 0) (str-concat "No requests in " span ".")

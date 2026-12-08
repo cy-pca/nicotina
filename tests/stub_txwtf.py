@@ -88,11 +88,23 @@ Live updates, as txwtf's /ws routes (txwtf/api/websocket.py):
   GET  /ws/events?channels=&ticket=  a WebSocket: {"type": "connected", channels, user_id}, then
                                      {"type": "event", channel, data} for each notification of the
                                      ticket's user (notifications.user.<id>), "pong" to a ping; a
-                                     refused ticket closes with 4001
+                                     refused ticket closes with 4001. {"type": "subscribe",
+                                     "channel": "traffic.live"} from an account that held
+                                     StatsTrafficView at connect (ada, mary): "subscribed", then
+                                     {"type": "traffic.live", "data"} (stub_admin's TRAFFIC_LIVE)
+                                     at once and every 10 s, the permission checked at each; gone,
+                                     {"type": "unsubscribed", channel, "reason": "permission"} and
+                                     no more. From anyone else, {"type": "error", "message":
+                                     "Channel not allowed: traffic.live"}. "unsubscribe" stops it
   POST /stub/push {type, from, conversation_id, text}   (tests only) a notification for ada now,
                                      pushed to her sockets: type direct_message also puts the text
                                      in the conversation, from that user
   POST /stub/drop                    (tests only) every socket closed (1001), as a restart would
+  POST /stub/traffic {pause, deny, push, fail_series}   (tests only) traffic.live: pause true
+                                     holds the pushes (false lets them go); deny, a username
+                                     whose StatsTrafficView is gone ("" none); push true, each
+                                     subscribed socket's next push now; fail_series N, the next
+                                     N GET /admin/traffic/series a 500, as a site that failed
 
 Notifications and the custom emoji list:
 
@@ -119,13 +131,18 @@ The site's public traffic figures (cy-pca/txwtf's TA7, txwtf/api/public_stats.py
   GET  /stats/public         no auth -> PublicStatsResponse: requests a second (over the last
                              minute, hour and day, and today's busiest minute), live connections
                              and users online, the countries with the most requests over the
-                             last day and week, and requests a day for 30 days; the same figures
-                             each run, the days counted back from today. A section hidden is
-                             null; turned off, 404 "Public stats are turned off"
+                             last day and week with the regions (US-TX ...) among them, and
+                             requests a day for 30 days; the same figures each run, the days
+                             counted back from today. A section hidden is null; turned off, 404
+                             "Public stats are turned off". min_clients and max_countries are
+                             what PUT /admin/traffic/public last set (stub_admin.py)
   POST /stub/public-stats    {enabled, hidden_sections, refuse}: what /stats/public shows from
                              now on, as an administrator sets it (PUT /admin/traffic/public);
                              refuse: a country code, and it answers as txwtf's country policy
-                             refuses a request from there (403 CountryRefused)
+                             refuses a request from there (403 CountryRefused, Cache-Control:
+                             no-store), and so do the /admin/traffic/ routes
+  POST /stub/traffic         {pause}: (tests only) the traffic.live pushes held (true) or let go
+                             again (false), as a socket whose pushes stopped coming
   POST /email/verify/send    Bearer -> {success, message}: the code (VERIFY_CODE) "sent"; the
                              log says to whom
   POST /email/verify         Bearer, {code} -> {success, message}, or 400 "Invalid
@@ -150,7 +167,9 @@ Accounts (password "correct horse" for all of them):
          disable, enable and turn two-step sign-in off for, one for each terminal backend (no
          API turns the second factor back on)
 
-ada is the instance's administrator (is_admin): the admin routes answer her alone.
+ada is the instance's administrator (is_admin): the admin routes answer her alone. mary is in
+txwtf's site_admin group (StatsTrafficView, no is_admin): the traffic's live, series and top
+answer her too, and her GET /perms/user lists the permission.
 
 The instance may sit below a path (--instance http://host:port/txwtf): a route matches from
 the first of its known top-level segments (/user/, /billing/, /social/, /uploads/, /static/).
@@ -678,12 +697,20 @@ MAIL = None  # stub_mail.Mail: the /mail routes
 # /stats/public, as txwtf's public_stats computes it (PublicStatsResponse): its sections in order,
 # and what POST /stub/public-stats last set (enabled, hidden_sections).
 PUBLIC_SECTIONS = ("rates", "live", "countries", "daily")
-PUBLIC_CONFIG = {"enabled": True, "hidden_sections": [], "refuse": ""}
+PUBLIC_CONFIG = {"enabled": True, "hidden_sections": [], "refuse": "", "min_clients": 10,
+                 "max_countries": 10}
 # Requests in each window, and the countries over the threshold: the rest are in other.
 PUBLIC_COUNTRIES = {
     "day": (86400, [("US", 41000), ("DE", 17200), ("GB", 9100), ("BR", 4300), ("JP", 2400)]),
     "week": (604800, [("US", 251000), ("DE", 120500), ("GB", 61000), ("FR", 30200),
                       ("BR", 28800), ("JP", 15100), ("CA", 9000)]),
+}
+# And the regions over the threshold (ISO 3166-2), each with its country: txwtf always sends the
+# list, empty where none is.
+PUBLIC_REGIONS = {
+    "day": [("US-TX", "US", 12400), ("US-CA", "US", 9800), ("DE-BY", "DE", 4100)],
+    "week": [("US-TX", "US", 70100), ("US-CA", "US", 61500), ("DE-BY", "DE", 25300),
+             ("GB-ENG", "GB", 22000)],
 }
 
 
@@ -710,15 +737,19 @@ def public_stats():
         body["live"] = {"connections": 42, "users_online": 17, "online_seconds": 300}
     if "countries" in shown:
         hour = now.replace(minute=0, second=0)
-        countries = {"min_clients": 10}
+        countries = {"min_clients": PUBLIC_CONFIG.get("min_clients", 10)}
+        most = PUBLIC_CONFIG.get("max_countries", 10)
         for name, (span, rows) in PUBLIC_COUNTRIES.items():
             total = 80000 if name == "day" else 540000
+            rows = rows[:most]
             shown_n = sum(n for _, n in rows)
             countries[name] = {
                 "start": (hour - datetime.timedelta(seconds=span - 3600)).isoformat(),
                 "end": now.isoformat(), "total": total,
                 "countries": [{"country": c, "requests": n, "share": n / total} for c, n in rows],
-                "other": {"requests": total - shown_n, "share": (total - shown_n) / total}}
+                "other": {"requests": total - shown_n, "share": (total - shown_n) / total},
+                "regions": [{"region": r, "country": c, "requests": n, "share": n / total}
+                            for r, c, n in PUBLIC_REGIONS[name][:most]]}
         body["countries"] = countries
     if "daily" in shown:
         body["daily"] = [
@@ -1051,6 +1082,7 @@ class State:
         self.next_dm = 90000
         self.tickets = {}  # a /ws/ticket's ticket -> its user, until redeemed
         self.sockets = []  # (username, queue of what to send) for each /ws/events socket
+        self.traffic_paused = False  # /stub/traffic: traffic.live's pushes held
         self.next_notification = 600
         self.arrived = False  # whether ARRIVAL has come (on ivy's first GET of her conversations)
         self.keys = {}     # username -> the published identity, signed prekey, one-time prekeys
@@ -1220,11 +1252,13 @@ def make_handler(state):
         def log_message(self, fmt, *args):  # quiet: the JSON log is the record
             pass
 
-        def reply(self, status, body):
+        def reply(self, status, body, headers=None):
             data = json.dumps(body).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))
+            for key, value in (headers or {}).items():
+                self.send_header(key, value)
             self.end_headers()
             self.wfile.write(data)
             return status
@@ -1359,7 +1393,8 @@ def make_handler(state):
                     return self.reply(403, {
                         "detail": "This server does not accept connections from your country "
                                   f"({country}).",
-                        "error": "CountryRefused", "country": country}), user
+                        "error": "CountryRefused", "country": country},
+                        {"Cache-Control": "no-store"}), user
                 if not PUBLIC_CONFIG["enabled"]:
                     return self.reply(404, {"detail": "Public stats are turned off"}), user
                 data = json.dumps(public_stats()).encode("utf-8")
@@ -1377,6 +1412,20 @@ def make_handler(state):
                     s for s in body.get("hidden_sections") or [] if s in PUBLIC_SECTIONS]
                 PUBLIC_CONFIG["refuse"] = str(body.get("refuse") or "")
                 return self.reply(200, dict(PUBLIC_CONFIG)), None
+            if method == "POST" and path == "/stub/traffic":
+                body = self.json_body() or {}
+                with state.lock:
+                    if "pause" in body:
+                        state.traffic_paused = bool(body["pause"])
+                    if "deny" in body and ADMIN:
+                        ADMIN.traffic_denied = {body["deny"]} if body["deny"] else set()
+                    if "fail_series" in body and ADMIN:
+                        ADMIN.traffic_fail = int(body["fail_series"])
+                    if body.get("push"):
+                        for _, q in state.sockets:
+                            q.put("traffic")
+                state.log({"stub_traffic": body})
+                return self.reply(200, {"paused": state.traffic_paused}), None
             if method == "POST" and path == "/stub/drop":
                 with state.lock:
                     for _, q in state.sockets:
@@ -2115,6 +2164,10 @@ def make_handler(state):
             with state.lock:
                 state.sockets.append((user, q))
             uid = names_to_id(user)
+            # traffic.live (txwtf/api/websocket.py): allowed by the permission at connect; while
+            # held, pushed at once and every 10 s, the permission read again each time
+            allowed = bool(ADMIN and ADMIN.traffic_viewer(user))
+            traffic_next = None  # when the next push is due, while subscribed
             try:
                 self.ws_send(json.dumps({"type": "connected", "user_id": uid,
                                          "channels": [f"notifications.user.{uid}"]}).encode())
@@ -2126,16 +2179,55 @@ def make_handler(state):
                     if item is None:  # /stub/drop
                         self.ws_send(struct.pack("!H", 1001) + b"Going away", 0x8)
                         return
-                    if item:
+                    if item == "traffic":  # /stub/traffic's push: now
+                        if traffic_next is not None:
+                            traffic_next = 0
+                    elif item:
                         self.ws_send(json.dumps(item).encode())
+                    if traffic_next is not None and time.time() >= traffic_next and \
+                            not state.traffic_paused:
+                        if ADMIN.traffic_viewer(user):
+                            self.ws_send(json.dumps({"type": "traffic.live",
+                                                     "data": dict(stub_admin.TRAFFIC_LIVE)}).encode())
+                            state.log({"ws_traffic": "pushed", "user": user})
+                            traffic_next = time.time() + 10
+                        else:
+                            self.ws_send(json.dumps({"type": "unsubscribed",
+                                                     "channel": "traffic.live",
+                                                     "reason": "permission"}).encode())
+                            state.log({"ws_traffic": "unsubscribed", "reason": "permission",
+                                       "user": user})
+                            traffic_next = None
                     if select.select([self.connection], [], [], 0)[0]:
                         frame = self.ws_read()
                         if frame is None or frame[0] == 0x8:
                             return
                         if frame[0] == 0x9:
                             self.ws_send(frame[1], 0xA)
-                        elif frame[0] == 0x1 and b'"ping"' in frame[1]:
-                            self.ws_send(b'{"type": "pong"}')
+                        elif frame[0] == 0x1:
+                            try:
+                                msg = json.loads(frame[1])
+                            except ValueError:
+                                msg = {}
+                            kind = msg.get("type") if isinstance(msg, dict) else None
+                            if kind == "ping":
+                                self.ws_send(b'{"type": "pong"}')
+                            elif kind == "subscribe" and msg.get("channel") == "traffic.live":
+                                if allowed:
+                                    self.ws_send(json.dumps({"type": "subscribed",
+                                                             "channel": "traffic.live"}).encode())
+                                    traffic_next = 0
+                                    state.log({"ws_traffic": "subscribed", "user": user})
+                                else:
+                                    self.ws_send(json.dumps({
+                                        "type": "error",
+                                        "message": "Channel not allowed: traffic.live"}).encode())
+                                    state.log({"ws_traffic": "refused", "user": user})
+                            elif kind == "unsubscribe" and msg.get("channel") == "traffic.live":
+                                traffic_next = None
+                                self.ws_send(json.dumps({"type": "unsubscribed",
+                                                         "channel": "traffic.live"}).encode())
+                                state.log({"ws_traffic": "unsubscribed", "user": user})
             except (BrokenPipeError, ConnectionResetError, OSError) as e:
                 state.log({"ws": "lost", "user": user, "error": type(e).__name__})
                 return
@@ -2279,7 +2371,8 @@ def main():
         {**USERS, **AUTHORS},
         avatar_of=lambda n: (USERS.get(n) or AUTHORS[n]).get("avatar_url", DEFAULT_AVATAR),
         posts_of=lambda n: USERS[n]["post_count"] if n in USERS
-        else sum(1 for p in all_posts() if p["author"] == n))
+        else sum(1 for p in all_posts() if p["author"] == n),
+        public_config=PUBLIC_CONFIG)
     for user in args.signed_in:
         state.live[TOKENS[user]] = user
     server = ThreadingHTTPServer((args.host, args.port), make_handler(state))

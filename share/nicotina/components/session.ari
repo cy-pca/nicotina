@@ -32,6 +32,13 @@
 # Its functions (ses-...) do the work; a document that imports this file (nicotina.ari does) may
 # call them inside its own programs instead of asking.
 #
+#   traffic.*    txwtf's traffic.live channel on the same socket (docs/COMPONENTS.md 3.9), for an
+#                account with StatsTrafficView: a view sets traffic.want to "1" while it wants
+#                the pushes, and "" once it doesn't. sub says where it stands: "" (not asked),
+#                asked, on, refused; data is the last push (GET /admin/traffic/live's figures, as
+#                JSON text) and seq counts the pushes; why is "permission" once txwtf has taken
+#                the channel away for want of it, "not allowed" when it refused the subscribe;
+#                gen counts both, so a view sees each.
 #   news.items   what's new, a JSON list: {seq, kind: alert, id, text, related_type, related_id}
 #                or {seq, kind: dm, conversation, encrypted, sender_id, text}; news.seq the last
 #                one's seq. alerts.count the unread notifications; dm.rows the conversations
@@ -108,6 +115,8 @@ functions: |
       (state-set "session.dm.unread" "")
       (state-set "session.dm.count" "")
       (state-set "session.alerts.count" "")
+      (ses-traffic-reset)
+      (state-set "session.traffic.want" "")
       (ses-state "out" reason)))
   ;; The site as its own sign-in page shows it (GET /social/site-info, no sign-in needed), or its
   ;; title alone (GET /site/title) where it has no site-info. The logo only where the host draws
@@ -225,7 +234,61 @@ functions: |
   (defun ses-live-close ()
     (begin
       (if (!= (nic-sget "session.ws") "") (ws-close (nic-sget "session.ws")))
-      (state-set "session.ws" "")))
+      (state-set "session.ws" "")
+      ;; a channel is the socket's: the next one asks again
+      (if (!= (nic-sget "session.traffic.sub") "") (state-set "session.traffic.sub" ""))))
+  ;; traffic.live (txwtf's docs/STATISTICS.md, "Live push"): subscribed on the socket while a view
+  ;; wants it and the socket is on, unsubscribed once it doesn't. txwtf pushes GET
+  ;; /admin/traffic/live's figures at once and every 10 s, checking the permission each time.
+  (defun ses-traffic-reset ()
+    (begin
+      (state-set "session.traffic.sub" "")
+      (state-set "session.traffic.why" "")
+      (state-set "session.traffic.data" "")))
+  (defun ses-traffic-gen ()
+    (state-set "session.traffic.gen"
+               (+ (int (if (= (nic-sget "session.traffic.gen") "") 0 (nic-sget "session.traffic.gen"))) 1)))
+  (defun ses-traffic-send (kind)
+    (try (ws-send (nic-sget "session.ws") (json-encode (dict "type" kind "channel" "traffic.live")))
+         (catch (e) nil)))
+  (defun ses-traffic-step ()
+    (let ((want (= (nic-sget "session.traffic.want") "1")) (sub (nic-sget "session.traffic.sub")))
+      (if (and want (= sub "") (= (nic-sget "session.live") "on"))
+        (begin (state-set "session.traffic.sub" "asked") (ses-traffic-send "subscribe"))
+        (if (and (not want) (or (= sub "asked") (= sub "on")))
+          (begin (ses-traffic-reset) (ses-traffic-send "unsubscribe"))
+          (if (and (not want) (= sub "refused")) (ses-traffic-reset))))))
+  ;; One message of the socket's about the channel (d, parsed): a push, the subscription taken or
+  ;; refused, or the channel taken away.
+  (defun ses-traffic-message (d)
+    (let ((kind (nic-opt d "type" "")) (channel (nic-opt d "channel" "")))
+      (begin
+        (if (= kind "traffic.live")
+          (if (!= (nic-sget "session.traffic.want") "1") nil
+            (begin
+              ;; txwtf may push before its "subscribed": a push says so too
+              (if (= (nic-sget "session.traffic.sub") "asked") (state-set "session.traffic.sub" "on"))
+              (state-set "session.traffic.data" (json-encode (nic-opt d "data" (dict))))
+              (state-set "session.traffic.seq"
+                         (+ (int (if (= (nic-sget "session.traffic.seq") "") 0 (nic-sget "session.traffic.seq"))) 1))
+              (ses-traffic-gen))))
+        (if (and (= kind "subscribed") (= channel "traffic.live")
+                 (= (nic-sget "session.traffic.sub") "asked"))
+          (state-set "session.traffic.sub" "on"))
+        ;; unsubscribed with a reason: txwtf took it away (the permission went); without one, ours
+        (if (and (= kind "unsubscribed") (= channel "traffic.live")
+                 (= (nic-opt d "reason" "") "permission"))
+          (begin
+            (state-set "session.traffic.sub" "refused")
+            (state-set "session.traffic.why" "permission")
+            (ses-traffic-gen)))
+        ;; a subscribe refused: an error naming the channel (txwtf's "Channel not allowed: ...")
+        (if (and (= kind "error") (= (nic-sget "session.traffic.sub") "asked")
+                 (string.contains (nic-text (nic-opt d "message" "")) "traffic.live"))
+          (begin
+            (state-set "session.traffic.sub" "refused")
+            (state-set "session.traffic.why" "not allowed")
+            (ses-traffic-gen))))))
   (defun ses-live-later (why)
     (let ((w (int (if (= (nic-sget "session.live_wait") "") 1 (nic-sget "session.live_wait")))))
       (let ((w2 (math.min 60 (* 2 (math.max 1 w)))))
@@ -276,7 +339,8 @@ functions: |
                                  (+ (int (if (= (nic-sget "session.news.kick") "") 0 (nic-sget "session.news.kick"))) 1))))
                   (if (= (nic-opt d "type" "") "event")
                     (state-set "session.news.kick"
-                               (+ (int (if (= (nic-sget "session.news.kick") "") 0 (nic-sget "session.news.kick"))) 1))))))
+                               (+ (int (if (= (nic-sget "session.news.kick") "") 0 (nic-sget "session.news.kick"))) 1)))
+                  (ses-traffic-message d))))
             (if (or (= kind "close") (= kind "error"))
               (ses-live-later (str-concat kind " " (nic-text (nic-opt m "code" "")))))
             (set n (+ n 1))
@@ -295,7 +359,7 @@ functions: |
   (defun ses-live-step ()
     (if (= (nic-sget "session.state") "in")
       (if (not (has? "ws-open")) (ses-live "none")
-        (if (!= (nic-sget "session.ws") "") (ses-live-drain)
+        (if (!= (nic-sget "session.ws") "") (begin (ses-live-drain) (ses-traffic-step))
           (if (and (!= (nic-sget "session.live") "none")
                    (>= (time-now) (float (if (= (nic-sget "session.live_next") "") 0 (nic-sget "session.live_next")))))
             (ses-live-connect))))

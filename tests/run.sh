@@ -16,7 +16,10 @@
 #     -1), the hashtags, the notifications, search, a new post, another's profile, the
 #     viewer; and for ada, the stub's administrator, the Admin view's parts (the accounts, the
 #     groups, the invite codes, the site's settings, the system log, the traffic), an account and
-#     a group, none of which someone who isn't an administrator sees or asks the instance for;
+#     a group, the country policy and what the public figures show, none of which someone who
+#     isn't an administrator sees or asks the instance for; the traffic refused by the site's
+#     country policy, which leaves her signed in; for mary, in txwtf's site_admin group, the
+#     traffic alone;
 #     and for grace, who isn't, the site's traffic figures (Stats: GET /stats/public), as well as
 #     where the site hides some of them, has turned them off (404) or refuses them (403); and
 #     signed out, --start stats: the same in the sign-in form's place, asked without a session.
@@ -35,9 +38,12 @@
 #     enabled, its emailed code turned off, made an administrator and not; a group's member
 #     added, made its admin, removed; a group made and deleted; sign-up closed and opened, an
 #     invite code made and turned off; the site's title changed and back; the log filtered and
-#     paged; the traffic over a day and its busiest groups, its last minute asked again after
-#     10 s; and the instance refusing an administrator whose rights went (the accounts, then the
-#     traffic), which leaves her signed in. Stats: its countries over a week, and (FTXUI) the
+#     paged; the traffic: its last minute pushed on the socket (traffic.live) and asked for by
+#     itself once the pushes stop, each chart, a day's range, each label's busiest values; the
+#     country policy and the public figures saved, and refused in the site's words; the traffic
+#     where a series fails once (loaded by the next tick) and where the country policy refuses
+#     her; and an administrator whose rights went (the traffic's pushes taken away, then the
+#     accounts), which leaves her signed in. Stats: its countries over a week, and (FTXUI) the
 #     nicotina menu's Stats; signed out, the sign-in form's Site traffic and Back.
 #
 # The direct-message views are in 3 too: the conversations, a plaintext one, and an encrypted
@@ -318,7 +324,7 @@ if "$ARI" test --help >/dev/null 2>&1 || "$ARI" 2>&1 | grep -q "ari test"; then
     "$root/tests/session_test.ari" >"$out/session-test.txt" 2>&1
   echo "exit $?" >>"$out/session-test.txt"
   kill "$stub3_pid" 2>/dev/null
-  check "ari test: the session component (resume, guest, adopt, no token in state, sign-out)" \
+  check "ari test: the session component (resume, guest, adopt, no token in state, traffic.live, sign-out)" \
     "$out/session-test.txt" "ok   " "exit 0"
 fi
 
@@ -1269,35 +1275,99 @@ check "ari snapshot: Admin: the system log, newest first, a page of ten" \
   "2026-10-30 12:00 -            Stats Job Compl... Stats job comp..." \
   "2026-10-28 08:30 slowpoke     User Create" "[ Prev ][ Next ]  Page 1 of 2"
 check_not "ari snapshot: ... not the second page" "$out/snap-view-admin-log.txt" "Retention sweep"
-# The traffic (txwtf's /admin/traffic/..., tests/stub_admin.py): the last minute, the charts over
-# the last hour (in a terminal each curve a sparkline, its newest value and range: the stub's
-# figures depend only on a bucket's distance to the range's end), and the countries with the
-# most requests. A taller frame: the part runs past 60 rows.
+# The traffic (txwtf's /admin/traffic/..., tests/stub_admin.py): the last minute (asked for at
+# first; the site's socket may push it before the frame, so the head's end isn't checked), the
+# charts over the last hour (in a terminal each curve a sparkline, its newest value and range: the
+# stub's figures depend only on a bucket's distance to the range's end), latency the chart picked
+# first, and the countries with the most requests. A taller frame: the part runs past 60 rows.
 "$ARI" snapshot --width 80 --height 80 --net-allow "$base" --credential-store "$store" "$main" \
   --instance "$base" --start admin:traffic >"$out/snap-view-admin-traffic.txt" 2>&1
 check "ari snapshot: Admin: the traffic, its last minute" "$out/snap-view-admin-traffic.txt" \
-  "( ) Log  (*) Traffic" "The minute to 2026-12-04 12:34 UTC, every node's; asked again every 10 s." \
+  "( ) Log  (*) Traffic" "The minute to 2026-12-04 12:34 UTC, every node's; " \
   "Requests    12.4 a second, 742 requests in the minute" \
-  "Status      2xx 700 · 3xx 12 · 4xx 25 · 5xx 5" "Latency     average 18.4 ms, peak 412 ms" \
-  "Bytes       in 2.1 KB/s, out 47.5 KB/s" "Sign-ins    ok 3 · fail 1" \
-  "Refused     rate_limit 5 · country 2 · auth 1" "WebSockets  accepted 4 · refused 1" \
+  "Status      2xx 700 · 3xx 12 · 4xx 25 · 5xx 5" \
+  "Latency     average 18.4 ms, p50 9.2, p95 85, p99 240, peak 412 ms" \
+  "Bytes       in 2.1 KB/s, out 47.5 KB/s" \
+  "Clients     browser 520 · nicotina 150 · bot 40 · sdk 30 · other 2" \
+  "Sign-ins    ok 3 · fail 1" "Refused     rate_limit 5 · country 2 · auth 1" \
+  "WebSockets  accepted 4 · refused 1" \
   "Live        42 connections (node-a 20, node-b 22), 17 signed in"
-check "ari snapshot: ... the last hour's requests and connections, charted" \
+check "ari snapshot: ... the last hour's requests, each node's connections and latency, charted" \
   "$out/snap-view-admin-traffic.txt" "Range: (*) 1 h  ( ) 24 h  ( ) 7 d  ( ) 30 d" \
   "Requests, the last hour to " " UTC (x: minutes from then)." "Requests a second (" \
   "2xx: [" "] 10.33 (10..12)" "4xx: [" "] 0.417 (0.333..0.5)" "5xx: [" "] 0 (0..0.083)" "Live (" \
-  "connections: [" "] 43 (42..45)" "signed in:   [" "] 18 (17..19)"
+  "node-a:    [" "] 21 (20..23)" "node-b:    [" "] 22 (22..22)" "signed in: [" "] 18 (17..19)" \
+  "Chart: < Latency >" "Latency (ms) (" "average: [" "] 16 (15..19)" "p95:     [" "p99:     ["
 check "ari snapshot: ... the countries with the most requests" "$out/snap-view-admin-traffic.txt" \
-  "Most: (*) Countries  ( ) Groups  ( ) Refusals  ( ) Sign-ins" \
-  "3000 requests in the last hour, the most by country:" \
+  "Most: < Countries >" "3000 requests in the last hour, the most by country:" \
   "US                     1460      48.7%   ██████████" "ZZ                     240       8%      ██" \
-  "NO                     2         0.1%"
+  "NO                     2         0.1%" "[ Country policy ][ Public figures ]"
 check_not "ari snapshot: ... ten of them" "$out/snap-view-admin-traffic.txt" "SE    "
 if grep -F '"user": "ada"' "$out/stub.log" |
   grep -qF '"path": "/admin/traffic/series?name=requests&from='; then
   pass "ari snapshot: ... the requests asked for by status class, from and to"
 else
   fail "ari snapshot: ... no GET /admin/traffic/series?name=requests in the stub's log" "$out/stub.log"
+fi
+for series in "connections.live&.*group_by=node" "latency_ms&"; do
+  if grep -F '"user": "ada"' "$out/stub.log" | grep -qE "\"path\": \"/admin/traffic/series\\?name=$series"; then
+    pass "ari snapshot: ... the series $series asked for"
+  else
+    fail "ari snapshot: ... no GET /admin/traffic/series?name=$series in the stub's log" "$out/stub.log"
+  fi
+done
+# The country policy and what the public figures show, each a form an administrator saves whole.
+view admin-tpolicy tpolicy
+check "ari snapshot: the country policy, as the site has it" "$out/snap-view-admin-tpolicy.txt" \
+  "The country policy off: every country is let in." \
+  "GeoLite2 is loaded: an address is placed by its country." "Mode: (*) off  ( ) deny  ( ) allow" \
+  "Countries: []" "[x] Let in addresses it can't place" "[x] Exempt federation" \
+  "[x] Exempt the back channel (OIDC, webhooks)" "Exempt users: []" "[ Save ]"
+view admin-tpublic tpublic
+check "ari snapshot: what the public figures show, as the site has it" \
+  "$out/snap-view-admin-tpublic.txt" "The public figures (GET /stats/public): served whole." \
+  "Listed: 10 or more clients, 10 at most; clients counted in each node." \
+  "[x] Serve the public figures" "[ ] Hide the rates" "[ ] Hide requests a day" \
+  "Fewest clients: [10]" "Countries listed: [10]" "[ Save ]"
+# The country policy refusing ada's address (the stub's refuse, as txwtf's 403 CountryRefused,
+# no AccessDenied): the traffic isn't shown, and she stays signed in, her session kept.
+public_stats_refuse() { # what the stub's country policy refuses ("" nothing)
+  curl -s -o /dev/null -X POST -H 'Content-Type: application/json' -d "{\"refuse\": \"$1\"}" \
+    "$base/stub/public-stats"
+}
+public_stats_refuse NO
+"$ARI" snapshot --width 80 --height 30 --net-allow "$base" --credential-store "$store" "$main" \
+  --instance "$base" --start admin:traffic >"$out/snap-view-admin-traffic-refused.txt" 2>&1
+public_stats_refuse ""
+check "ari snapshot: the traffic refused by the site's country policy: still signed in" \
+  "$out/snap-view-admin-traffic-refused.txt" "$bar"
+check_not "ari snapshot: ... not taken for an ended session" \
+  "$out/snap-view-admin-traffic-refused.txt" "Sign in to TX.WTF" "session has expired" "Username: ["
+if [ -s "$store" ] && grep -q "^txwtf $base " "$store"; then
+  pass "ari snapshot: ... and her session still kept"
+else
+  fail "ari snapshot: ... her session was forgotten" "$out/snap-view-admin-traffic-refused.txt"
+fi
+# mary is in txwtf's site_admin group (StatsTrafficView), and no administrator: Admin opens the
+# traffic alone, without the parts' row or the administrator's settings.
+seed_store "$work/snap-siteadmin/credentials" mary
+"$ARI" snapshot --width 80 --height 60 --net-allow "$base" \
+  --credential-store "$work/snap-siteadmin/credentials" "$main" --instance "$base" --start admin \
+  >"$out/snap-view-siteadmin.txt" 2>&1
+check "ari snapshot: a site_admin who isn't an administrator: Admin is the traffic" \
+  "$out/snap-view-siteadmin.txt" "$bar" "The site's traffic" \
+  "Requests    12.4 a second, 742 requests in the minute" "Range: (*) 1 h" "Most: < Countries >"
+check_not "ari snapshot: ... no other part, no settings" "$out/snap-view-siteadmin.txt" "Admin: (" \
+  "[ Country policy ]" "That's for the instance's administrators."
+"$ARI" snapshot --width 80 --height 60 --net-allow "$base" \
+  --credential-store "$work/snap-siteadmin/credentials" "$main" --instance "$base" --start profile \
+  >"$out/snap-view-siteadmin-profile.txt" 2>&1
+check "ari snapshot: ... her profile has Admin" "$out/snap-view-siteadmin-profile.txt" \
+  "[ Refresh ][ Sign out ][ Admin ]"
+if grep -F '"user": "mary"' "$out/stub.log" | grep -qE '"path": "/(user/list|group/|invite/|logs/|admin/traffic/(country-policy|public))'; then
+  fail "the client asked an administrator's routes for a site_admin" "$out/stub.log"
+else
+  pass "the client asks a site_admin's account for the traffic alone"
 fi
 # A new account's form where sign-up is invite-only (GET /invite/mode): the code required. Here,
 # past the log's snapshot, since the stub logs each switch.
@@ -1398,8 +1468,9 @@ check "ari snapshot: ... the countries over the last day, with their shares" \
 check "ari snapshot: ... requests a day for 30 days, charted" "$out/snap-view-stats.txt" \
   "Requests a day, the 30 days to " " (x: days from then)." "Today so far 63,600; the busiest day " \
   ", 68,000 requests." "Requests a day (thousands) (x -29..0)" "thousands: [" "] 63.6 (53.6..68)"
-check_not "ari snapshot: ... nothing hidden" "$out/snap-view-stats.txt" "This site doesn't show" \
-  "Regions"
+check "ari snapshot: ... and the regions with the most, among them" "$out/snap-view-stats.txt" \
+  "Regions" "US-TX                  12,400    15.5%   ███" "DE-BY                  4,100     5.1%    █"
+check_not "ari snapshot: ... nothing hidden" "$out/snap-view-stats.txt" "This site doesn't show"
 if grep -F '"path": "/stats/public"' "$out/stub.log" | grep -qF '"user": "grace"'; then
   pass "ari snapshot: ... asked of GET /stats/public"
 else
@@ -2149,28 +2220,111 @@ else
     step "$t: Events: all again" "events, the newest first" "Setting Change"
     keys Tab; keys Enter # Next
     step "$t: Next: an older page" "Page 2 of "
-    # Traffic: the last hour; Range: 24 h (1440 buckets a curve, the slowest to load); Most:
-    # Groups; and the last minute asked again by itself, 10 s on.
+    # Traffic: the last hour, its minute then pushed on the site's socket (traffic.live, while
+    # the part shows), and no GET of it while pushes come; each chart Chart picks; Range: 24 h
+    # (1440 buckets a curve, the slowest to load); Most: each label; and with the pushes held,
+    # the minute asked for again by itself, once none came for 15 s.
+    traffic_stub() { # traffic_stub JSON: the stub's traffic.live (pause, deny, push, fail_series)
+      curl -s -o /dev/null -X POST -H 'Content-Type: application/json' -d "$1" "$base/stub/traffic"
+    }
+    lives_now() { grep -c '"/admin/traffic/live"' "$out/stub.log"; }
     start "$backend" "$xdg" "$base" -- --start admin:traffic
     step "$t: --start admin:traffic" "Range: (*) 1 h" "(*) Traffic" \
       "Requests    12.4 a second, 742 requests in the minute" "Requests, the last hour to "
-    lives=$(grep -c '"/admin/traffic/live"' "$out/stub.log")
-    for _ in $(seq 9); do keys Tab; done
-    keys Right # Range, past the bar and the parts: 24 h
+    STEP_SECONDS=15 step "$t: the minute pushed on the site's socket" \
+      "The minute to 2026-12-04 12:34 UTC, every node's; pushed every 10 s." \
+      "Latency     average 18.4 ms, p50 9.2, p95 85, p99 240, peak 412 ms"
+    if tail -n 400 "$out/stub.log" | grep -F '"ws_traffic": "subscribed"' | grep -qF '"user": "ada"'; then
+      pass "$t: ... traffic.live subscribed on the socket"
+    else
+      fail "$t: ... no traffic.live subscription in the stub's log" "$out/stub.log"
+    fi
+    lives=$(lives_now)
+    for _ in $(seq 10); do keys Tab; done
+    keys Right # Chart, past the bar, the parts and Range: Bytes
+    step "$t: Chart: Bytes" "Bytes a second (KB) (" "Chart: < Bytes >" "in:  [" "] 2 (2..2)" \
+      "out: ["
+    keys Right
+    step "$t: Chart: Sign-ins" "Sign-ins and refusals a minute (" "sign-ins:   [" "failed:     [" \
+      "rate_limit: [" "] 5 (5..5)"
+    keys Right
+    step "$t: Chart: WebSockets" "WebSockets a minute (" "accepted:     [" "messages in:  [" \
+      "] 12 (12..12)" "messages out: ["
+    keys Right
+    step "$t: Chart: Federation" "Federation (" "in:    [" "] 6 (6..6)" "out:   [" "peers: ["
+    keys BTab; keys Right # Range: 24 h
     STEP_SECONDS=30 step "$t: Range: 24 h" "Requests, the last 24 hours to " \
       "Range: ( ) 1 h  (*) 24 h" " UTC (x: hours from then)." "2xx: ["
-    keys Tab; keys Right # Most: Groups
+    keys Tab; keys Tab; keys Right # Most, past Chart: Groups
     step "$t: Most: Groups" "72000 requests in the last 24 hours, the most by group:" \
       "social                 43200     60%     ████████████"
-    for _ in $(seq 150); do
-      [ "$(grep -c '"/admin/traffic/live"' "$out/stub.log")" -gt "$lives" ] && break
+    for _ in 1 2 3; do keys Right; done # past Refusals and Sign-ins: Regions
+    step "$t: Most: Regions" "41520 requests in the last 24 hours, the most by region:" \
+      "US-TX                  16800     40.5%   ████████"
+    keys Right
+    step "$t: Most: Clients" "the most by client:" "nicotina               14400     20%     ████"
+    keys Right
+    step "$t: Most: Status" "the most by status class:" "2xx                    67200     93.3%"
+    if [ "$(lives_now)" = "$lives" ]; then
+      pass "$t: ... the minute not asked for while it was pushed"
+    else
+      fail "$t: ... GET /admin/traffic/live while the pushes came" "$out/stub.log"
+    fi
+    traffic_stub '{"pause": true}'
+    for _ in $(seq 300); do
+      [ "$(lives_now)" -gt "$lives" ] && break
       sleep 0.1
     done
-    if [ "$(grep -c '"/admin/traffic/live"' "$out/stub.log")" -gt "$lives" ]; then
-      pass "$t: ... the last minute, asked again by itself"
+    traffic_stub '{"pause": false}'
+    if [ "$(lives_now)" -gt "$lives" ]; then
+      pass "$t: ... with no push for 15 s, the minute asked for by itself"
     else
-      fail "$t: ... the last minute not asked again in 15 s" "$out/stub.log"
+      fail "$t: ... the minute not asked for in 30 s without pushes" "$out/stub.log"
     fi
+    # The country policy: deny two countries, a field's checkbox off, an exempt account; then a
+    # code the site refuses (400), in its words. The stub's policy back as it was after.
+    policy_put() { # policy_put JSON: the country policy, through the stub's API
+      curl -s -o /dev/null -X PUT -H "Authorization: Bearer $(token ada)" \
+        -H 'Content-Type: application/json' -d "$1" "$base/admin/traffic/country-policy"
+    }
+    start "$backend" "$xdg" "$base" -- --start tpolicy
+    step "$t: --start tpolicy" "Mode: (*) off" "The country policy off: every country is let in."
+    for _ in $(seq 8); do keys Tab; done # Mode, past the bar
+    keys Right # deny
+    keys Tab; type_text "no, se"
+    keys Tab; keys Space # Let in addresses it can't place: off
+    for _ in 1 2 3; do keys Tab; done; type_text "grace" # Exempt users
+    keys Tab; keys Enter # Save
+    step "$t: the country policy saved" "Saved the country policy." \
+      "The country policy refuses requests from NO, SE." "Countries: [NO, SE]" \
+      "[ ] Let in addresses it can't place" "Exempt users: [grace]"
+    for _ in 1 2 3 4 5; do keys BTab; done # Countries
+    keys End; type_text ", xyz"
+    for _ in 1 2 3 4 5; do keys Tab; done; keys Enter # Save
+    step "$t: a code the site refuses: said so, in its words" \
+      "not ISO 3166-1 alpha-2 country codes: XYZ" "Couldn't save the country policy"
+    policy_put '{"mode": "off"}'
+    # What the public figures show: the rates hidden; a threshold that's no number (FastAPI's
+    # 422, its list's words), then 20. The stub's back as it was after.
+    public_put() { # public_put JSON: what the public figures show, through the stub's API
+      curl -s -o /dev/null -X PUT -H "Authorization: Bearer $(token ada)" \
+        -H 'Content-Type: application/json' -d "$1" "$base/admin/traffic/public"
+    }
+    start "$backend" "$xdg" "$base" -- --start tpublic
+    step "$t: --start tpublic" "Fewest clients: [10]" "[x] Serve the public figures"
+    for _ in $(seq 9); do keys Tab; done; keys Space # Hide the rates, past the bar and Serve
+    for _ in 1 2 3 4; do keys Tab; done # Fewest clients
+    keys End; keys BSpace; keys BSpace; type_text "abc"
+    keys Tab; keys Tab; keys Enter # Save
+    step "$t: a threshold that's no number: the site's words" \
+      "Input should be a valid integer, unable to parse string as an integer" \
+      "Couldn't save what the public figures show (HTTP 422)."
+    keys BTab; keys BTab; keys End; for _ in 1 2 3; do keys BSpace; done; type_text "20"
+    keys Tab; keys Tab; keys Enter # Save
+    step "$t: what the public figures show, saved" "Saved what the public figures show." \
+      "The public figures (GET /stats/public): served, without rates." \
+      "Listed: 20 or more clients, 10 at most" "[x] Hide the rates"
+    public_put '{"enabled": true, "hidden_sections": [], "min_clients": 10, "max_countries": 10}'
     # Stats (GET /stats/public, for anyone): --start stats; Countries: Week, made with the day's
     # (the chart is below the pane in tvision; the snapshots above check it); and in FTXUI, the nicotina menu's Stats from the feed: down past Show the window,
     # Maximize the window (where the backend has it), New post, Messages, Mail and Your profile
@@ -2191,26 +2345,51 @@ else
       keys Enter
       step "$t: the menu's Stats" "Site traffic to " "Today's peak  35.3 a second, at "
     fi
+    # The traffic part opened in place where the site fails a series once (a 500): said so, and
+    # the part's 10 s tick loads the charts by itself after. Then the site's country policy
+    # refusing ada (403 CountryRefused, no AccessDenied): said so, and she stays signed in.
+    # (From Log, one key each way: keys pressed while a part loads can load the next twice.)
+    start "$backend" "$xdg" "$base" -- --start admin:log
+    step "$t: --start admin:log, for the traffic" "(*) Log" "events, the newest first"
+    traffic_stub '{"fail_series": 1}'
+    for _ in $(seq 8); do keys Tab; done # the parts, past the bar
+    keys Right # Traffic
+    step "$t: the traffic, a series failing: said so" \
+      "Couldn't load the requests and connections (HTTP 500)." "(*) Traffic"
+    STEP_SECONDS=20 step "$t: ... and the charts loaded by the next tick" \
+      "Requests, the last hour to " "(*) Traffic"
+    public_stats_refuse NO
+    keys Left # Log
+    step "$t: Log again" "( ) Users  ( ) Groups  ( ) Invites  ( ) Site  (*) Log" \
+      "events, the newest first"
+    keys Right # the traffic again
+    step "$t: the country policy refusing her: said so, still signed in" \
+      "The site's country policy refuses requests from NO." "$bar" "(*) Traffic"
+    public_stats_refuse ""
     # An administrator whose rights go while the view is open: the instance refuses (401
-    # AccessDenied), and the client says so and stays signed in. bob (his session live in the
-    # stub) puts them back.
-    start "$backend" "$xdg" "$base" -- --start admin
-    step "$t: --start admin" "Admin: (*) Users" "10 accounts"
+    # AccessDenied), and the client says so and stays signed in. First on the traffic, whose
+    # pushes txwtf takes away (unsubscribed, reason permission) once the permission is gone; then
+    # the accounts. bob (his session live in the stub) puts them back.
     sysadmin() { # sysadmin AS USER_ID IS_ADMIN, through the stub's API
       curl -s -o /dev/null -X PUT -H "Authorization: Bearer $(token "$1")" \
         -H 'Content-Type: application/json' -d "{\"user_id\": $2, \"is_admin\": $3}" \
         "$base/group/user/sysadmin"
     }
+    start "$backend" "$xdg" "$base" -- --start admin:traffic
+    STEP_SECONDS=15 step "$t: --start admin:traffic, pushed" "every node's; pushed every 10 s."
     sysadmin ada 5 true && sysadmin ada 1 false
-    for _ in $(seq 9); do keys Tab; done
-    keys Enter # Find user, again
-    step "$t: refused: said so, still signed in" "This account may not see the accounts here." \
-      "$bar"
-    # The traffic too: its routes answer 403 AccessDenied, which is no ended session either.
-    keys BTab # the parts, before Find user
-    for _ in $(seq 5); do keys Right; done # past Groups, Invites, Site and Log
-    step "$t: ... and the traffic" "This account may not see the traffic here." "$bar" \
-      "(*) Traffic"
+    traffic_stub '{"push": true}'
+    STEP_SECONDS=15 step "$t: rights gone: the pushes taken away, said so, still signed in" \
+      "This account may not see the traffic here." "$bar" "(*) Traffic"
+    if tail -n 400 "$out/stub.log" | grep -F '"reason": "permission"' | grep -qF '"user": "ada"'; then
+      pass "$t: ... traffic.live unsubscribed for want of the permission"
+    else
+      fail "$t: ... no unsubscribe for the permission in the stub's log" "$out/stub.log"
+    fi
+    for _ in $(seq 8); do keys Tab; done # the parts, past the bar
+    for _ in $(seq 5); do keys Left; done # past Log, Site, Invites and Groups: Users
+    step "$t: ... and the accounts" "This account may not see the accounts here." "$bar" \
+      "Admin: (*) Users"
     sysadmin bob@peer.example 1 true && sysadmin ada 5 false
 
     # Everyone: the public feed, with someone ada doesn't follow.

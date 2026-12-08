@@ -101,18 +101,22 @@ on TX.WTF is tracked as T-items in the TX.WTF repository.
     turned off), the groups (made, deleted, members added and removed, made a group's admin or
     not) and what each grants (permissions granted by name and revoked), sign-up (open or
     invite-only) and invite codes, the site's title, description and time zone, the system log,
-    and the instance's traffic (txwtf's traffic admin API, its TRAFFIC_ANALYTICS.md TA3 and TA5:
-    the last minute asked again every 10 s, requests and live connections charted over an hour,
-    a day, a week or 30 days with libcvc's chart, the busiest countries, groups, refusal reasons
-    and sign-in methods). The way in is the profile's Admin, the nicotina menu, and the bar where
-    it is icons.
+    and the instance's traffic (txwtf's traffic admin API, its TRAFFIC_ANALYTICS.md TA3 to TA7:
+    the last minute pushed on the site's socket every 10 s (the `traffic.live` channel), asked for
+    only when no push came for 15 s, with latency percentiles and the client mix; requests, each
+    node's live connections, and one more of latency (average, p95, p99), bytes, sign-ins and
+    refusals, WebSockets, and federation charted over an hour, a day, a week or 30 days with
+    libcvc's chart; the busiest countries, regions, groups, clients, status classes, refusal
+    reasons and sign-in methods; the country policy and what the public figures show). The way
+    in is the profile's Admin, the nicotina menu, and the bar where it is icons; an account in
+    txwtf's site_admin group (StatsTrafficView without is_admin) has the traffic alone.
     Next: emoji and tag moderation, content retention, federation peers and settings, OIDC
     clients, mail status. Billing, wallet and monetization admin wait for M3.
   - Drafted: the site's traffic figures for anyone, no administrator's rights (txwtf's
     `GET /stats/public`, its TRAFFIC_ANALYTICS.md TA7): requests a second over the last minute,
     hour and day and today's busiest minute, the live connections and users online, the countries
-    with the most requests over the last day or week with their shares (and their regions, once
-    txwtf lists them), and requests a day for 30 days in libcvc's chart, asked again every minute
+    with the most requests over the last day or week with their shares, and the regions with the
+    most, and requests a day for 30 days in libcvc's chart, asked again every minute
     while shown. A section the site hides is left out, and a site that has turned them off or
     refuses them says so. The way in is the nicotina menu's Stats, and `--start stats`; before
     signing in, the sign-in form's Site traffic (as the web app's, under its login form), asked

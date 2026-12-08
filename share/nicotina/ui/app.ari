@@ -13,9 +13,11 @@
 #   mail, mailmsg, mailnew
 #             the site's webmail: a mailbox's folder, one message, an email to write (ui/mail.ari)
 #   stats     the site's traffic figures, as anyone may see them (ui/stats.ari)
-#   admin     for the instance's administrators: its users, groups, invite codes, settings and
-#             system log; auser, agroup and agperm, one account, one group and its permissions
-#             (ui/admin.ari)
+#   admin     for the instance's administrators: its users, groups, invite codes, settings,
+#             system log and traffic; auser, agroup and agperm, one account, one group and its
+#             permissions; tpolicy and tpublic, the country policy and what the public traffic
+#             figures show (ui/admin.ari). An account that may see the traffic alone (txwtf's
+#             site_admin group) has the traffic part.
 #
 # Going to a view remembers the one it came from, and Back returns to it (main.ari's "back").
 # Home starts over at the feed. The window is the feed's width (74 columns in a terminal) and 86%
@@ -119,7 +121,7 @@ units:
         on: (state-set "ui.cmd" "admin")
         tooltip: Admin
         selected: (= (state-get "ui.screen") "admin")
-        visible_when: (= (state-get "ui.admin") "1")
+        visible_when: (or (= (state-get "ui.admin") "1") (= (state-get "ui.traffic") "1"))
       # How many notifications are new, where the host has no notification feed: with one, the
       # tray's bell counts them (main.ari), and the row keeps its room for the buttons.
       - text: ""
@@ -277,6 +279,16 @@ units:
         visible_when: (= (state-get "ui.screen") "agperm")
         children:
           - include: agperm_view
+      - type: group
+        id: v_tpolicy
+        visible_when: (= (state-get "ui.screen") "tpolicy")
+        children:
+          - include: tpolicy_view
+      - type: group
+        id: v_tpublic
+        visible_when: (= (state-get "ui.screen") "tpublic")
+        children:
+          - include: tpublic_view
 
 # The window's functions: what each view's entry loads (show-entry: going between views, Back's
 # stack and links are ui/nav.ari's), --start's Mail words, Home, after a sign-in, the bar's custom
@@ -310,8 +322,17 @@ functions: |
           (if (= view "stats")
             (begin (say "Loading the site's traffic...") (set ok (load-stats))))
           ;; the Admin view (admin|users ...), one account (auser|7), one group (agroup|2)
+          ;; an account that may see the traffic alone (ui.traffic) has that part; the country
+          ;; policy and the public figures' settings (tpolicy, tpublic) are the site's to refuse
           (if (= view "admin")
-            (set ok (if (admin?) (load-admin-part (if (= arg "") "users" arg)) (not-admin))))
+            (set ok (if (admin?) (load-admin-part (if (= arg "") "users" arg))
+                      (if (traffic?) (load-admin-part "traffic") (not-admin)))))
+          (if (= view "tpolicy")
+            (set ok (if (admin?) (begin (say "Loading the country policy...") (load-tpolicy))
+                      (not-admin))))
+          (if (= view "tpublic")
+            (set ok (if (admin?) (begin (say "Loading the public figures' settings...") (load-tpublic))
+                      (not-admin))))
           (if (= view "auser")
             (set ok (if (admin?) (begin (say "Loading the account...") (load-auser arg)) (not-admin))))
           (if (= view "agroup")
@@ -374,6 +395,7 @@ functions: |
     (if (load-me)
       (let ((start (state-get "ui.start")))
         (begin
+          (traffic-check)
           (nav-icons)
           (state-set "ui.back" "")
           (state-set "ui.here" "")
