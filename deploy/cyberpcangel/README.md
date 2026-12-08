@@ -18,16 +18,35 @@ on, in the first release after 4.0.10. Before that the page would draw half-bloc
 nicotina-term. ari also speaks kitty's graphics protocol, but through Unicode placeholders,
 which no browser terminal draws yet.
 
-**cvc-image-worker.js.** Each site also gets arigl-web's `cvc-image-worker.js`, beside its
-`arigl.js` or `ari.js`, when the package has it: libcvc's single-threaded pages have it from
-transfix/libcvc#1775 on, in the first release after that merges. The page hands each still
-picture to the worker, where the browser decodes it (`createImageBitmap`, read back through an
-`OffscreenCanvas`) off the page's thread. A package without the file decodes with stb on the
-page's thread, as before: about half a second of a frame for each 3000x2250 photo, which is what
-made a feed of pictures slow. `stage.sh` copies it only when it is there, so an older package
-still stages. It is a same-origin worker, which the CSP allows: with no `worker-src`,
-`script-src 'self'` decides. A `blob:` worker would need the CSP to list `blob:`, which it
-doesn't. verify.py checks that each site serves it as JavaScript with the page's CSP.
+**libcvc's page helpers.** Each site also gets every `cvc-*.js` the arigl-web package has, beside
+its `arigl.js` or `ari.js`, which load them from there (`locateFile`). Each one is optional, and
+`stage.sh` copies only those the package has, so an older package still stages:
+- **`cvc-image-worker.js`**, from transfix/libcvc#1775 on (the first release after it merges). The
+  page hands each still picture to this worker, where the browser decodes it (`createImageBitmap`,
+  read back through an `OffscreenCanvas`) off the page's thread. Without it the page decodes with
+  stb on its own thread, as before: about half a second of a frame for each 3000x2250 photo, which
+  is what made a feed of pictures slow.
+- **`cvc-audio-worklet.js`**, cvcMedia's AudioWorklets: a conference's mic and speaker
+  (transfix/libcvc#1412 on; arigl-web 4.0.12 has it). nicotina makes no calls itself. cyprty's
+  conference features come to nicotina's users through sublevels' app (cy-pca/sublevels
+  `client/web/build.sh`), which runs its own page, but these pages are ready for them too. Without
+  the file the module loads the copy in its wasm from a `blob:` URL, which this CSP refuses, and
+  the page falls back to SDL's audio.
+- **A helper a later libcvc adds** ships with no change here. `stage.sh` warns when `arigl.js`,
+  `ari.js` or `ari_tvision.js` names a `cvc-*.js` the package doesn't have.
+
+The CSP allows them as they are, with no `blob:`. Both are same-origin scripts: the worker falls
+under `script-src 'self'` (there is no `worker-src`), and so does the worklet module
+(`audioWorklet.addModule`). verify.py checks each site:
+- every helper is served as JavaScript, with the page's CSP;
+- the CSP lets the page load it as a script and as a worker;
+- no `Permissions-Policy` turns off the mic or camera. There is none today, but a site-wide header
+  from the WordPress beside these sites would make the browser refuse a conference's devices
+  without asking.
+
+A conference in one of these pages would still need its relay's `wss://` origin in `connect-src`
+(`INSTANCES`, or a list beside it) and in the page config's network flags, as each TX.WTF site's
+socket has today.
 
 Both run `main.ari` against **https://tx.wtf**. The sign-in form's Site combo offers every site
 of the TX.WTF fleet, the 15 in [share/nicotina/fleet.policy](../../share/nicotina/fleet.policy).
