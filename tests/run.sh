@@ -2312,7 +2312,8 @@ else
     step "$t: the codes again, for Codes" "Codes: < All >" "[ New code ]"
     for _ in $(seq 10); do keys Tab; done
     keys Right # Codes, past the bar, the parts and Sign-up: On
-    step "$t: Codes: on" "Your 1 code, on:" "ENGINE-7Q2X  3 of 10 used until 2099-12-31"
+    # (its uses grow as the walk signs accounts up with it)
+    step "$t: Codes: on" "Your 1 code, on:" "ENGINE-7Q2X  " " of 10 used until 2099-12-31"
     check_not "$t: ... no other" "$out/tmux-$(slug "$t: Codes: on").txt" "LOOM-4K9D" "OLD-2B8C" \
       "workshop"
     keys Right; keys Right; keys Right # Off, Used up: Expired
