@@ -96,11 +96,15 @@ on TX.WTF is tracked as T-items in the TX.WTF repository.
     count, "2h ago", attachments, wheel scrolling in a terminal. Then direct messages: plain
     first, then end-to-end encrypted ones in the client itself (L21), never in a browser.
   - Drafted (needs no new host feature): the admin screens, for an account the instance makes an
-    administrator (is_admin), in the same window behind its bar and Back: the accounts (found by
-    username, each disabled or enabled, made an administrator or not, its emailed sign-in code
-    turned off), the groups (made, deleted, members added and removed, made a group's admin or
-    not) and what each grants (permissions granted by name and revoked), sign-up (open or
-    invite-only) and invite codes, the site's title, description and time zone, the system log,
+    administrator (is_admin), in the same window behind its bar and Back, each list a page that
+    fills the window and Load more: the accounts (found by username, name, email or its domain,
+    a group's members, in five orders; each disabled or enabled, made an administrator or not,
+    its emailed sign-in code turned off), the groups (found by name, made, deleted, members added
+    and removed, made a group's admin or not) and what each grants (permissions granted by name
+    and revoked), sign-up (open or invite-only) and invite codes (by state), every setting of the
+    site's txwtf has (title, description, the time zone from IANA's names, the groups new
+    accounts and administrators join, the password rules, the email check; the mail servers;
+    federation), the system log (by kind of event and account, either order),
     and the instance's traffic (txwtf's traffic admin API, its TRAFFIC_ANALYTICS.md TA3 to TA7:
     the last minute pushed on the site's socket every 10 s (the `traffic.live` channel), asked for
     only when no push came for 15 s, with latency percentiles and the client mix; requests, each

@@ -148,7 +148,8 @@ functions: |
   ;; Where --start (or a host's goto, docs/COMPONENTS.md 3.4) opens, for every view but Mail's
   ;; (ui/app.ari's start-entry adds those): its view's entry (go's). profile, settings, tags,
   ;; alerts, search, compose, dms, stats, post:ID, tag:NAME, user:ID, dm:ID, view:ID[:N], search:TEXT;
-  ;; for an administrator admin[:PART], auser:ID, agroup:ID, agperm:ID, tpolicy, tpublic. Anything
+  ;; for an administrator admin[:PART], auser:ID, agroup:ID, agperm:ID, tpolicy, tpublic, aemail,
+  ;; afed. Anything
   ;; else is the feed.
   (defun view-start-entry (start)
     (if (= start "profile") (str-concat "profile|" (text (state-get "session.me.id")))
@@ -160,7 +161,8 @@ functions: |
                 (= start "dms") (string.starts-with start "dm:") (= start "stats")
                 (= start "admin") (string.starts-with start "admin:")
                 (string.starts-with start "auser:") (string.starts-with start "agroup:")
-                (string.starts-with start "agperm:") (= start "tpolicy") (= start "tpublic"))
+                (string.starts-with start "agperm:") (= start "tpolicy") (= start "tpublic")
+                (= start "aemail") (= start "afed"))
           (string.replace start ":" "|")
           ;; view:ID or view:ID:N, the viewer at a post's Nth attachment; search:TEXT,
           ;; the search view, searching for TEXT

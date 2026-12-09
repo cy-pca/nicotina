@@ -4,8 +4,11 @@ Python stdlib only, like the stub. The shapes follow txwtf's routes and models (
 txwtf/api/model.py): UserListResponse, UserProfileResponse, Group, GroupAssociation, the member
 dicts of get_groups_members, InviteCodeResponse, InviteOnlyModeResponse and SystemLogResponse.
 
-  GET  /user/list?limit=&offset=&username=&order_by=&order_desc=
-                               the accounts, a page at a time (UserListRead)
+  GET  /user/list?limit=&offset=&username=&name=&email=&email_domain=&group_id=&order_by=
+       &order_desc=            the accounts, a page at a time (UserListRead): limit at most 200,
+                               username, name and email a part of it in any case, email_domain
+                               the address's end, group_id its members, order_by id, username,
+                               name, email, created_time, last_login or engagement_score
   PUT  /user/update            {user_id, enabled | login_2fa_email_enabled} -> the profile
   PUT  /group/user/sysadmin    {user_id, is_admin} -> the profile
   GET  /group/all, GET /group/?group_id=, GET /group/members?group_id=
@@ -21,9 +24,19 @@ dicts of get_groups_members, InviteCodeResponse, InviteOnlyModeResponse and Syst
   GET  /invite/codes?include_inactive=&limit=&offset=   the signed-in admin's own codes
   POST /invite/codes {max_uses, note}; DELETE /invite/codes/{id}; POST /invite/codes/{id}/reactivate
   GET  /site/title, /site/description, /site/timezone, /site/default_user_group,
-       /site/admin_group, /site/password/...   (public, as txwtf's)
-  PUT  /site/title {title}, /site/description {description}, /site/timezone {timezone}
-  GET  /logs/?limit=&offset=&order_desc=&event_code=    the system log, newest first
+       /site/admin_group, /site/password/..., /site/email_validate_deliverability
+                               (public, as txwtf's)
+  PUT  /site/title {title}, /site/description {description}, /site/timezone {timezone},
+       /site/default_user_group and /site/admin_group {group_name}, /site/password/min_length
+       and max_length {length}, /site/password/special_symbols {symbols},
+       /site/password/<rule>_enabled and /site/email_validate_deliverability {enabled: 0 or 1}:
+       as txwtf, only the value's type is checked (a 422), never the value (a time zone
+       IANA doesn't have, a group that isn't, a minimum above the maximum are all taken)
+  GET  /email/settings, PUT it {email_enabled, smtp_host, smtp_port, ...}: the site's mail
+       servers (EmailSettingsResponse, the passwords never sent back)
+  GET  /admin/federation/settings, PUT it {enabled, local_domain, peering_policy}: federation
+       (FederationSettingsResponse); 403 AccessDenied for anyone but an administrator
+  GET  /logs/?limit=&offset=&order_desc=&event_code=&user_id=   the system log, newest first
   GET  /admin/traffic/live     the last complete minute (TrafficLiveResponse)
   GET  /admin/traffic/series?name=&from=&to=&step=&labels=&group_by=
                                one series over a range (TrafficSeriesResponse), made up the same
@@ -80,6 +93,13 @@ PERMISSIONS = {
 SITE_ADMINS = {"mary"}
 SITE_ADMIN_GRANTS = ["StatsTrafficView", "SystemLogReadSelf"]
 
+# More accounts, for the accounts' list alone (GET /user/list): fourteen students, older than
+# the stub's own, so a terminal's first page (ten) holds the stub's ten and Load more these.
+STUDENTS = {f"student{i:02d}": {"id": 100 + i, "name": f"Student {i}",
+                                "created_time": f"2024-01-{i:02d}T09:00:00",
+                                "email": f"student{i:02d}@school.example"}
+            for i in range(1, 15)}
+
 # The system log, newest first: (time, username or None, event code, description, endpoint).
 LOG = [
     ("2026-10-30T23:10:04", "alan@peer.example", USER_LOGIN, "Brokered sign-in from peer.example",
@@ -128,8 +148,11 @@ INVITES = [
      "is_active": False, "created_at": "2026-10-20T10:00:00", "expires_at": None,
      "note": "for Charles"},
     {"id": 1, "code": "ENGINE-7Q2X", "creator_user_id": 1, "max_uses": 10, "use_count": 3,
-     "is_active": True, "created_at": "2026-10-01T09:00:00", "expires_at": "2026-12-31T00:00:00",
+     "is_active": True, "created_at": "2026-10-01T09:00:00", "expires_at": "2099-12-31T00:00:00",
      "note": "the lecture"},
+    {"id": 3, "code": "OLD-2B8C", "creator_user_id": 1, "max_uses": None, "use_count": 0,
+     "is_active": True, "created_at": "2025-12-01T09:00:00", "expires_at": "2026-01-01T00:00:00",
+     "note": "last year"},
 ]
 
 # What /site/... answers, before an admin changes it.
@@ -148,7 +171,32 @@ SITE = {
     "password/digit_enabled": 1,
     "password/upper_enabled": 0,
     "password/lower_enabled": 0,
+    "email_validate_deliverability": 1,
 }
+
+# PUT /site/KEY's body: the field it takes, and its type (as txwtf's models).
+SITE_FIELDS = {
+    "title": ("title", str), "description": ("description", str), "timezone": ("timezone", str),
+    "default_user_group": ("group_name", str), "admin_group": ("group_name", str),
+    "password/special_symbols": ("symbols", str), "password/min_length": ("length", int),
+    "password/max_length": ("length", int), "email_validate_deliverability": ("enabled", int),
+    **{f"password/{k}_enabled": ("enabled", int)
+       for k in ("special_symbols", "min_length", "max_length", "digit", "upper", "lower")},
+}
+
+# The site's mail servers (GET /email/settings): EmailSettingsResponse's fields, the passwords
+# kept apart (never sent back).
+EMAIL = {"email_enabled": True, "smtp_host": "smtp.analytical.example", "smtp_port": 587,
+         "smtp_username": "noreply", "smtp_use_tls": True, "smtp_use_ssl": False,
+         "smtp_from_address": "noreply@analytical.example", "smtp_from_name": "TX.WTF",
+         "imap_host": "", "imap_port": 993, "imap_username": "", "imap_use_ssl": True}
+EMAIL_BOOLS = ("email_enabled", "smtp_use_tls", "smtp_use_ssl", "imap_use_ssl")
+EMAIL_INTS = ("smtp_port", "imap_port")
+
+# Federation (GET /admin/federation/settings): off, no domain yet, peering by allowlist.
+FEDERATION = {"enabled": False, "local_domain": "", "peering_policy": "allowlist",
+              "key_id": "https://tx.example/actor#main-key",
+              "key_fingerprint": "SHA256:3f2a9c0b7d4e1a6f", "public_key": "-----BEGIN PUBLIC KEY-----"}
 
 
 # The traffic admin API (txwtf/api/traffic.py, txwtf/core/traffic.py on cy-pca/txwtf's
@@ -353,6 +401,9 @@ class Admin:
         self.policy = {"mode": "off", "countries": [], "admit_unknown": True,
                        "exempt_federation": True, "exempt_backchannel": True, "exempt_users": []}
         self.accounts = accounts
+        self.own = set(accounts)  # the stub's own accounts; the students are this file's
+        for n, a in STUDENTS.items():
+            self.accounts.setdefault(n, dict(a))
         self.avatar_of = avatar_of
         self.posts_of = posts_of
         self.enabled = {n: True for n in accounts}
@@ -363,9 +414,12 @@ class Admin:
         self.next_group = 4
         self.grants = {g: [PERMISSIONS[n] for n in names] for g, names in GRANTS.items()}
         self.invites = [dict(c) for c in INVITES]
-        self.next_invite = 3
+        self.next_invite = 4
         self.invite_only = False
         self.site = dict(SITE)
+        self.email = dict(EMAIL)
+        self.email_passwords = {"smtp_password": "", "imap_password": ""}
+        self.federation = dict(FEDERATION)
         self.log = [{"id": 300 - i, "event_time": t, "username": u, "event_code": c,
                      "event_desc": d, "endpoint": e} for i, (t, u, c, d, e) in enumerate(LOG)]
         self.next_log = 301
@@ -445,13 +499,16 @@ class Admin:
         return {
             "id": a["id"], "username": n,
             "email": a.get("email", n.split("@")[0] + "@example.org"),
-            "name": a["name"], "avatar_url": self.avatar_of(n), "avatar_file_id": None,
+            "name": a["name"], "avatar_file_id": None,
+            "avatar_url": self.avatar_of(n) if n in self.own else None,
             "card_image_url": a.get("card_image_url"), "email_verified": True,
             "enabled": self.enabled[n], "created_time": a.get("created_time", "2025-01-01T00:00:00"),
-            "last_login": "2026-10-30T11:59:00", "last_activity": "2026-10-30T12:00:00",
+            "last_login": a.get("last_login", "2026-10-30T11:59:00"),
+            "last_activity": "2026-10-30T12:00:00",
             "status": a.get("status", "offline"), "is_admin": n in self.admins,
             "last_login_country": a.get("country", "US"), "post_count": self.posts_of(n),
-            "view_count": a.get("view_count", 3), "engagement_score": "0", "is_monetized": False,
+            "view_count": a.get("view_count", 3), "engagement_score": str(a.get("engagement", 0)),
+            "is_monetized": False,
         }
 
     # --- the routes ------------------------------------------------------------------------
@@ -466,11 +523,12 @@ class Admin:
             ("GET", "/group/members"), ("POST", "/group/user"), ("DELETE", "/group/user"),
             ("PUT", "/group/user/admin"), ("GET", "/invite/mode"), ("PUT", "/invite/mode"),
             ("GET", "/invite/codes"), ("POST", "/invite/codes"), ("GET", "/logs"),
-            ("PUT", "/site/title"), ("PUT", "/site/description"), ("PUT", "/site/timezone"),
             ("GET", "/group/perms"), ("POST", "/perms"), ("DELETE", "/perms"),
-        }
+            ("GET", "/email/settings"), ("PUT", "/email/settings"),
+        } | {("PUT", "/site/" + key) for key in SITE_FIELDS}
         traffic = {("GET", "/admin/traffic/live"), ("GET", "/admin/traffic/series"),
                    ("GET", "/admin/traffic/top")}
+        federation = {("GET", "/admin/federation/settings"), ("PUT", "/admin/federation/settings")}
         settings = {("GET", "/admin/traffic/country-policy"),
                     ("PUT", "/admin/traffic/country-policy"),
                     ("GET", "/admin/traffic/public"), ("PUT", "/admin/traffic/public")}
@@ -495,6 +553,11 @@ class Admin:
                 return (h.reply(403, {"detail": ACCESS_DENIED}),)
             with self.lock:
                 return (self._traffic_settings(h, method, route[1], user),)
+        if route in federation:
+            if user not in self.admins:  # FederationAdmin; its router maps AccessDenied to 403
+                return (h.reply(403, {"detail": ACCESS_DENIED}),)
+            with self.lock:
+                return (self._federation(h, method, user),)
         if route not in known and not invite_one:
             return None
         if user not in self.admins:
@@ -659,19 +722,62 @@ class Admin:
             "max_countries": self.public.get("max_countries", 10),
             "sections": ["rates", "live", "countries", "daily"], "distinct_clients": "local"})
 
+    def _federation(self, h, method, user):
+        """GET/PUT /admin/federation/settings, as txwtf's admin_federation router: the policy
+        checked (a 400), a domain lowercased."""
+        if method == "PUT":
+            body = h.json_body()
+            if not isinstance(body, dict):
+                return h.reply(422, _unprocessable(("body",), "Input should be a valid dictionary",
+                                                   body, "dict_type"))
+            if "enabled" in body and not isinstance(body["enabled"], bool):
+                return h.reply(422, _unprocessable(("body", "enabled"),
+                                                   "Input should be a valid boolean",
+                                                   body["enabled"], "bool_type"))
+            policy = body.get("peering_policy")
+            if policy is not None and policy not in ("open", "allowlist", "closed"):
+                return h.reply(400, {"detail": "peering_policy must be open, allowlist or closed "
+                                               "(InvalidInput)"})
+            if body.get("enabled") is True and not (body.get("local_domain")
+                                                    or self.federation["local_domain"]):
+                return h.reply(400, {"detail": "Set the local domain before turning federation "
+                                               "on (FederationLocalDomainUnset)"})
+            for k in ("enabled", "peering_policy"):
+                if body.get(k) is not None:
+                    self.federation[k] = body[k]
+            if body.get("local_domain") is not None:
+                self.federation["local_domain"] = str(body["local_domain"]).strip().lower()
+        return h.reply(200, dict(self.federation))
+
     def _admin(self, h, method, route, path, query, user):
         invite_one = path.startswith("/invite/codes/") and path.split("/")[3].isdigit()
         if route == "/user/list":
-            names = list(self.accounts)
-            want = (_q(query, "username") or "").lower()
-            if want:
-                names = [n for n in names if want in n.lower()]
+            entries = [self._list_entry(n) for n in self.accounts]
+            for field in ("username", "name", "email"):  # ILIKE %x%
+                want = (_q(query, field) or "").lower()
+                if want:
+                    entries = [e for e in entries if want in (e[field] or "").lower()]
+            domain = (_q(query, "email_domain") or "").lower()
+            if domain:  # ILIKE %@domain
+                entries = [e for e in entries if (e["email"] or "").lower().endswith("@" + domain)]
+            gid = _q(query, "group_id")
+            if gid:
+                try:
+                    members = self.members.get(int(gid), {})
+                except ValueError:
+                    return h.reply(422, _unprocessable(("query", "group_id"), "Input should be a "
+                                                       "valid integer, unable to parse string as "
+                                                       "an integer", gid))
+                entries = [e for e in entries if e["username"] in members]
             order = _q(query, "order_by", "id")
-            key = {"created_time": lambda n: (self.accounts[n].get("created_time", "2025-01-01T00:00:00"),
-                                              self._id(n)),
-                   "username": lambda n: n}.get(order, self._id)
-            names.sort(key=key, reverse=_flag(query, "order_desc"))
-            limit = min(int(_q(query, "limit", "50")), 100)
+            if order not in ("id", "username", "name", "email", "created_time", "last_login",
+                             "last_activity", "engagement_score"):
+                order = "id"  # as txwtf: an order it doesn't know is by id
+            entries.sort(key=lambda e: (e[order] if order != "engagement_score"
+                                        else float(e[order]), e["id"]),
+                         reverse=_flag(query, "order_desc"))
+            names = [e["username"] for e in entries]
+            limit = max(1, min(int(_q(query, "limit", "50")), 200))
             offset = int(_q(query, "offset", "0"))
             return h.reply(200, {"users": [self._list_entry(n) for n in names[offset:offset + limit]],
                                  "total_count": len(names), "limit": limit, "offset": offset})
@@ -844,7 +950,10 @@ class Admin:
             code = _q(query, "event_code")
             if code:
                 entries = [e for e in entries if e["event_code"] == int(code)]
-            limit = min(int(_q(query, "limit", "50")), 100)
+            uid = _q(query, "user_id")
+            if uid:
+                entries = [e for e in entries if e["username"] and self._id(e["username"]) == int(uid)]
+            limit = max(1, min(int(_q(query, "limit", "50")), 1000))
             offset = int(_q(query, "offset", "0"))
             page = [dict(e, user_id=self._id(e["username"]) if e["username"] else None,
                          auth_user_id=None, referrer=None, user_agent="stub",
@@ -854,11 +963,37 @@ class Admin:
                                  "offset": offset})
         if route.startswith("/site/") and method == "PUT":
             key = route[len("/site/"):]
-            field = {"title": "title", "description": "description", "timezone": "timezone"}[key]
+            field, kind = SITE_FIELDS[key]
             value = (h.json_body() or {}).get(field)
-            if not isinstance(value, str):
-                return h.reply(422, {"detail": f"{field}: a string"})
+            if kind is int and isinstance(value, bool):
+                value = int(value)  # pydantic's lax mode takes true for 1
+            if not isinstance(value, kind):
+                return h.reply(422, _unprocessable(
+                    ("body", field), "Input should be a valid " +
+                    ("string" if kind is str else "integer"), value,
+                    "string_type" if kind is str else "int_type"))
             self.site[key] = value
             self._entry(user, SETTING_CHANGE, f"site {key} changed", path)
             return h.reply(200, {"message": f"{key} updated", "code": 0, "data": None})
+        if route == "/email/settings":
+            if method == "PUT":
+                body = h.json_body()
+                if not isinstance(body, dict):
+                    return h.reply(422, _unprocessable(("body",), "Input should be a valid "
+                                                       "dictionary", body, "dict_type"))
+                for k, v in body.items():
+                    want = bool if k in EMAIL_BOOLS else int if k in EMAIL_INTS else str
+                    if v is None:
+                        continue  # Optional: left as it is
+                    if not isinstance(v, want) or (want is int and isinstance(v, bool)):
+                        return h.reply(422, _unprocessable(
+                            ("body", k), f"Input should be a valid {want.__name__}", v))
+                    if k in self.email_passwords:
+                        self.email_passwords[k] = v
+                    elif k in self.email:
+                        self.email[k] = v
+                self._entry(user, SETTING_CHANGE, "email settings changed", path)
+            return h.reply(200, {**self.email,
+                                 "smtp_configured": bool(self.email["smtp_host"]),
+                                 "imap_configured": bool(self.email["imap_host"])})
         return h.reply(404, {"detail": "Not Found"})

@@ -34,17 +34,20 @@
 #     the uploads the stub must get whole), open a hashtag,
 #     follow someone and stop, send a direct message, start again still signed in, sign out; a
 #     wrong password; the emailed code, wrong and then right; an account that must change its
-#     password. As ada, the Admin view: an account found, disabled (its sign-in refused),
-#     enabled, its emailed code turned off, made an administrator and not; a group's member
-#     added, made its admin, removed; a group made and deleted; sign-up closed and opened, an
-#     invite code made and turned off; the site's title changed and back; the log filtered and
-#     paged; the traffic: its last minute pushed on the socket (traffic.live) and asked for by
+#     password. As ada, the Admin view: the accounts sorted, a group's members, Load more; an
+#     account found, disabled (its sign-in refused), enabled, its emailed code turned off, made an
+#     administrator and not; a group's member added, made its admin, removed; a group found, made
+#     and deleted; sign-up closed and opened, an invite code made and turned off, the codes by
+#     state; the site's title changed and back, its time zone found and saved, a form the client
+#     refuses; the mail servers and federation, refused and saved; the log by kind, order and
+#     account, and Load more; the traffic: its last minute pushed on the socket (traffic.live) and asked for by
 #     itself once the pushes stop, each chart, a day's range, each label's busiest values; the
 #     country policy and the public figures saved, and refused in the site's words; the traffic
 #     where a series fails once (loaded by the next tick) and where the country policy refuses
 #     her; and an administrator whose rights went (the traffic's pushes taken away, then the
-#     accounts), which leaves her signed in. Stats: its countries over a week, and (FTXUI) the
-#     nicotina menu's Stats; signed out, the sign-in form's Site traffic and Back.
+#     accounts, then the site's settings saved), which leaves her signed in. Stats: its countries
+#     over a week, and (FTXUI) the nicotina menu's Stats; signed out, the sign-in form's Site
+#     traffic and Back.
 #
 # The direct-message views are in 3 too: the conversations, a plaintext one, and an encrypted
 # one locked on a host that keeps no keys. tests/e2ee.sh is the end-to-end encrypted round trip
@@ -1250,37 +1253,85 @@ else
 fi
 
 # The Admin view, for ada, the stub's administrator: each of its parts, one account, one group.
+# A list's first page is what fills a terminal's window (ten rows); Load more adds the next.
 view admin admin
-check "ari snapshot: Admin: the accounts, newest first, a page of six" "$out/snap-view-admin.txt" \
-  "$bar" "Admin: (*) Users  ( ) Groups  ( ) Invites  ( ) Site  ( ) Log" "Find user: [" \
-  "10 accounts, the newest first" "@ivy  Ivy Lane" \
+check "ari snapshot: Admin: the accounts, newest first, a page of ten, and their filters" \
+  "$out/snap-view-admin.txt" "$bar" "Admin: (*) Users  ( ) Groups  ( ) Invites  ( ) Site  ( ) Log" \
+  "Find user: []  In: < Username >" "Group: < Any >  Sort: < Newest >" \
+  "24 accounts, the newest first" "@ivy  Ivy Lane" \
   "@eve  Eve Example                  2026-04-01               [ Open ]" \
-  "@mary  Mary Kenneth Keller of ...  2025-12-01" "[ Prev ][ Next ]  Page 1 of 2"
-check_not "ari snapshot: ... not the second page" "$out/snap-view-admin.txt" "@grace" "@ada  Ada" \
-  "@charles"
+  "@mary  Mary Kenneth Keller of ...  2025-12-01" "@charles  Charles Babbage" \
+  "@ada 👑  Ada Lovelace" "[ Load more ]  10 of 24 shown"
+check_not "ari snapshot: ... an administrator's crown, not a word" "$out/snap-view-admin.txt" \
+  "2025-03-01 admin"
+check_not "ari snapshot: ... not the next page" "$out/snap-view-admin.txt" "@student"
 view admin-groups admin:groups
-check "ari snapshot: Admin: the groups, and a new one" "$out/snap-view-admin-groups.txt" \
-  "(*) Groups" "3 groups" "users               The default user group                [ Open ]" \
-  "root                The administrators" "New group: [" "About it: [" "[ Create ]"
+check "ari snapshot: Admin: the groups, found by name, and a new one" \
+  "$out/snap-view-admin-groups.txt" "(*) Groups" "Find group: [" "3 groups" \
+  "users               The default user group                [ Open ]" \
+  "root                The administrators" "[ Load more ]" "New group: [" "About it: [" "[ Create ]"
+check_not "ari snapshot: ... all of them shown" "$out/snap-view-admin-groups.txt" " shown"
 view admin-invites admin:invites
-check "ari snapshot: Admin: who may sign up, and her invite codes" \
+check "ari snapshot: Admin: who may sign up, and her invite codes, each in its state" \
   "$out/snap-view-admin-invites.txt" "(*) Invites" "Sign-up: (*) Open  ( ) Invite only" \
-  "Anyone may sign up. Your 2 codes:" \
-  "ENGINE-7Q2X  3 of 10 used until 2026-12-31 the lecture  [ Turn off ]" \
-  "LOOM-4K9D    1 of 1 used  off              for Charles  [ Turn on ]" "Uses: [" \
+  "Codes: < All >" "Anyone may sign up. Your 3 codes:" \
+  "ENGINE-7Q2X  3 of 10 used until 2099-12-31 the lecture  [ Turn off ]" \
+  "LOOM-4K9D    1 of 1 used  off              for Charles  [ Turn on ]" \
+  "OLD-2B8C     0 used       ended 2026-01-01 last year    [ Turn off ]" "Uses: [" \
   "Note: [" "[ New code ]"
+# The site's settings, in groups; the time zone a region and a place, from IANA's names.
 view admin-site admin:site
 check "ari snapshot: Admin: the site's settings" "$out/snap-view-admin-site.txt" "(*) Site" \
-  "Title: [TX.WTF]" "About: [Austin's crypto club, on the web.]" "Time zone: [UTC]" "[ Save ]" \
-  "New accounts join users; the administrators' group is root." \
-  "Passwords: 8 characters or more, a digit."
+  "The site" "Title: [TX.WTF]" "About: [Austin's crypto club, on the web.]" \
+  "Time zone: < UTC >" "Find zone: [" "New accounts join: < users >" "Administrators: < root >" \
+  "[x] A shortest length  Shortest: [8]" "[ ] A longest length   Longest: [128]" \
+  "[x] A digit  [ ] A capital  [ ] A small letter  [ ] A symbol" "Symbols: [!@#$%^&*]" \
+  "[x] Check an email address's domain takes mail" "[ Save ]" "[ Mail servers ][ Federation ]"
+check_not "ari snapshot: ... no place for UTC" "$out/snap-view-admin-site.txt" "Place:" \
+  "isn't one IANA" "is no IANA zone"
+view admin-aemail aemail
+check "ari snapshot: the site's mail servers, no password shown" "$out/snap-view-admin-aemail.txt" \
+  "Email: on; sending set up, reading not set up." "[x] Send email" \
+  "SMTP server: [smtp.analytical.example]" "SMTP port: [587]" "SMTP password: []" \
+  "[x] STARTTLS  [ ] SMTP over SSL" "From address: [noreply@analytical.example]" \
+  "IMAP port: [993]" "[x] IMAP over SSL" "[ Save ]  A password left blank stays as it is."
+view admin-afed afed
+check "ari snapshot: federation's settings" "$out/snap-view-admin-afed.txt" \
+  "Federation is off, and no domain is set. Peering: allowlist." \
+  "Its key: SHA256:3f2a9c0b7d4e1a6f" "[ ] Federate with other servers" "Domain: [" \
+  "Peering: ( ) open  (*) allowlist  ( ) closed" "[ Save ]"
+# The system log asks nothing until a filter is picked or Show all pressed: txwtf counts it by
+# reading every row (cy-pca/txwtf#55), so opening it must not ask for the whole log.
+logs_before=$(grep -c '"path": "/logs/' "$out/stub.log")
 view admin-log admin:log
-check "ari snapshot: Admin: the system log, newest first, a page of ten" \
-  "$out/snap-view-admin-log.txt" "(*) Log" "Events: " "14 events, the newest first" \
-  "2026-10-30 23:10 alan@peer... User Login         Brokered sign-..." \
-  "2026-10-30 12:00 -            Stats Job Compl... Stats job comp..." \
-  "2026-10-28 08:30 slowpoke     User Create" "[ Prev ][ Next ]  Page 1 of 2"
-check_not "ari snapshot: ... not the second page" "$out/snap-view-admin-log.txt" "Retention sweep"
+check "ari snapshot: Admin: the system log's filters, and nothing asked yet" \
+  "$out/snap-view-admin-log.txt" "(*) Log" "Events: < All >" "User: []  Order: < Newest first >" \
+  "Nothing asked yet: pick a kind of event or an account, or Show all." "[ Show all ]"
+check_not "ari snapshot: ... no rows" "$out/snap-view-admin-log.txt" "User Login" " shown"
+if [ "$(grep -c '"path": "/logs/' "$out/stub.log")" = "$logs_before" ]; then
+  pass "ari snapshot: ... and no GET /logs/"
+else
+  fail "ari snapshot: the Log part asked for the whole log by itself" "$out/stub.log"
+fi
+# (after the log's snapshot: the stub logs each change)
+# site_tz ZONE: the site's time zone, as ada through the stub's API (txwtf takes any text).
+site_tz() {
+  curl -s -o /dev/null -w '%{http_code}' -X PUT -H "Authorization: Bearer $(token ada)" \
+    -H 'Content-Type: application/json' -d "{\"timezone\": \"$1\"}" "$base/site/timezone"
+}
+if [ "$(site_tz America/Argentina/Salta)" = 200 ]; then
+  view admin-site-tz admin:site
+  check "ari snapshot: ... a zone in its region, as the site has it" \
+    "$out/snap-view-admin-site-tz.txt" "Time zone: < America >  Place: < Argentina/Salta >"
+  site_tz "Central Time" >/dev/null
+  view admin-site-badtz admin:site
+  check "ari snapshot: ... a zone IANA doesn't name (another client saved it): UTC, and why" \
+    "$out/snap-view-admin-site-badtz.txt" "Time zone: < UTC >" \
+    "\"Central Time\" is no IANA zone: Save sets UTC, or the one you pick."
+  site_tz UTC >/dev/null
+else
+  fail "the stub took no time zone"
+fi
 # The traffic (txwtf's /admin/traffic/..., tests/stub_admin.py): the last minute (asked for at
 # first; the site's socket may push it before the frame, so the head's end isn't checked), the
 # charts over the last hour (in a terminal each curve a sparkline, its newest value and range: the
@@ -1407,16 +1458,16 @@ view agperm agperm:3
 check "ari snapshot: a group's permissions, by name, a page of ten" "$out/snap-view-agperm.txt" \
   "root: 12 permissions, what its members may do" "Find permission: [" \
   "GroupAddPermission                                    [ Revoke ]" "UserListRead" \
-  "[ Prev ][ Next ]  Page 1 of 2" "Permission: [" "[ Grant ]"
-check_not "ari snapshot: ... not the second page" "$out/snap-view-agperm.txt" "UserWrite"
-# An administrator's profile has Admin; it fits 80x24 with the Admin view's first page.
+  "[ Load more ]  10 of 12 shown" "Permission: [" "[ Grant ]"
+check_not "ari snapshot: ... not the next page" "$out/snap-view-agperm.txt" "UserWrite"
+# The Admin view in 80x24: its window whole, its first page filling it (the rest scrolls).
 "$ARI" snapshot --width 80 --height 24 --net-allow "$base" --credential-store "$store" "$main" \
   --instance "$base" --start admin >"$out/snap-admin-80x24.txt" 2>&1
 grep -v '^ari: ' "$out/snap-admin-80x24.txt" >"$work/frame.txt"
-if grep -qF "[ Prev ][ Next ]  Page 1 of 2" "$work/frame.txt" &&
+if grep -qF "24 accounts, the newest first" "$work/frame.txt" && grep -qF "@ivy  Ivy Lane" "$work/frame.txt" &&
   [ "$(wc -l <"$work/frame.txt")" -le 24 ] && [ "$(wc -L <"$work/frame.txt")" -le 80 ] &&
   grep -qE '^  [╰┗][─┴━┷]{70}' "$work/frame.txt"; then
-  pass "ari snapshot: the Admin view's first page fits 80x24, its frame whole"
+  pass "ari snapshot: the Admin view in 80x24: its frame whole, its first rows in it"
 else
   fail "ari snapshot: the Admin view runs past 80x24" "$out/snap-admin-80x24.txt"
 fi
@@ -1728,6 +1779,14 @@ if ! command -v tmux >/dev/null; then
   skip "bin/nicotina in tmux: no tmux"
 else
   codes_made=0 # invite codes the Admin steps have made
+  # admin_put PATH JSON: a setting put back as ada, through the stub's API
+  admin_put() {
+    curl -s -o /dev/null -X PUT -H "Authorization: Bearer $(token ada)" \
+      -H 'Content-Type: application/json' -d "$2" "$base$1"
+  }
+  printf 'mail-server-secret' >"$work/mail-pw" # the SMTP password the Mail servers steps type
+  # ... which, masked, must appear in no output either (the scan at the end)
+  [ -n "$masked" ] && echo mail-server-secret >>"$work/tokens"
   for backend in ftxui tvision; do
     xdg=$work/xdg-$backend
     store=$xdg/nicotina/credentials
@@ -2059,19 +2118,34 @@ else
     step "$t: her profile has Admin" "[ Refresh ][ Sign out ][ Admin ]"
     for _ in $(seq 10); do keys Tab; done
     keys Enter # past the bar, Refresh and Sign out: Admin
-    step "$t: Admin: the accounts, newest first" "Admin: (*) Users" "10 accounts, the newest first" \
-      "@ivy  Ivy Lane" "[ Prev ][ Next ]  Page 1 of 2"
+    step "$t: Admin: the accounts, newest first" "Admin: (*) Users" "24 accounts, the newest first" \
+      "@ivy  Ivy Lane" "[ Load more ]  10 of 24 shown"
     for _ in $(seq 8); do keys Tab; done
     keys Right # the parts, past the bar
     step "$t: Right: the groups" "3 groups" "(*) Groups" "root                The administrators"
     keys Left
-    step "$t: Left: the accounts again" "(*) Users" "10 accounts, the newest first"
-    keys Tab # Find user
+    step "$t: Left: the accounts again" "(*) Users" "24 accounts, the newest first"
+    # The filters: Sort, then Group (each asks again from the first page), then Find user.
+    for _ in $(seq 4); do keys Tab; done
+    keys Right # Sort, past Find user, In and Group: Oldest
+    step "$t: Sort: the oldest first" "24 accounts, the oldest first" "Sort: < Oldest >" \
+      "@student01  Student 1"
+    keys Left
+    step "$t: Sort: the newest first again" "24 accounts, the newest first" "@ivy  Ivy Lane"
+    keys BTab; keys Right # Group: users
+    step "$t: Group: users' members" "6 accounts in users, the newest first" "Group: < users >" \
+      "@ada 👑  Ada Lovelace"
+    check_not "$t: ... none other" "$out/tmux-$(slug "$t: Group: users' members").txt" "@linus" \
+      "@charles" "@student" " shown"
+    keys Left
+    step "$t: Group: any again" "24 accounts, the newest first" "Group: < Any >"
+    keys BTab; keys BTab # Find user
     type_text "${who:0:2}"
     keys Enter
     step "$t: Find user: the usernames with ${who:0:2} in them" \
       "1 account with \"${who:0:2}\" in the username" "@$who  $who_name"
-    keys Tab; keys Enter # its Open
+    for _ in $(seq 4); do keys Tab; done
+    keys Enter # its Open, past In, Group and Sort
     step "$t: Open: $who's account" "@$who@$hostport  $who_name" \
       "Account: active · Administrator: no · Two-step sign-in: on" \
       "[ Disable ][ Make admin ][ Two-step off ][ Profile ]"
@@ -2119,6 +2193,27 @@ else
     check_not "$t: ... and she has no Admin" \
       "$out/tmux-$(slug "$t: enabled, the code off: $who signs in with her password").txt" \
       "Admin" "Two-step verification"
+    # Load more: the next ten accounts below the first, then the last four.
+    start "$backend" "$xdg" "$base" -- --start admin
+    step "$t: --start admin, for Load more" "[ Load more ]  10 of 24 shown"
+    for _ in $(seq 23); do keys Tab; done
+    keys Enter # Load more, past the bar, the parts, the filters and ten Opens
+    step "$t: Load more: the next ten accounts" "[ Load more ]  20 of 24 shown" \
+      "@student05  Student 5"
+    keys Enter
+    step "$t: Load more: the last four" "@student01  Student 1"
+    check_not "$t: ... and no more" "$out/tmux-$(slug "$t: Load more: the last four").txt" " shown"
+    # Load more again, with nothing left: no request, and the rows stay in view (its "That's
+    # all of them." is on the status line, scrolled away above them).
+    lists_before=$(grep -c '"path": "/user/list' "$out/stub.log")
+    keys Enter
+    step "$t: Load more: nothing more, the rows still in view" "@student01  Student 1" \
+      "[ Load more ]"
+    if [ "$(grep -c '"path": "/user/list' "$out/stub.log")" = "$lists_before" ]; then
+      pass "$t: ... and nothing asked"
+    else
+      fail "$t: Load more asked again with nothing left" "$out/stub.log"
+    fi
     # A group: add her, make her its admin and not, remove her.
     start "$backend" "$xdg" "$base" -- --start agroup:2
     step "$t: --start agroup:2: analysts" "analysts  ·  1 member" "[ Add ][ Delete group ]"
@@ -2138,32 +2233,42 @@ else
     keys Enter # Permissions (Remove went, so nothing had the focus)
     step "$t: Permissions: what analysts may do" "analysts: 2 permissions, what its members may do" \
       "StatsUserView" "SystemLogReadSelf"
-    for _ in $(seq 11); do keys Tab; done # the bar, Find permission, two Revokes: Permission
+    for _ in $(seq 12); do keys Tab; done # the bar, Find permission, two Revokes, Load more: Permission
     type_text "NoSuchThing"; keys Tab; keys Enter # the Grant button
     step "$t: Grant: a name txwtf doesn't have" "No permission is called NoSuchThing."
     keys BTab; for _ in $(seq 11); do keys BSpace; done
     type_text "userlistread"; keys Tab; keys Enter
     step "$t: Grant: UserListRead" "analysts grants UserListRead now." \
       "analysts: 3 permissions" "UserListRead"
-    keys BTab; keys BTab; keys Enter # its Revoke, the last row's (sorted by name)
+    keys BTab; keys BTab; keys BTab; keys Enter # its Revoke, the last row's (sorted by name)
     step "$t: Revoke: UserListRead" "analysts no longer grants UserListRead." \
       "analysts: 2 permissions"
     start "$backend" "$xdg" "$base" -- --start agperm:3
-    step "$t: --start agperm:3: root's" "root: 12 permissions" "Page 1 of 2"
+    step "$t: --start agperm:3: root's" "root: 12 permissions" "[ Load more ]  10 of 12 shown"
     for _ in $(seq 8); do keys Tab; done
     type_text "group"; keys Enter # Find permission
     step "$t: Find permission: group" "root: 7 of 12 permissions with \"group\" in the name" \
       "GroupsRead"
     check_not "$t: ... none other" \
-      "$out/tmux-$(slug "$t: Find permission: group").txt" "SiteTitleSet" "Page 1 of 2"
+      "$out/tmux-$(slug "$t: Find permission: group").txt" "SiteTitleSet" " shown"
     # A new group, opened, and deleted: Delete group asks first, Keep it keeps it.
     start "$backend" "$xdg" "$base" -- --start admin:groups
     step "$t: --start admin:groups" "(*) Groups" "3 groups" "[ Create ]"
-    for _ in $(seq 12); do keys Tab; done # the bar, the parts, three Opens: New group
+    for _ in $(seq 9); do keys Tab; done # the bar, the parts: Find group
+    type_text "admin"; keys Enter
+    step "$t: Find group: admin" "1 group with \"admin\" in the name or description" \
+      "root                The administrators"
+    check_not "$t: ... the other two not" "$out/tmux-$(slug "$t: Find group: admin").txt" \
+      "The default user group"
+    for _ in $(seq 5); do keys BSpace; done
+    keys Enter
+    step "$t: Find group: all again" "3 groups" "users               The default user group"
+    for _ in $(seq 5); do keys Tab; done # three Opens and Load more: New group
     type_text "lecturers"; keys Tab; type_text "Give the talks"; keys Tab; keys Enter # Create
     step "$t: Create: a new group" "Created the group lecturers." "4 groups" \
       "lecturers           Give the talks"
-    keys BTab; keys BTab; keys BTab; keys Enter # its Open, before New group and About it
+    for _ in $(seq 4); do keys BTab; done
+    keys Enter # its Open, before Load more, New group and About it
     step "$t: its Open: no members" "lecturers  ·  0 members" "Give the talks"
     for _ in $(seq 11); do keys Tab; done
     keys Enter # Delete group: past the bar, Permissions, Add member and Add
@@ -2189,43 +2294,145 @@ else
     keys Left
     step "$t: Sign-up: open again" "Anyone may sign up now." "Sign-up: (*) Open  ( ) Invite only"
     # past each code's button (the stub's two, and one a backend before this made): Uses
-    for _ in $(seq $((3 + codes_made))); do keys Tab; done
+    # past Codes, each code's button (the stub's three, and one a backend before this made) and
+    # Load more
+    for _ in $(seq $((6 + codes_made))); do keys Tab; done
     type_text 5; keys Tab; type_text "workshop"; keys Tab; keys Enter # New code
     step "$t: New code" "New code: NEW-000" "0 of 5 used  on               workshop"
     codes_made=$((codes_made + 1))
     start "$backend" "$xdg" "$base" -- --start admin:invites
     step "$t: the codes again, the new one first" "Sign-up: (*) Open" "[ Turn off ]"
-    for _ in $(seq 10); do keys Tab; done
-    keys Enter # the first code's Turn off, past the bar, the parts and Sign-up
+    for _ in $(seq 11); do keys Tab; done
+    keys Enter # the first code's Turn off, past the bar, the parts, Sign-up and Codes
     step "$t: Turn off" "That code is off: it signs no one up now." \
       "0 of 5 used  off              workshop"
+    # Codes: those on (the ones txwtf calls on but are used up or past their end aren't), then
+    # those past their end.
+    start "$backend" "$xdg" "$base" -- --start admin:invites
+    step "$t: the codes again, for Codes" "Codes: < All >" "[ New code ]"
+    for _ in $(seq 10); do keys Tab; done
+    keys Right # Codes, past the bar, the parts and Sign-up: On
+    # (its uses grow as the walk signs accounts up with it)
+    step "$t: Codes: on" "Your 1 code, on:" "ENGINE-7Q2X  " " of 10 used until 2099-12-31"
+    check_not "$t: ... no other" "$out/tmux-$(slug "$t: Codes: on").txt" "LOOM-4K9D" "OLD-2B8C" \
+      "workshop"
+    keys Right; keys Right; keys Right # Off, Used up: Expired
+    step "$t: Codes: expired" "Your 1 code, expired:" "OLD-2B8C     0 used       ended 2026-01-01"
+    check_not "$t: ... no other" "$out/tmux-$(slug "$t: Codes: expired").txt" "ENGINE-7Q2X" \
+      "LOOM-4K9D"
     # Site: the title saved (the window takes it), and back.
+    # Its stops, past the bar and the parts: Title 9, About, Time zone, (Place, where the zone
+    # has one), Find zone, the two groups, the two lengths' boxes and fields, the four rules,
+    # Symbols, the email check, Save (25, or 26 with Place).
     start "$backend" "$xdg" "$base" -- --start admin:site
-    step "$t: --start admin:site" "Title: [TX.WTF]" "Time zone: [UTC]"
-    for _ in $(seq 9); do keys Tab; done # Title, past the bar and the parts
+    step "$t: --start admin:site" "Title: [TX.WTF]" "Time zone: < UTC >"
+    for _ in $(seq 9); do keys Tab; done # Title
     keys End; for _ in $(seq 6); do keys BSpace; done
     type_text "Analytical Engines"
-    for _ in $(seq 3); do keys Tab; done
-    keys Enter # Save, past About and Time zone
+    for _ in $(seq 16); do keys Tab; done
+    keys Enter # Save
     step "$t: the title saved" "Saved the title." " Analytical Engines " \
       "Title: [Analytical Engines]"
-    for _ in $(seq 3); do keys BTab; done
+    for _ in $(seq 16); do keys BTab; done
     keys End; for _ in $(seq 18); do keys BSpace; done
     type_text "TX.WTF"
-    for _ in $(seq 3); do keys Tab; done
+    for _ in $(seq 16); do keys Tab; done
     keys Enter # Save
     step "$t: ... and back" "Saved the title." " TX.WTF " "Title: [TX.WTF]"
+    # The time zone, found by name: its region and place picked, and saved; then UTC again.
+    for _ in $(seq 13); do keys BTab; done # Find zone
+    type_text "chicago"; keys Enter
+    step "$t: Find zone: chicago" "Time zone: America/Chicago. Save saves it." \
+      "Time zone: < America >  Place: < Chicago >"
+    for _ in $(seq 13); do keys Tab; done
+    keys Enter # Save, Place before it now
+    step "$t: the time zone saved" "Saved the time zone." "Place: < Chicago >"
+    if [ "$(curl -s "$base/site/timezone")" = '"America/Chicago"' ]; then
+      pass "$t: ... the site has America/Chicago"
+    else
+      fail "$t: the site's time zone isn't America/Chicago: $(curl -s "$base/site/timezone")"
+    fi
+    for _ in $(seq 13); do keys BTab; done # Find zone
+    type_text "utc"; keys Enter
+    step "$t: Find zone: utc" "Time zone: UTC. Save saves it." "Time zone: < UTC >"
+    for _ in $(seq 13); do keys Tab; done
+    keys Enter # Save, no Place now
+    step "$t: UTC saved" "Saved the time zone." "Time zone: < UTC >"
+    # A shortest length over the longest: the form says so, and sends nothing.
+    puts_before=$(grep -c '"method": "PUT", "path": "/site/' "$out/stub.log")
+    for _ in $(seq 9); do keys BTab; done # Shortest
+    keys End; keys BSpace; type_text "200"
+    keys Tab; keys Space # the longest length's box, ticked
+    for _ in $(seq 8); do keys Tab; done
+    keys Enter # Save
+    step "$t: Save: a shortest length over the longest" \
+      "The shortest password can't be longer than the longest." "Shortest: [200]" \
+      "[x] A longest length"
+    if [ "$(grep -c '"method": "PUT", "path": "/site/' "$out/stub.log")" = "$puts_before" ]; then
+      pass "$t: ... and nothing sent"
+    else
+      fail "$t: the form sent a setting it should have refused" "$out/stub.log"
+    fi
+    # The mail servers: a port that is no number is refused; then the SMTP password set (never
+    # shown again). Each backend starts from the stub's own settings.
+    admin_put /email/settings '{"smtp_port": 587, "smtp_use_tls": true, "smtp_use_ssl": false}'
+    admin_put /admin/federation/settings \
+      '{"enabled": false, "local_domain": "", "peering_policy": "allowlist"}'
+    start "$backend" "$xdg" "$base" -- --start aemail
+    step "$t: --start aemail" "SMTP server: [smtp.analytical.example]" "[ Save ]"
+    for _ in $(seq 10); do keys Tab; done # SMTP port, past the bar, Send email and SMTP server
+    keys End; for _ in $(seq 3); do keys BSpace; done; type_text "smtp"
+    keys Tab; keys Tab; type_secret "$work/mail-pw"
+    for _ in $(seq 10); do keys Tab; done
+    keys Enter # Save, past STARTTLS, SSL, From, the IMAP fields
+    step "$t: Mail servers: a port that is no number" "The SMTP port is a number, 1 to 65535."
+    for _ in $(seq 12); do keys BTab; done # SMTP port
+    keys End; for _ in $(seq 4); do keys BSpace; done; type_text "465"
+    keys Tab; keys Tab; keys Tab; keys Space; keys Tab; keys Space # STARTTLS off, SSL on
+    for _ in $(seq 8); do keys Tab; done
+    keys Enter # Save
+    step "$t: Mail servers saved" "Saved the mail servers' settings." "SMTP port: [465]" \
+      "SMTP password: []" "[ ] STARTTLS  [x] SMTP over SSL"
+    # Federation: on without a domain is refused here; then on, as tx.example, peering closed.
+    start "$backend" "$xdg" "$base" -- --start afed
+    step "$t: --start afed" "Federation is " "[ Save ]"
+    for _ in $(seq 8); do keys Tab; done # its box, past the bar
+    keys Space; keys Tab; keys Tab; keys Tab; keys Enter # Save, past Domain and Peering
+    step "$t: Federation: on, with no domain" \
+      "To federate, set the domain other servers know this one by."
+    keys BTab; keys BTab # Domain
+    type_text "TX.Example"; keys Tab; keys Right; keys Tab; keys Enter # Peering: closed; Save
+    step "$t: Federation saved" "Saved federation's settings." \
+      "Federation is on, as tx.example. Peering: closed."
     # The log: the changes just made at its top; one kind of event; the next page.
     start "$backend" "$xdg" "$base" -- --start admin:log
-    step "$t: --start admin:log: the changes at its top" "(*) Log" \
-      "ada          Setting Change     site title cha..." "Page 1 of "
-    for _ in $(seq 9); do keys Tab; done
+    step "$t: --start admin:log: nothing asked yet" "(*) Log" "[ Show all ]"
+    for _ in $(seq 12); do keys Tab; done
+    keys Enter # Show all, past the bar, the parts, Events, User and Order
+    step "$t: Show all: the changes at its top" "events, the newest first" \
+      "ada          Setting Change     site title cha..." "[ Load more ]  10 of "
+    # (Show all went, so nothing has the focus: Tab 10 reaches Events, stop 9)
+    for _ in $(seq 10); do keys Tab; done
     keys Right # Events, past the bar and the parts: User Login
     step "$t: Events: sign-ins alone" "4 events: User Login, the newest first"
     keys Left
-    step "$t: Events: all again" "events, the newest first" "Setting Change"
-    keys Tab; keys Enter # Next
-    step "$t: Next: an older page" "Page 2 of "
+    step "$t: Events: all again, nothing asked" "Nothing asked yet" "[ Show all ]"
+    for _ in $(seq 3); do keys Tab; done
+    keys Enter # Show all, past User and Order
+    step "$t: Show all again" "events, the newest first" "Setting Change"
+    for _ in $(seq 12); do keys Tab; done
+    keys Right # Order, stop 11 (nothing had the focus): the oldest first
+    step "$t: Order: the oldest first" "events, the oldest first" \
+      "2026-10-24 04:30 -            Job Completed      Retention swee..."
+    check_not "$t: ... ten of them" "$out/tmux-$(slug "$t: Order: the oldest first").txt" \
+      "Password chang"
+    keys Tab; keys Enter # Load more
+    step "$t: Load more: the next ten" "Password chang..." "[ Load more ]"
+    keys BTab; keys BTab # User
+    type_text "grace"; keys Enter
+    step "$t: User: grace's" "2 events, by grace, the oldest first" "Signed out" \
+      "Signed in with..."
+    check_not "$t: ... no one else's" "$out/tmux-$(slug "$t: User: grace's").txt" "Password chang"
     # Traffic: the last hour, its minute then pushed on the site's socket (traffic.live, while
     # the part shows), and no GET of it while pushes come; each chart Chart picks; Range: 24 h
     # (1440 buckets a curve, the slowest to load); Most: each label; and with the pushes held,
@@ -2356,7 +2563,7 @@ else
     # refusing ada (403 CountryRefused, no AccessDenied): said so, and she stays signed in.
     # (From Log, one key each way: keys pressed while a part loads can load the next twice.)
     start "$backend" "$xdg" "$base" -- --start admin:log
-    step "$t: --start admin:log, for the traffic" "(*) Log" "events, the newest first"
+    step "$t: --start admin:log, for the traffic" "(*) Log" "Nothing asked yet"
     traffic_stub '{"fail_series": 1}'
     for _ in $(seq 8); do keys Tab; done # the parts, past the bar
     keys Right # Traffic
@@ -2367,7 +2574,7 @@ else
     public_stats_refuse NO
     keys Left # Log
     step "$t: Log again" "( ) Users  ( ) Groups  ( ) Invites  ( ) Site  (*) Log" \
-      "events, the newest first"
+      "Nothing asked yet"
     keys Right # the traffic again
     step "$t: the country policy refusing her: said so, still signed in" \
       "The site's country policy refuses requests from NO." "$bar" "(*) Traffic"
@@ -2396,6 +2603,15 @@ else
     for _ in $(seq 5); do keys Left; done # past Log, Site, Invites and Groups: Users
     step "$t: ... and the accounts" "This account may not see the accounts here." "$bar" \
       "Admin: (*) Users"
+    # ... and the site's settings: public to read, refused to save, in the site's words.
+    keys Right; keys Right; keys Right # Groups, Invites: Site
+    step "$t: ... the site's settings, to read" "Title: [TX.WTF]" "(*) Site"
+    keys Tab; keys End; type_text "!" # Title
+    for _ in $(seq 16); do keys Tab; done
+    keys Enter # Save
+    # (under Save; the status line above may have scrolled away)
+    step "$t: ... Save refused, in the site's words" \
+      "The title: Access Denied!! (AccessDenied)" "Title: [TX.WTF!]"
     sysadmin bob@peer.example 1 true && sysadmin ada 5 false
 
     # Everyone: the public feed, with someone ada doesn't follow.

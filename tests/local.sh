@@ -369,11 +369,11 @@ sign_in "$work/password"
 # (txwtf keeps an account of its own, __system__, beside the four tests/txwtf_local.py makes)
 step "$t: --start admin: the accounts, from the server" "Admin: (*) Users" \
   "accounts, the newest first" "@eve  Eve Example" "@linus  Linus" "@grace  Grace Hopper"
-if grep -qE '@ada  Ada Lovelace +[0-9-]{10} +admin' \
+if grep -qF '@ada 👑  Ada Lovelace' \
   "$out/tmux-$(slug "$t: --start admin: the accounts, from the server").txt"; then
-  pass "$t: ... ada's row says admin"
+  pass "$t: ... ada's row has the administrator's crown"
 else
-  fail "$t: ada's row doesn't say admin" \
+  fail "$t: ada's row has no crown" \
     "$out/tmux-$(slug "$t: --start admin: the accounts, from the server").txt"
 fi
 tokens_from "$admin_store"
@@ -387,9 +387,21 @@ check "$t: Admin: the server's groups" "$out/txwtf-admin-groups.txt" "(*) Groups
   "[ Create ]"
 admin_snap site admin:site
 check "$t: Admin: the site's settings" "$out/txwtf-admin-site.txt" "(*) Site" "Title: [" \
-  "Time zone: [" "New accounts join " "Passwords: "
+  "Time zone: < " "New accounts join: < " "Administrators: < " "Shortest: [" "Symbols: [" \
+  "[ Mail servers ][ Federation ]"
+if has_route /email/settings; then
+  admin_snap aemail aemail
+  check "$t: the server's mail servers' settings" "$out/txwtf-admin-aemail.txt" "Email: " \
+    "SMTP server: [" "SMTP password: []" "[ Save ]"
+fi
+if has_route /admin/federation/settings; then
+  admin_snap afed afed
+  check "$t: the server's federation settings" "$out/txwtf-admin-afed.txt" "Federation is " \
+    "Peering: " "[ Save ]"
+fi
 admin_snap log admin:log
-check "$t: Admin: the system log" "$out/txwtf-admin-log.txt" "(*) Log" "events, the newest first"
+check "$t: Admin: the system log, nothing asked till a filter is picked" "$out/txwtf-admin-log.txt" \
+  "(*) Log" "Nothing asked yet" "[ Show all ]"
 admin_snap user auser:1
 check "$t: Admin: an account, from the server" "$out/txwtf-admin-user.txt" \
   "@ada@127.0.0.1:$port  Ada Lovelace" "Administrator: yes" "Email: ada@example.org" \
@@ -406,7 +418,8 @@ find_eve() { # from the Admin view's start: Find user, eve, her Open
   type_text eve
   keys Enter
   step "$t: Find user: eve ($1)" "1 account with \"eve\" in the username" "@eve  Eve Example"
-  keys Tab; keys Enter
+  for _ in $(seq 4); do keys Tab; done
+  keys Enter # her Open, past In, Group and Sort
   step "$t: eve's account ($1)" "@eve@127.0.0.1:$port  Eve Example"
 }
 start ftxui "$admin_xdg" "$base" -- --start admin
@@ -445,14 +458,16 @@ step "$t: eve posted" "Posted." "Engines for sale, cheap."
 epost=$(grep -oE '/app/post/[0-9]+' "$out/tmux-$(slug "$t: eve posted").txt" | head -n 1 | sed 's#.*/##')
 
 # A group: made, eve added and removed, deleted (Delete group asks first).
-groups=$(grep -c '\[ Open \]' "$out/txwtf-admin-groups.txt")
+# (a page of ten Opens at most, and Load more)
+groups=$(($(grep -c '\[ Open \]' "$out/txwtf-admin-groups.txt") + 1))
 start ftxui "$admin_xdg" "$base" -- --start admin:groups
 step "$t: the groups, to make one" "(*) Groups" "[ Create ]"
-for _ in $(seq $((9 + groups))); do keys Tab; done # the bar, the parts, each group's Open
+for _ in $(seq $((10 + groups))); do keys Tab; done # the bar, the parts, Find group, each Open
 type_text "nicotina-tests"; keys Tab; type_text "Made by tests/local.sh"; keys Tab; keys Enter
 step "$t: Create: the server makes the group" "Created the group nicotina-tests." \
   "nicotina-tests      Made by tests/local.sh"
-keys BTab; keys BTab; keys BTab; keys Enter # its Open, the last, before the two fields
+for _ in $(seq 4); do keys BTab; done
+keys Enter # its Open, the last, before Load more and the two fields
 step "$t: its Open: no members" "nicotina-tests  ·  0 members" "Made by tests/local.sh"
 for _ in $(seq 9); do keys Tab; done # the bar and Permissions: Add member
 type_text eve
@@ -464,11 +479,11 @@ step "$t: her Remove" "@eve is out of nicotina-tests." "nicotina-tests  ·  0 me
 for _ in $(seq 9); do keys Tab; done
 keys Enter # Permissions: nothing had the focus, so Tab 9 reaches stop 9
 step "$t: its permissions: none yet" "nicotina-tests: 0 permissions, what its members may do"
-for _ in $(seq 9); do keys Tab; done # the bar and Find permission: Permission
+for _ in $(seq 10); do keys Tab; done # the bar, Find permission and Load more: Permission
 type_text "SocialHashtagRead"; keys Tab; keys Enter # the Grant button
 step "$t: Grant: the server grants it" "nicotina-tests grants SocialHashtagRead now." \
   "nicotina-tests: 1 permission" "SocialHashtagRead"
-keys BTab; keys BTab; keys Enter # its Revoke, before the field
+keys BTab; keys BTab; keys BTab; keys Enter # its Revoke, before Load more and the field
 step "$t: Revoke: the server takes it back" "nicotina-tests no longer grants SocialHashtagRead." \
   "nicotina-tests: 0 permissions"
 keys Tab; keys Enter # Back (Revoke went, so nothing had the focus: Tab reaches Back)
@@ -485,13 +500,13 @@ if has_route /invite/mode; then
     "Sign-up: (*) Open  ( ) Invite only" "You have no codes."
   start ftxui "$admin_xdg" "$base" -- --start admin:invites
   step "$t: the invite codes, to make one" "(*) Invites" "[ New code ]"
-  for _ in $(seq 10); do keys Tab; done # the bar, the parts and Sign-up: Uses
+  for _ in $(seq 12); do keys Tab; done # the bar, the parts, Sign-up, Codes and Load more: Uses
   type_text 3; keys Tab; type_text "local.sh"; keys Tab; keys Enter # New code
   step "$t: New code: the server makes one" "New code: " "0 of 3 used  on"
   start ftxui "$admin_xdg" "$base" -- --start admin:invites
   step "$t: the codes again" "(*) Invites" "[ Turn off ]"
-  for _ in $(seq 10); do keys Tab; done
-  keys Enter # its Turn off, past the bar, the parts and Sign-up
+  for _ in $(seq 11); do keys Tab; done
+  keys Enter # its Turn off, past the bar, the parts, Sign-up and Codes
   step "$t: Turn off" "That code is off: it signs no one up now." "0 of 3 used  off"
 else
   skip "$t: invite codes (this txwtf has no /invite/mode)"
@@ -500,7 +515,7 @@ fi
 # page soon holds only those: pick the kind of event (Events: Group Create is the eighth after
 # All, Group Delete the ninth).
 start ftxui "$admin_xdg" "$base" -- --start admin:log
-step "$t: the system log, to find the changes" "(*) Log" "events, the newest first"
+step "$t: the system log, to find the changes" "(*) Log" "Nothing asked yet"
 for _ in $(seq 9); do keys Tab; done # the bar and the parts: Events
 for _ in $(seq 8); do keys Right; done
 step "$t: Events: Group Create: the group made here" ": Group Create, the newest first" \

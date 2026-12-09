@@ -200,24 +200,38 @@ functions: |
   ;; For an administrator (ui.admin): the accounts, the groups, invite codes, the site's
   ;; settings and the system log. txwtf answers a missing permission with 401 and a detail
   ;; ending in (AccessDenied), so those 401s are a refusal here, not a session that ended.
-  (defun USERPAGE () 6)
-  (defun LISTPAGE () 10)
+  ;; A page of an admin list: about what fills its window. A terminal's window (86% of an 80x24
+  ;; screen) holds ten rows under the parts and the filters; a window's or a browser page's,
+  ;; twenty-five. (A document can't read its window's height: libcvc reports a window's size only
+  ;; once the user has resized it.) Load more adds the next page below.
+  (defun ADMINPAGE () (if (= (sget "session.caps.term") "1") 10 25))
   ;; JSON's false for a request's body: the literal false reads as nil (json-encode: null,
   ;; which txwtf takes for "leave it as it is"); (not true) is the bool.
   (defun NO () (not true))
 
-  ;; Log: GET /logs/, newest first, a page of ten, one kind of event (admin.log_event) or all.
-  ;; A row is when, who, the event's name (as the web app names them) and what it says (cells
-  ;; 17, 13, 19 and 17 columns wide).
+  ;; Log: GET /logs/, a page at a time, newest first (or oldest), one kind of event or all, one
+  ;; account's or everyone's. A row is when, who, the event's name and what it says (cells 17,
+  ;; 13, 19 and 17 columns wide). The names are txwtf's SystemLogEventCode's (txwtf/core/codes.py,
+  ;; 1 to 60), in words; the web app's own list stops at 28 and names 27 and 28 wrongly.
   (defun EVENTS () (list "" "User Login" "User Create" "User Update" "User Logout" "Setting Change"
-                    "Deactivate Session" "Launch Session" "Group Create" "Group Delete"
-                    "Group Add User" "Group Remove User" "Group Add Permission"
-                    "Group Remove Permission" "Group Update Description" "Stats Job Started"
-                    "Stats Job Completed" "Stats Job Failed" "Retention Job Started"
-                    "Retention Job Completed" "Retention Job Failed" "Job Started"
+                    "Deactivate Session" "Launch Session" "Group Create" "Group Delete" "Group Add User"
+                    "Group Remove User" "Group Add Permission" "Group Remove Permission"
+                    "Group Update Description" "Stats Job Started" "Stats Job Completed" "Stats Job Failed"
+                    "Retention Job Started" "Retention Job Completed" "Retention Job Failed" "Job Started"
                     "Job Completed" "Job Failed" "Notification Email Job Started"
                     "Notification Email Job Completed" "Notification Email Job Failed"
-                    "Email Verification Sent" "Email Verified"))
+                    "Quota Contract Job Started" "Quota Contract Job Completed" "Quota Contract Job Failed"
+                    "Mailbox Poll Job Started" "Mailbox Poll Job Completed" "Mailbox Poll Job Failed"
+                    "Email Verification Sent" "Email Verified" "Password Reset Requested"
+                    "Password Reset Completed" "Welcome Email Sent" "Social Post Deleted"
+                    "Social Post Expired" "Social DM Expired" "Social DM Deleted" "OIDC Client Registered"
+                    "OIDC Consent Granted" "OIDC Consent Revoked" "OIDC Authorization Code Issued"
+                    "OIDC Token Issued" "OIDC Token Refreshed" "OIDC Token Revoked"
+                    "OIDC Code Replay Detected" "OIDC Refresh Reuse Detected" "OIDC Session Ended"
+                    "OIDC Signing Key Rotated" "OIDC Client Deleted" "OIDC Client Secret Rotated"
+                    "OIDC Client Updated" "Email Verification Send Failed" "Login Two Factor Challenged"
+                    "Login Two Factor Failed" "OIDC Device Authorization Approved"
+                    "OIDC Device Authorization Denied"))
 
   ;; --- mail (ui/mail.ari) -----------------------------------------------------------
   ;; txwtf's /mail routes (txwtf/api/mailbox.py, the same in 0.4.0 and master), on the
