@@ -1300,10 +1300,20 @@ check "ari snapshot: Admin: the traffic, its last minute" "$out/snap-view-admin-
   "Live        42 connections (node-a 20, node-b 22), 17 signed in"
 check "ari snapshot: ... the last hour's requests, each node's connections and latency, charted" \
   "$out/snap-view-admin-traffic.txt" "Range: (*) 1 h  ( ) 24 h  ( ) 7 d  ( ) 30 d" \
-  "Requests, the last hour to " " UTC (x: minutes from then)." "Requests a second (" \
+  "Requests, the last hour to " " UTC." "Requests a second (" \
   "2xx: [" "] 10.33 (10..12)" "4xx: [" "] 0.417 (0.333..0.5)" "5xx: [" "] 0 (0..0.083)" "Live (" \
   "node-a:    [" "] 21 (20..23)" "node-b:    [" "] 22 (22..22)" "signed in: [" "] 18 (17..19)" \
   "Chart: < Latency >" "Latency (ms) (" "average: [" "] 16 (15..19)" "p95:     [" "p99:     ["
+# The charts' x is time (x_time: utc, libcvc 4.0.15): each heading is the hour's times in UTC, a
+# minute a bucket from its start (on two dates when the hour crosses midnight), never numbers.
+hhmm='([A-Z][a-z]{2} [0-9]{2} )?[0-2][0-9]:[0-5][0-9]'
+if grep -qE "^ *Requests a second \($hhmm\.\.$hhmm UTC\)" "$out/snap-view-admin-traffic.txt" &&
+  grep -qE "^ *Live \($hhmm\.\.$hhmm UTC\)" "$out/snap-view-admin-traffic.txt" &&
+  grep -qE "^ *Latency \(ms\) \($hhmm\.\.$hhmm UTC\)" "$out/snap-view-admin-traffic.txt"; then
+  pass "ari snapshot: ... the charts on a time axis, the hour in UTC"
+else
+  fail "ari snapshot: ... no chart heading with the hour's times in UTC" "$out/snap-view-admin-traffic.txt"
+fi
 check "ari snapshot: ... the countries with the most requests" "$out/snap-view-admin-traffic.txt" \
   "Most: < Countries >" "3000 requests in the last hour, the most by country:" \
   "US                     1460      48.7%   ██████████" "ZZ                     240       8%      ██" \
@@ -1472,8 +1482,9 @@ check "ari snapshot: ... the countries over the last day, with their shares" \
   "US                     41,000    51.2%   ██████████" "JP                     2,400     3%      █" \
   "Other                  6,000     7.5%    ██"
 check "ari snapshot: ... requests a day for 30 days, charted" "$out/snap-view-stats.txt" \
-  "Requests a day, the 30 days to " " (x: days from then)." "Today so far 63,600; the busiest day " \
-  ", 68,000 requests." "Requests a day (thousands) (x -29..0)" "thousands: [" "] 63.6 (53.6..68)"
+  "Requests a day, the 30 days to " "Today so far 63,600; the busiest day " ", 68,000 requests." \
+  "Requests a day (thousands) ($(LC_ALL=C date -u -d '29 days ago' '+%b %d')..$(LC_ALL=C date -u '+%b %d') UTC)" \
+  "thousands: [" "] 63.6 (53.6..68)"
 check "ari snapshot: ... and the regions with the most, among them" "$out/snap-view-stats.txt" \
   "Regions" "US-TX                  12,400    15.5%   ███" "DE-BY                  4,100     5.1%    █"
 check_not "ari snapshot: ... nothing hidden" "$out/snap-view-stats.txt" "This site doesn't show"
@@ -2260,7 +2271,8 @@ else
     step "$t: Chart: Federation" "Federation (" "in:    [" "] 6 (6..6)" "out:   [" "peers: ["
     keys BTab; keys Right # Range: 24 h
     STEP_SECONDS=30 step "$t: Range: 24 h" "Requests, the last 24 hours to " \
-      "Range: ( ) 1 h  (*) 24 h" " UTC (x: hours from then)." "2xx: ["
+      "Range: ( ) 1 h  (*) 24 h" " UTC." "Requests a second ($(LC_ALL=C date -u -d '1 day ago' '+%b %d') " \
+      "2xx: ["
     keys Tab; keys Tab; keys Right # Most, past Chart: Groups
     step "$t: Most: Groups" "72000 requests in the last 24 hours, the most by group:" \
       "social                 43200     60%     ████████████"
