@@ -2422,7 +2422,7 @@ else
     for _ in $(seq 12); do keys Tab; done
     keys Right # Order, stop 11 (nothing had the focus): the oldest first
     step "$t: Order: the oldest first" "events, the oldest first" \
-      "2026-10-24 04:30 -            Retention Job C... Retention swee..."
+      "2026-10-24 04:30 -            Job Completed      Retention swee..."
     check_not "$t: ... ten of them" "$out/tmux-$(slug "$t: Order: the oldest first").txt" \
       "Password chang"
     keys Tab; keys Enter # Load more
