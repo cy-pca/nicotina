@@ -1304,7 +1304,7 @@ check "ari snapshot: ... the last hour's requests, each node's connections and l
   "2xx: [" "] 10.33 (10..12)" "4xx: [" "] 0.417 (0.333..0.5)" "5xx: [" "] 0 (0..0.083)" "Live (" \
   "node-a:    [" "] 21 (20..23)" "node-b:    [" "] 22 (22..22)" "signed in: [" "] 18 (17..19)" \
   "Chart: < Latency >" "Latency (ms) (" "average: [" "] 16 (15..19)" "p95:     [" "p99:     ["
-# The charts' x is time (x_time: utc, libcvc 4.0.15): each heading is the hour's times in UTC, a
+# The charts' x is time (x_time: utc, libcvc 4.0.16): each heading is the hour's times in UTC, a
 # minute a bucket from its start (on two dates when the hour crosses midnight), never numbers.
 hhmm='([A-Z][a-z]{2} [0-9]{2} )?[0-2][0-9]:[0-5][0-9]'
 if grep -qE "Requests a second \($hhmm\.\.$hhmm UTC\)" "$out/snap-view-admin-traffic.txt" &&

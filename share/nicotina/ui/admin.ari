@@ -270,7 +270,7 @@ units:
   # no push came for 15 s (traffic-live). Then charts over the range picked: requests a second
   # and the live connections always, one more picked by Chart; and the values of one label with
   # the most events over the same range. A chart is libcvc's chart: (4.0.0), its x each bucket's
-  # start in Unix seconds on a UTC time axis (x_time, 4.0.15); a terminal draws each curve as a
+  # start in Unix seconds on a UTC time axis (x_time, 4.0.16); a terminal draws each curve as a
   # 32-column sparkline with its newest value and range, under the range's times. Last, for an
   # administrator, the country policy and what the public figures show (tpolicy, tpublic).
   admin_traffic:
