@@ -186,12 +186,13 @@ functions: |
       (state-set "ui.traffic" "")
       ;; Its lists' filters: Users' text, the part it is in (uin), the group (ugroup, of
       ;; ugroup_opts) and the order (usort); Groups' text (gq); Invites' state (istate); Log's kind
-      ;; of event (log_event, of log_opts), account (log_user) and order (log_order). more and
-      ;; shown are Load more's.
+      ;; of event (log_event, of log_opts), account (log_user) and order (log_order), and whether
+      ;; the whole log was asked for (log_all) or nothing yet (log_wait). more and shown are Load
+      ;; more's.
       (state-set-tree "admin" (dict "tab" "Users" "uq" "" "uin" "Username" "ugroup" "Any"
                                     "ugroup_opts" "" "ugroup_ids" "" "usort" "Newest" "gq" ""
                                     "istate" "All" "log_event" "All" "log_opts" "" "log_user" ""
-                                    "log_order" "Newest first"
+                                    "log_order" "Newest first" "log_all" "" "log_wait" ""
                                     "users" (list) "groups" (list) "invites" (list) "log" (list)
                                     "users_head" "" "groups_head" "" "invites_head" "" "log_head" ""
                                     "signup" "Open" "gname" "" "gdesc" "" "iuses" "" "inote" ""
@@ -671,7 +672,9 @@ functions: |
                       (begin
                         (state-set "admin.gname" "")
                         (state-set "admin.gdesc" "")
-                        (if (load-admin-groups true) (say (str-concat "Created the group " name "."))))))))
+                        (state-set "admin.gq" "") ;; every group, to the new one, the last
+                        (if (load-admin-groups-upto 1000000)
+                          (say (str-concat "Created the group " name "."))))))))
               (if (= cmd "agroup-add")
                 (let ((who (string.trim (text (state-get "agroup.add")))))
                   (begin

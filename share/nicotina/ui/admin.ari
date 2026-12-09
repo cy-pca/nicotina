@@ -3,13 +3,20 @@
 # web app's admin pages, the ones a person runs an instance with:
 #
 #   admin    one view, its part picked on its first row (as a profile picks its tab):
-#              Users    the accounts (GET /user/list), newest first, found by part of a username
-#              Groups   every group (GET /group/all), and a new one (POST /group/)
+#              Users    the accounts (GET /user/list), found by part of a username, name, email
+#                       or its domain, a group's members, newest or oldest first or by username,
+#                       name, email or the last sign-in
+#              Groups   every group (GET /group/all), found by part of a name or description,
+#                       and a new one (POST /group/)
 #              Invites  who may sign up (GET/PUT /invite/mode), and your invite codes
-#                       (GET /invite/codes): new ones, and each one off or on again
-#              Site     the site's title, description and time zone (GET/PUT /site/...), and what
-#                       new accounts join and passwords need
-#              Log      the system log (GET /logs/), newest first, one kind of event or all
+#                       (GET /invite/codes), all or those on, off, used up or past their end:
+#                       new ones, and each one off or on again
+#              Site     every setting of the site's (GET/PUT /site/...): its title, description
+#                       and time zone (IANA's names, ui/tz.ari), the groups new accounts and
+#                       administrators join, the password rules, the email check; checked
+#                       before they are saved
+#              Log      the system log (GET /logs/), newest or oldest first, one kind of event or
+#                       all, one account's or everyone's
 #              Traffic  the instance's traffic (GET /admin/traffic/...): the last minute's figures,
 #                       pushed on the site's socket every 10 s while it shows (traffic.live), and
 #                       asked for when no push came for 15 s; requests, live connections (each
@@ -22,6 +29,8 @@
 #            countries, addresses it can't place, and what is exempt
 #   tpublic  what GET /stats/public shows (GET/PUT /admin/traffic/public): served or not, the
 #            sections hidden, the distinct clients a country needs, how many are listed
+#   aemail   the site's mail servers (GET/PUT /email/settings): sending (SMTP) and reading (IMAP)
+#   afed     federation (GET/PUT /admin/federation/settings): on or off, its domain, its peering
 #   auser    one account: its state, email, groups and when it last signed in; Disable or
 #            Enable it, Make admin or Remove admin, turn its emailed sign-in code off, its profile
 #   agroup   one group: its members (GET /group/members), each a group admin or not, removed or
@@ -43,13 +52,19 @@
 #
 # Laid out for an 80x24 terminal first, within the window's 74 columns: each list is rows of text
 # with a button at the end (a button's label is fixed in a document, so the row says what it acts
-# on), a page at a time with Prev and Next. A row's columns are cells of fixed widths (col_widths, in pixels:
-# 8 a terminal column), so they line up in a window's proportional font as well as in a terminal;
-# each table stays within the width a browser window has by itself (about 560 px).
+# on), a page about the window's height (ui/api.ari's ADMINPAGE: ten rows in a terminal,
+# twenty-five in a window), and Load more under it for the next, added below; what doesn't fit
+# scrolls. txwtf's lists filter less than one would like (an account's state, a log's time
+# range, a group's name: none), and where it lists everything at once (the groups) or can't pick
+# by what the client offers (an invite's state) the client does it. A row's columns are cells of
+# fixed widths (col_widths, in pixels: 8 a terminal column), so they line up in a window's
+# proportional font as well as in a terminal; each table stays within the width a browser window
+# has by itself (about 560 px).
 #
 # A field commits its text when Enter is pressed and when the focus leaves it, in every backend,
-# and its on: runs then. So only the two filters (Find user, Find permission) act on their field;
-# a form's fields have none, and its button (Create, New code, Save, Add, Grant) does the work.
+# and its on: runs then. So only the filters (Find user, Find group, User, Find permission, Find
+# zone) act on their field; a form's fields have none, and its button (Create, New code, Save,
+# Add, Grant) does the work. A combo acts as it changes (each Right in a terminal).
 
 units:
   admin_view:
@@ -343,20 +358,23 @@ units:
 
   # The log: an event a row (when, who, what, and its description). Events picks one kind (All,
   # then txwtf's codes in order, 1 to 60), Order the newest or the oldest first, and Enter in User
-  # one account's events (an empty one, everyone's).
+  # one account's events (an empty one, everyone's). Nothing is asked until one of the two is
+  # picked, or Show all pressed: txwtf counts the log by reading every row it matches, which on a
+  # big site starves it (tx.wtf, 2026-12-08: 5.1 million rows); cy-pca/txwtf#55 counts in the
+  # database instead.
   admin_log:
     type: group
     children:
       - combo: Events
         bind: admin.log_event
         options: (string.split (state-get "admin.log_opts") "|")
-        on: (state-set "ui.cmd" "admin-log-filter")
+        on: (begin (state-set "admin.log_all" "") (state-set "ui.cmd" "admin-log-filter"))
       - type: group
         layout: {kind: horizontal}
         children:
           - input_text: User
             bind: admin.log_user
-            on: (state-set "ui.cmd" "admin-log-filter")
+            on: (begin (state-set "admin.log_all" "") (state-set "ui.cmd" "admin-log-filter"))
           - text: "  "
           - combo: Order
             bind: admin.log_order
@@ -365,6 +383,9 @@ units:
       - text: ""
         bind: admin.log_head
         color: [0.6, 0.6, 0.6]
+      - button: Show all
+        on: (begin (state-set "admin.log_all" "1") (state-set "ui.cmd" "admin-log-filter"))
+        visible_when: (= (state-get "admin.log_wait") "1")
       - type: group
         repeat: (state-get "admin.log")
         children:
@@ -976,12 +997,14 @@ functions: |
   ;; Groups: GET /group/all, which is every group at once (txwtf pages and searches none), so
   ;; the ones with admin.gq in the name or what they are for are found here, and shown a page
   ;; more at a time. A row is its name and what it is for (cells 20 and 38 columns wide), then
-  ;; Open.
-  (defun load-admin-groups (first)
+  ;; Open. (load-admin-groups-upto N) shows the first N: all of them after Create, whose new
+  ;; group is the last.
+  (defun load-admin-groups (first) (load-admin-groups-upto (+ (next-off "admin.groups" first) (ADMINPAGE))))
+  (defun load-admin-groups-upto (n)
     (let ((r (get-authed "/group/all"))
           (q (string.lower (string.trim (text (state-get "admin.gq"))))))
       (if (ok? r)
-        (let ((gs (reply-json r)) (n (+ (next-off "admin.groups" first) (ADMINPAGE))))
+        (let ((gs (reply-json r)))
           (begin
             (if (!= (type-of gs) "list") (set gs (list)))
             (if (!= q "")
@@ -1472,6 +1495,16 @@ functions: |
     (begin
       (if (= (sget "admin.log_opts") "")
         (state-set "admin.log_opts" (string.join (collections.flatten (list (list "All") (cdr (EVENTS)))) "|")))
+      (state-set "admin.log_wait" "")
+      (if (and first (= (event-code) 0) (= (string.trim (text (state-get "admin.log_user"))) "")
+               (!= (sget "admin.log_all") "1"))
+        ;; the whole log only when asked for (Show all): see admin_log
+        (begin
+          (state-set "admin.log_wait" "1")
+          (state-set-tree "admin.log" (list))
+          (state-set "admin.log_head" "Nothing asked yet: pick a kind of event or an account, or Show all.")
+          (no-more)
+          true)
       (let ((off (next-off "admin.log" first)) (ev (event-code)) (uid (log-user-id))
             (old (= (sget "admin.log_order") "Oldest first")))
         (if (= (type-of uid) "nil") nil
@@ -1496,7 +1529,7 @@ functions: |
                             (if (= total 0) "." (if old ", the oldest first" ", the newest first")))
                           (WIDE)))
                   true))
-              (begin (admin-load-failed r "the system log") nil))))))))
+              (begin (admin-load-failed r "the system log") nil)))))))))
 
   ;; The part of the Admin view a key names (users, groups, invites, site, log, traffic).
   (defun admin-key (tab) (string.lower tab))
@@ -1513,7 +1546,7 @@ functions: |
       (if (= key "groups") (load-admin-groups true)
         (if (= key "invites") (load-admin-invites true)
           (if (= key "site") (load-admin-site)
-            (if (= key "log") (load-admin-log true)
+            (if (= key "log") (begin (state-set "admin.log_all" "") (load-admin-log true))
               (if (= key "traffic") (load-admin-traffic) (load-admin-users true))))))))
   ;; Load more: the next page of the part shown (or of a group's permissions).
   (defun admin-more ()
