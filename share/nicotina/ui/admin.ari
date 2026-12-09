@@ -112,14 +112,16 @@ units:
           - include: admin_traffic
 
   # Load more: the next page of the list admin.tab shows (or a group's permissions), added below
-  # the rows shown, and how many of how many those are.
+  # the rows shown, and how many of how many those are. It stays a button with nothing more to
+  # load (it says so), as the feed's does: a terminal whose focused button turned off would lose
+  # the focus and scroll back to the top, away from the rows just loaded.
   admin_more:
     type: group
     layout: {kind: horizontal}
     children:
       - button: Load more
         on: (state-set "ui.cmd" "admin-more")
-        enabled_when: (and (!= (state-get "ui.busy") "1") (= (state-get "admin.more") "1"))
+        enabled_when: (!= (state-get "ui.busy") "1")
       - text: ""
         bind: admin.shown
         color: [0.6, 0.6, 0.6]
@@ -862,22 +864,19 @@ functions: |
 
   ;; Users: GET /user/list, a page at a time, those with admin.uq in the part admin.uin picks
   ;; (username, name, email, or the email's domain), in the group admin.ugroup, in admin.usort's
-  ;; order. A row is @user and name, when they joined, and what they are (cells 35, 11 and 14
-  ;; columns wide: ui/admin.ari's col_widths, which a browser window's natural width holds), then
-  ;; Open. txwtf's list can't pick accounts by state (disabled, administrators, two-step on): a
-  ;; row says it.
-  (defun user-flags (u)
-    (let ((f (list)))
-      (begin
-        (if (opt u "is_admin" nil) (set f (append f "admin")))
-        (if (off? u "enabled") (set f (append f "disabled")))
-        (string.join f " "))))
+  ;; order. A row is @user (a crown after an administrator's) and name, when they joined, and
+  ;; whether the account is disabled (cells 35, 11 and 14 columns wide: ui/admin.ari's
+  ;; col_widths, which a browser window's natural width holds), then Open. txwtf's list can't
+  ;; pick accounts by state (disabled, administrators, two-step on): a row says it. The crown is
+  ;; two columns wide in a terminal, so that row's text is cut a character sooner.
   (defun user-row (u)
-    (dict "id" (text (opt u "id" ""))
-          "who" (clip (str-concat "@" (text (opt u "username" "")) "  " (text (opt u "name" "")))
-                      33)
-          "joined" (left (opt u "created_time" "") 10)
-          "flags" (clip (user-flags u) 14)))
+    (let ((admin (if (opt u "is_admin" nil) true nil)))
+      (dict "id" (text (opt u "id" ""))
+            "who" (clip (str-concat "@" (text (opt u "username" "")) (if admin " 👑" "") "  "
+                                    (text (opt u "name" "")))
+                        (if admin 32 33))
+            "joined" (left (opt u "created_time" "") 10)
+            "flags" (if (off? u "enabled") "disabled" ""))))
   ;; Sort's pick as (order_by order_desc words).
   (defun user-order ()
     (let ((s (sget "admin.usort")))

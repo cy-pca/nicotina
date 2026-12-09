@@ -1261,7 +1261,9 @@ check "ari snapshot: Admin: the accounts, newest first, a page of ten, and their
   "24 accounts, the newest first" "@ivy  Ivy Lane" \
   "@eve  Eve Example                  2026-04-01               [ Open ]" \
   "@mary  Mary Kenneth Keller of ...  2025-12-01" "@charles  Charles Babbage" \
-  "[ Load more ]  10 of 24 shown"
+  "@ada 👑  Ada Lovelace" "[ Load more ]  10 of 24 shown"
+check_not "ari snapshot: ... an administrator's crown, not a word" "$out/snap-view-admin.txt" \
+  "2025-03-01 admin"
 check_not "ari snapshot: ... not the next page" "$out/snap-view-admin.txt" "@student"
 view admin-groups admin:groups
 check "ari snapshot: Admin: the groups, found by name, and a new one" \
@@ -2132,7 +2134,7 @@ else
     step "$t: Sort: the newest first again" "24 accounts, the newest first" "@ivy  Ivy Lane"
     keys BTab; keys Right # Group: users
     step "$t: Group: users' members" "6 accounts in users, the newest first" "Group: < users >" \
-      "@ada  Ada Lovelace"
+      "@ada 👑  Ada Lovelace"
     check_not "$t: ... none other" "$out/tmux-$(slug "$t: Group: users' members").txt" "@linus" \
       "@charles" "@student" " shown"
     keys Left
@@ -2201,6 +2203,8 @@ else
     keys Enter
     step "$t: Load more: the last four" "@student01  Student 1"
     check_not "$t: ... and no more" "$out/tmux-$(slug "$t: Load more: the last four").txt" " shown"
+    keys Enter
+    step "$t: Load more: nothing more" "That's all of them." "@student01  Student 1"
     # A group: add her, make her its admin and not, remove her.
     start "$backend" "$xdg" "$base" -- --start agroup:2
     step "$t: --start agroup:2: analysts" "analysts  ·  1 member" "[ Add ][ Delete group ]"
@@ -2220,14 +2224,14 @@ else
     keys Enter # Permissions (Remove went, so nothing had the focus)
     step "$t: Permissions: what analysts may do" "analysts: 2 permissions, what its members may do" \
       "StatsUserView" "SystemLogReadSelf"
-    for _ in $(seq 11); do keys Tab; done # the bar, Find permission, two Revokes: Permission
+    for _ in $(seq 12); do keys Tab; done # the bar, Find permission, two Revokes, Load more: Permission
     type_text "NoSuchThing"; keys Tab; keys Enter # the Grant button
     step "$t: Grant: a name txwtf doesn't have" "No permission is called NoSuchThing."
     keys BTab; for _ in $(seq 11); do keys BSpace; done
     type_text "userlistread"; keys Tab; keys Enter
     step "$t: Grant: UserListRead" "analysts grants UserListRead now." \
       "analysts: 3 permissions" "UserListRead"
-    keys BTab; keys BTab; keys Enter # its Revoke, the last row's (sorted by name)
+    keys BTab; keys BTab; keys BTab; keys Enter # its Revoke, the last row's (sorted by name)
     step "$t: Revoke: UserListRead" "analysts no longer grants UserListRead." \
       "analysts: 2 permissions"
     start "$backend" "$xdg" "$base" -- --start agperm:3
@@ -2250,11 +2254,12 @@ else
     for _ in $(seq 5); do keys BSpace; done
     keys Enter
     step "$t: Find group: all again" "3 groups" "users               The default user group"
-    for _ in $(seq 4); do keys Tab; done # three Opens: New group
+    for _ in $(seq 5); do keys Tab; done # three Opens and Load more: New group
     type_text "lecturers"; keys Tab; type_text "Give the talks"; keys Tab; keys Enter # Create
     step "$t: Create: a new group" "Created the group lecturers." "4 groups" \
       "lecturers           Give the talks"
-    keys BTab; keys BTab; keys BTab; keys Enter # its Open, before New group and About it
+    for _ in $(seq 4); do keys BTab; done
+    keys Enter # its Open, before Load more, New group and About it
     step "$t: its Open: no members" "lecturers  ·  0 members" "Give the talks"
     for _ in $(seq 11); do keys Tab; done
     keys Enter # Delete group: past the bar, Permissions, Add member and Add
@@ -2280,8 +2285,9 @@ else
     keys Left
     step "$t: Sign-up: open again" "Anyone may sign up now." "Sign-up: (*) Open  ( ) Invite only"
     # past each code's button (the stub's two, and one a backend before this made): Uses
-    # past Codes and each code's button (the stub's three, and one a backend before this made)
-    for _ in $(seq $((5 + codes_made))); do keys Tab; done
+    # past Codes, each code's button (the stub's three, and one a backend before this made) and
+    # Load more
+    for _ in $(seq $((6 + codes_made))); do keys Tab; done
     type_text 5; keys Tab; type_text "workshop"; keys Tab; keys Enter # New code
     step "$t: New code" "New code: NEW-000" "0 of 5 used  on               workshop"
     codes_made=$((codes_made + 1))
