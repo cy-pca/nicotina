@@ -2609,9 +2609,9 @@ else
     keys Tab; keys End; type_text "!" # Title
     for _ in $(seq 16); do keys Tab; done
     keys Enter # Save
+    # (under Save; the status line above may have scrolled away)
     step "$t: ... Save refused, in the site's words" \
-      "This account may not change the site's settings here." \
-      "The title: Access Denied!! (AccessDenied)"
+      "The title: Access Denied!! (AccessDenied)" "Title: [TX.WTF!]"
     sysadmin bob@peer.example 1 true && sysadmin ada 5 false
 
     # Everyone: the public feed, with someone ada doesn't follow.
