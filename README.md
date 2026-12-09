@@ -112,7 +112,7 @@ all (below).
 
 Enter in a field of the sign-in form presses **Sign in**, as a click would; in the new account's
 form it presses **Create account**, and in the emailed code's form, or Settings' email code,
-**Verify** (libcvc 4.0.15's `default:` button).
+**Verify** (libcvc 4.0.16's `default:` button).
 
 ### A new account, and your email address
 

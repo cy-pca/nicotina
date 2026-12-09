@@ -17,7 +17,7 @@
 
 meta:
   name: TX.WTF sign-in
-  min_libcvc: 4.0.15
+  min_libcvc: 4.0.16
 
 requires:
   - net

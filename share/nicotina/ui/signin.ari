@@ -90,7 +90,7 @@ units:
       - type: group
         layout: {kind: horizontal}
         children:
-          # Enter in Username or Password presses it (libcvc 4.0.15: default: on a button).
+          # Enter in Username or Password presses it (libcvc 4.0.16: default: on a button).
           - button: Sign in
             default: true
             on: (state-set "ui.cmd" "login")
