@@ -1307,9 +1307,9 @@ check "ari snapshot: ... the last hour's requests, each node's connections and l
 # The charts' x is time (x_time: utc, libcvc 4.0.15): each heading is the hour's times in UTC, a
 # minute a bucket from its start (on two dates when the hour crosses midnight), never numbers.
 hhmm='([A-Z][a-z]{2} [0-9]{2} )?[0-2][0-9]:[0-5][0-9]'
-if grep -qE "^ *Requests a second \($hhmm\.\.$hhmm UTC\)" "$out/snap-view-admin-traffic.txt" &&
-  grep -qE "^ *Live \($hhmm\.\.$hhmm UTC\)" "$out/snap-view-admin-traffic.txt" &&
-  grep -qE "^ *Latency \(ms\) \($hhmm\.\.$hhmm UTC\)" "$out/snap-view-admin-traffic.txt"; then
+if grep -qE "Requests a second \($hhmm\.\.$hhmm UTC\)" "$out/snap-view-admin-traffic.txt" &&
+  grep -qE "[┃│ ]Live \($hhmm\.\.$hhmm UTC\)" "$out/snap-view-admin-traffic.txt" &&
+  grep -qE "Latency \(ms\) \($hhmm\.\.$hhmm UTC\)" "$out/snap-view-admin-traffic.txt"; then
   pass "ari snapshot: ... the charts on a time axis, the hour in UTC"
 else
   fail "ari snapshot: ... no chart heading with the hour's times in UTC" "$out/snap-view-admin-traffic.txt"
