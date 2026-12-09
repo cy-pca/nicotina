@@ -2410,8 +2410,8 @@ else
     keys Enter # Show all, past the bar, the parts, Events, User and Order
     step "$t: Show all: the changes at its top" "events, the newest first" \
       "ada          Setting Change     site title cha..." "[ Load more ]  10 of "
-    # (Show all went, so nothing has the focus: Tab 9 reaches stop 9)
-    for _ in $(seq 9); do keys Tab; done
+    # (Show all went, so nothing has the focus: Tab 10 reaches Events, stop 9)
+    for _ in $(seq 10); do keys Tab; done
     keys Right # Events, past the bar and the parts: User Login
     step "$t: Events: sign-ins alone" "4 events: User Login, the newest first"
     keys Left
@@ -2419,8 +2419,8 @@ else
     for _ in $(seq 3); do keys Tab; done
     keys Enter # Show all, past User and Order
     step "$t: Show all again" "events, the newest first" "Setting Change"
-    for _ in $(seq 11); do keys Tab; done
-    keys Right # Order (nothing had the focus): the oldest first
+    for _ in $(seq 12); do keys Tab; done
+    keys Right # Order, stop 11 (nothing had the focus): the oldest first
     step "$t: Order: the oldest first" "events, the oldest first" \
       "2026-10-24 04:30 -            Retention Job C... Retention swee..."
     check_not "$t: ... ten of them" "$out/tmux-$(slug "$t: Order: the oldest first").txt" \
