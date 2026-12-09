@@ -363,7 +363,9 @@ ARI=$NICOTINA_ARI ARIGL=$NICOTINA_ARIGL tests/run.sh
   it); an instance that doesn't answer; your content filter (the profile's Settings), and a
   hashtag's posts with a post scored below it left out. A new account's form (`--start
   signup`), open and invite-only; your email address on Settings, verified, and not yet (with
-  Send code and Verify). The Admin view's parts, an account and a
+  Send code and Verify). The Admin view's parts (each list a page of ten and Load more, and its
+  filters; the site's settings, the time zone as a region and a place, one IANA doesn't name;
+  the mail servers and federation), an account and a
   group, as ada, the stub's administrator, with Delete on anyone's post, and none of it for
   anyone else. The site's traffic figures (Stats) as grace, no administrator; a site that hides
   some of them, one that has turned them off, and one that refuses them; and signed out, in the
@@ -384,9 +386,13 @@ ARI=$NICOTINA_ARI ARIGL=$NICOTINA_ARIGL tests/run.sh
   whole feed and profile in an 80x24 pane; Hide below changed and back; Dislike, a Like taking
   it off and it taking the Like off; an administrator's Delete on someone else's post, which asks
   first (Keep it, then Yes, delete it). And
-  the Admin view: an account disabled (its sign-in refused), enabled and made an administrator; a
-  group's members and its permissions; a group made and deleted; sign-up and invite codes; the
-  site's title; the log; an administrator whose rights went, refused by the instance but still
+  the Admin view: the accounts sorted, a group's members, found, and Load more; an account
+  disabled (its sign-in refused), enabled and made an administrator; a group's members and its
+  permissions; a group found, made and deleted; sign-up and invite codes, by state; the site's
+  title, its time zone found and saved, and a form the client refuses (nothing sent); the mail
+  servers and federation, refused and saved; the log (asked for only once a filter is picked
+  or Show all pressed) by order, account and Load more; an
+  administrator whose rights went, refused by the instance (its words under Save) but still
   signed in. Stats: its countries over a week, and (FTXUI) the nicotina menu's Stats; signed
   out, the sign-in form's Site traffic and Back to the form.
 
@@ -501,7 +507,8 @@ The client uses only an instance's public API:
   `POST`/`DELETE /social/posts/{id}/dislike`, and the content filter
   `GET`/`PUT /social/settings/read-level`. For an administrator, the
   Admin view uses `GET /user/list`, `PUT /user/update`, `PUT /group/user/sysadmin`, `/group/...`,
-  `/perms/...`, `/invite/...`, `/site/...`, `GET /logs/` and the traffic admin API:
+  `/perms/...`, `/invite/...`, `/site/...`, `GET /logs/`, `GET`/`PUT /email/settings`,
+  `GET`/`PUT /admin/federation/settings` and the traffic admin API:
   `GET /admin/traffic/live`, `/admin/traffic/series` and `/admin/traffic/top`, the
   `traffic.live` channel on `/ws/events`, `GET`/`PUT /admin/traffic/country-policy` and
   `GET`/`PUT /admin/traffic/public` (see [ui/admin.ari](share/nicotina/ui/admin.ari)). An

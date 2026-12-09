@@ -79,7 +79,9 @@
 #
 # For an administrator (ui.admin, the account's is_admin), the Admin view (ui/admin.ari):
 #   admin    the view, at the part admin.tab names; admin-tab another part, in place; admin-find,
-#            admin-prev, admin-next, admin-log-filter its list again; traffic-range, traffic-chart,
+#            admin-log-filter its list again, from its first page, as its filters say; admin-more
+#            the list's next page, added below (a group's permissions' too); site-tz-region,
+#            site-tz-find the Site part's time zone; traffic-range, traffic-chart,
 #            traffic-top the Traffic part's charts, its picked chart and busiest values for what
 #            was picked. By itself while that part shows: traffic-push each minute the site's
 #            socket brings (components/session.ari's traffic.*, which this keeps subscribed while
@@ -87,7 +89,8 @@
 #            for where none was pushed for 15 s (quietly, as a poll). An account that may see the
 #            traffic alone (ui.traffic: txwtf's site_admin group) has admin at that part.
 #   tpolicy, tpublic  the country policy and what the public traffic figures show; tpolicy-save,
-#            tpublic-save send the form
+#            tpublic-save send the form; aemail, afed the site's mail servers and federation,
+#            aemail-save, afed-save the same
 #   auser, agroup  one account, one group; auser-disable, -enable, -admin, -unadmin, -2fa-off
 #            change the account; group-create, agroup-add, -remove, -lead, -unlead, -delete
 #            (which asks: agroup-delete-yes, agroup-keep) the groups; agperm a group's
@@ -181,11 +184,19 @@ functions: |
       ;; administrator (is_admin, from GET /user/), where main.ari's menu reads it too.
       (state-set "ui.admin" "")
       (state-set "ui.traffic" "")
-      (state-set-tree "admin" (dict "tab" "Users" "uq" "" "uoff" 0 "ioff" 0 "loff" 0 "log_event" 0
+      ;; Its lists' filters: Users' text, the part it is in (uin), the group (ugroup, of
+      ;; ugroup_opts) and the order (usort); Groups' text (gq); Invites' state (istate); Log's kind
+      ;; of event (log_event, of log_opts), account (log_user) and order (log_order), and whether
+      ;; the whole log was asked for (log_all) or nothing yet (log_wait). more and shown are Load
+      ;; more's.
+      (state-set-tree "admin" (dict "tab" "Users" "uq" "" "uin" "Username" "ugroup" "Any"
+                                    "ugroup_opts" "" "ugroup_ids" "" "usort" "Newest" "gq" ""
+                                    "istate" "All" "log_event" "All" "log_opts" "" "log_user" ""
+                                    "log_order" "Newest first" "log_all" "" "log_wait" ""
                                     "users" (list) "groups" (list) "invites" (list) "log" (list)
                                     "users_head" "" "groups_head" "" "invites_head" "" "log_head" ""
                                     "signup" "Open" "gname" "" "gdesc" "" "iuses" "" "inote" ""
-                                    "prev" "" "next" "" "page" ""))
+                                    "more" "" "shown" ""))
       ;; Its Traffic part: the minute's figures (tiles), the charts' curves (req, conn, and more,
       ;; the one chart picks), the busiest values (top; top_ok once loaded); when to ask for the
       ;; minute again (next, "" not at all), when one was last pushed (pushed), the session's
@@ -217,9 +228,15 @@ functions: |
                                     "groups" "" "note" "" "self" "" "enabled" "" "admin" "" "tfa" ""))
       (state-set-tree "agroup" (dict "id" "" "name" "" "head" "" "about" "" "members" (list)
                                      "add" "" "pick" "" "confirm" ""))
-      (state-set-tree "site" (dict "title" "" "about" "" "tz" "" "was_title" "" "was_about" ""
-                                   "was_tz" "" "groups" "" "pw" ""))
-      (state-set-tree "agperm" (dict "id" "" "name" "" "head" "" "q" "" "grant" "" "off" 0
+      ;; The Site part's form (load-admin-site fills it: each setting, and was_ its value as the
+      ;; site has it), and the mail servers' and federation's forms.
+      (state-set-tree "site" (dict "title" "" "about" "" "tz" "" "was_tz" "" "tz_region" "UTC"
+                                   "tz_place" "" "tz_places" "" "tz_find" "" "tz_note" ""
+                                   "group_opts" "" "default_group" "" "admin_group" "" "err" ""))
+      (state-set-tree "aemail" (dict "head" "" "err" ""))
+      (state-set-tree "afed" (dict "head" "" "note" "" "enabled" (NO) "local_domain" ""
+                                   "peering_policy" "allowlist" "err" ""))
+      (state-set-tree "agperm" (dict "id" "" "name" "" "head" "" "q" "" "grant" ""
                                      "rows" (list) "pick" "" "pick_name" ""))
       (state-set "login.username" (if (state-exists "args.user") (state-get "args.user") ""))
       (state-set "login.password" "")
@@ -563,18 +580,22 @@ functions: |
               (if (= cmd "admin") ;; the part last shown, from its first page
                 (if (admin?)
                   (begin
-                    (state-set "admin.uoff" 0) (state-set "admin.ioff" 0) (state-set "admin.loff" 0)
+                    (state-set "admin.ugroup_opts" "") ;; the groups asked for again
                     (go (str-concat "admin|" (admin-key (state-get "admin.tab")))))
                   (if (traffic?) (go "admin|traffic") (not-admin))))
               (if (= cmd "admin-tab") ;; another part, in place (as a profile's tab)
                 (let ((e (str-concat "admin|" (admin-key (state-get "admin.tab")))))
-                  (begin
-                    (state-set "admin.uoff" 0) (state-set "admin.ioff" 0) (state-set "admin.loff" 0)
-                    (if (show-entry e) (state-set "ui.here" e)))))
-              (if (= cmd "admin-find")
-                (begin (state-set "admin.uoff" 0) (if (load-admin-users) (say ""))))
-              (if (= cmd "admin-log-filter")
-                (begin (state-set "admin.loff" 0) (if (load-admin-log) (say ""))))
+                  (if (show-entry e) (state-set "ui.here" e))))
+              (if (or (= cmd "admin-find") (= cmd "admin-log-filter")) (if (admin-find) (say "")))
+              (if (= cmd "admin-more")
+                (if (= (sget "admin.more") "1") (begin (say "Loading more...") (if (admin-more) (say "")))
+                  (say "That's all of them.")))
+              (if (= cmd "site-tz-region") (tz-region))
+              (if (= cmd "site-tz-find") (tz-find))
+              (if (= cmd "aemail") (go "aemail"))
+              (if (= cmd "afed") (go "afed"))
+              (if (= cmd "aemail-save") (aemail-save))
+              (if (= cmd "afed-save") (afed-save))
               (if (= cmd "traffic-range") (if (load-traffic-charts) (if (load-traffic-top) (say ""))))
               (if (= cmd "traffic-chart") (if (load-traffic-more) (say "")))
               (if (= cmd "traffic-top") (if (load-traffic-top) (say "")))
@@ -584,25 +605,14 @@ functions: |
               (if (= cmd "tpublic") (go "tpublic"))
               (if (= cmd "tpolicy-save") (tpolicy-save))
               (if (= cmd "tpublic-save") (tpublic-save))
-              (if (or (= cmd "admin-prev") (= cmd "admin-next"))
-                (let ((tab (if (= (state-get "ui.screen") "agperm") "agperm" (state-get "admin.tab"))))
-                  (let ((k (if (= tab "Users") "admin.uoff" (if (= tab "Invites") "admin.ioff"
-                             (if (= tab "agperm") "agperm.off" "admin.loff"))))
-                        (per (if (= tab "Users") (USERPAGE) (LISTPAGE))))
-                    (begin
-                      (state-set k (if (= cmd "admin-next") (+ (int (state-get k)) per)
-                                     (math.max 0 (- (int (state-get k)) per))))
-                      (if (if (= tab "agperm") (load-agperm (state-get "agperm.id"))
-                            (load-admin-part (admin-key tab)))
-                        (say ""))))))
               ;; A group's permissions: from its view, from their first page; found; granted by name;
               ;; revoked.
               (if (= cmd "agperm")
                 (begin
-                  (state-set "agperm.q" "") (state-set "agperm.grant" "") (state-set "agperm.off" 0)
+                  (state-set "agperm.q" "") (state-set "agperm.grant" "")
                   (go (str-concat "agperm|" (text (state-get "agroup.id"))))))
               (if (= cmd "agperm-find")
-                (begin (state-set "agperm.off" 0) (if (load-agperm (state-get "agperm.id")) (say ""))))
+                (if (load-agperm (state-get "agperm.id") true) (say "")))
               (if (= cmd "agperm-grant")
                 (let ((want (string.trim (text (state-get "agperm.grant"))))
                       (gid (int (state-get "agperm.id"))))
@@ -618,7 +628,7 @@ functions: |
                                             "grant permissions")
                               (begin
                                 (state-set "agperm.grant" "")
-                                (if (load-agperm gid)
+                                (if (load-agperm gid true)
                                   (say (str-concat (state-get "agperm.name") " grants " (nth hits 0) " now.")))))))
                         (admin-load-failed c "the permissions"))))))
               (if (= cmd "agperm-revoke")
@@ -626,7 +636,7 @@ functions: |
                   (if (admin-send "DELETE" (str-concat "/perms/?group_id=" (text gid))
                                   (list (int (state-get "agperm.pick")))
                                   "revoke permissions")
-                    (if (load-agperm gid)
+                    (if (load-agperm gid true)
                       (say (str-concat (state-get "agperm.name") " no longer grants " what "."))))))
               (if (= cmd "auser") (go (str-concat "auser|" (text (state-get "auser.want")))))
               (if (= cmd "agroup") (go (str-concat "agroup|" (text (state-get "agroup.want")))))
@@ -664,7 +674,9 @@ functions: |
                       (begin
                         (state-set "admin.gname" "")
                         (state-set "admin.gdesc" "")
-                        (if (load-admin-groups) (say (str-concat "Created the group " name "."))))))))
+                        (state-set "admin.gq" "") ;; every group, to the new one, the last
+                        (if (load-admin-groups-upto 1000000)
+                          (say (str-concat "Created the group " name "."))))))))
               (if (= cmd "agroup-add")
                 (let ((who (string.trim (text (state-get "agroup.add")))))
                   (begin
@@ -728,9 +740,9 @@ functions: |
                 (let ((only (= (state-get "admin.signup") "Invite only")))
                   (if (admin-send "PUT" "/invite/mode" (dict "invite_only" (if only true (NO)))
                                   "change who may sign up")
-                    (if (load-admin-invites)
+                    (if (load-admin-invites true)
                       (say (if only "Signing up takes an invite code now." "Anyone may sign up now.")))
-                    (load-admin-invites)))) ;; refused: the choice back to what the instance says
+                    (load-admin-invites true)))) ;; refused: the choice back to what the instance says
               (if (= cmd "invite-new")
                 (let ((uses (string.trim (text (state-get "admin.iuses"))))
                       (note (string.trim (text (state-get "admin.inote")))))
@@ -744,8 +756,7 @@ functions: |
                           (begin
                             (state-set "admin.iuses" "")
                             (state-set "admin.inote" "")
-                            (state-set "admin.ioff" 0)
-                            (if (load-admin-invites)
+                            (if (load-admin-invites true)
                               (say (str-concat "New code: " (text (opt (reply-json r) "code" ""))))))
                           (admin-failed r "make invite codes")))))))
               (if (or (= cmd "invite-off") (= cmd "invite-on"))
@@ -754,29 +765,11 @@ functions: |
                                   (str-concat "/invite/codes/" id (if (= cmd "invite-off") "" "/reactivate"))
                                   nil
                                   (if (= cmd "invite-off") "turn invite codes off" "turn invite codes on"))
-                    (if (load-admin-invites)
+                    (if (load-admin-invites true)
                       (say (if (= cmd "invite-off") "That code is off: it signs no one up now."
                              "That code is on again."))))))
-              ;; Site: what has changed of the title, description and time zone, saved.
-              (if (= cmd "site-save")
-                (begin
-                  (set saved (list))
-                  (set saving true)
-                  (for f (list (list "title" "title") (list "about" "description") (list "tz" "timezone"))
-                    (if saving
-                      (let ((now (string.trim (text (state-get (str-concat "site." (car f))))))
-                            (was (text (state-get (str-concat "site.was_" (car f))))))
-                        (if (!= now was)
-                          (if (admin-send "PUT" (str-concat "/site/" (nth f 1)) (dict (nth f 1) now)
-                                          "change the site's settings")
-                            (set saved (append saved (nth f 1)))
-                            (set saving nil))))))
-                  (if saving
-                    (if (= (length saved) 0) (say "Nothing to save: nothing has changed.")
-                      (begin
-                        (ses-site-info) (site-titles) ;; the window's title, if that was it
-                        (if (load-admin-site)
-                          (say (str-concat "Saved the " (string.join saved ", ") "."))))))))
+              ;; Site: the form checked, then what has changed saved (ui/admin.ari's site-save).
+              (if (= cmd "site-save") (site-save))
               ;; Signed in still: the unread count again.
               (if (and (!= (state-get "ui.screen") "signin") (!= (state-get "ui.screen") "2fa") (!= (state-get "ui.screen") "register")
                        (!= (state-get "ui.screen") "boot") (!= cmd "alerts") (!= cmd "news-take")

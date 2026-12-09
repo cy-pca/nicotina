@@ -3,13 +3,20 @@
 # web app's admin pages, the ones a person runs an instance with:
 #
 #   admin    one view, its part picked on its first row (as a profile picks its tab):
-#              Users    the accounts (GET /user/list), newest first, found by part of a username
-#              Groups   every group (GET /group/all), and a new one (POST /group/)
+#              Users    the accounts (GET /user/list), found by part of a username, name, email
+#                       or its domain, a group's members, newest or oldest first or by username,
+#                       name, email or the last sign-in
+#              Groups   every group (GET /group/all), found by part of a name or description,
+#                       and a new one (POST /group/)
 #              Invites  who may sign up (GET/PUT /invite/mode), and your invite codes
-#                       (GET /invite/codes): new ones, and each one off or on again
-#              Site     the site's title, description and time zone (GET/PUT /site/...), and what
-#                       new accounts join and passwords need
-#              Log      the system log (GET /logs/), newest first, one kind of event or all
+#                       (GET /invite/codes), all or those on, off, used up or past their end:
+#                       new ones, and each one off or on again
+#              Site     every setting of the site's (GET/PUT /site/...): its title, description
+#                       and time zone (IANA's names, ui/tz.ari), the groups new accounts and
+#                       administrators join, the password rules, the email check; checked
+#                       before they are saved
+#              Log      the system log (GET /logs/), newest or oldest first, one kind of event or
+#                       all, one account's or everyone's
 #              Traffic  the instance's traffic (GET /admin/traffic/...): the last minute's figures,
 #                       pushed on the site's socket every 10 s while it shows (traffic.live), and
 #                       asked for when no push came for 15 s; requests, live connections (each
@@ -22,6 +29,8 @@
 #            countries, addresses it can't place, and what is exempt
 #   tpublic  what GET /stats/public shows (GET/PUT /admin/traffic/public): served or not, the
 #            sections hidden, the distinct clients a country needs, how many are listed
+#   aemail   the site's mail servers (GET/PUT /email/settings): sending (SMTP) and reading (IMAP)
+#   afed     federation (GET/PUT /admin/federation/settings): on or off, its domain, its peering
 #   auser    one account: its state, email, groups and when it last signed in; Disable or
 #            Enable it, Make admin or Remove admin, turn its emailed sign-in code off, its profile
 #   agroup   one group: its members (GET /group/members), each a group admin or not, removed or
@@ -43,13 +52,19 @@
 #
 # Laid out for an 80x24 terminal first, within the window's 74 columns: each list is rows of text
 # with a button at the end (a button's label is fixed in a document, so the row says what it acts
-# on), a page at a time with Prev and Next. A row's columns are cells of fixed widths (col_widths, in pixels:
-# 8 a terminal column), so they line up in a window's proportional font as well as in a terminal;
-# each table stays within the width a browser window has by itself (about 560 px).
+# on), a page about the window's height (ui/api.ari's ADMINPAGE: ten rows in a terminal,
+# twenty-five in a window), and Load more under it for the next, added below; what doesn't fit
+# scrolls. txwtf's lists filter less than one would like (an account's state, a log's time
+# range, a group's name: none), and where it lists everything at once (the groups) or can't pick
+# by what the client offers (an invite's state) the client does it. A row's columns are cells of
+# fixed widths (col_widths, in pixels: 8 a terminal column), so they line up in a window's
+# proportional font as well as in a terminal; each table stays within the width a browser window
+# has by itself (about 560 px).
 #
 # A field commits its text when Enter is pressed and when the focus leaves it, in every backend,
-# and its on: runs then. So only the two filters (Find user, Find permission) act on their field;
-# a form's fields have none, and its button (Create, New code, Save, Add, Grant) does the work.
+# and its on: runs then. So only the filters (Find user, Find group, User, Find permission, Find
+# zone) act on their field; a form's fields have none, and its button (Create, New code, Save,
+# Add, Grant) does the work. A combo acts as it changes (each Right in a terminal).
 
 units:
   admin_view:
@@ -96,28 +111,49 @@ units:
         children:
           - include: admin_traffic
 
-  # Prev and Next, and the page it is on, for the list admin.tab shows (or a group's permissions).
-  admin_pager:
+  # Load more: the next page of the list admin.tab shows (or a group's permissions), added below
+  # the rows shown, and how many of how many those are. It stays a button with nothing more to
+  # load (it says so), as the feed's does: a terminal whose focused button turned off would lose
+  # the focus and scroll back to the top, away from the rows just loaded.
+  admin_more:
     type: group
     layout: {kind: horizontal}
     children:
-      - button: Prev
-        on: (state-set "ui.cmd" "admin-prev")
-        enabled_when: (and (!= (state-get "ui.busy") "1") (= (state-get "admin.prev") "1"))
-      - button: Next
-        on: (state-set "ui.cmd" "admin-next")
-        enabled_when: (and (!= (state-get "ui.busy") "1") (= (state-get "admin.next") "1"))
+      - button: Load more
+        on: (state-set "ui.cmd" "admin-more")
+        enabled_when: (!= (state-get "ui.busy") "1")
       - text: ""
-        bind: admin.page
+        bind: admin.shown
         color: [0.6, 0.6, 0.6]
 
-  # The accounts: Enter in the field finds the usernames with that in them; an empty one, all.
+  # The accounts: Enter in the field finds those with that in the part In picks (an empty one, all);
+  # Group, the members of one; Sort, the order. Each asks again from the first page.
   admin_users:
     type: group
     children:
-      - input_text: Find user
-        bind: admin.uq
-        on: (state-set "ui.cmd" "admin-find")
+      - type: group
+        layout: {kind: horizontal}
+        children:
+          - input_text: Find user
+            bind: admin.uq
+            on: (state-set "ui.cmd" "admin-find")
+          - text: "  "
+          - combo: In
+            bind: admin.uin
+            options: [Username, Name, Email, Email domain]
+            on: (state-set "ui.cmd" "admin-find")
+      - type: group
+        layout: {kind: horizontal}
+        children:
+          - combo: Group
+            bind: admin.ugroup
+            options: (string.split (state-get "admin.ugroup_opts") "|")
+            on: (state-set "ui.cmd" "admin-find")
+          - text: "  "
+          - combo: Sort
+            bind: admin.usort
+            options: [Newest, Oldest, Username, Name, Email, Last sign-in]
+            on: (state-set "ui.cmd" "admin-find")
       - text: ""
         bind: admin.users_head
         color: [0.6, 0.6, 0.6]
@@ -137,11 +173,15 @@ units:
                 color: [0.95, 0.75, 0.3]
               - button: Open
                 on: (begin (state-set "auser.want" (state-get "admin.users.{i}.id")) (state-set "ui.cmd" "auser"))
-      - include: admin_pager
+      - include: admin_more
 
+  # The groups: Enter in the field finds those with that in the name or what they are for.
   admin_groups:
     type: group
     children:
+      - input_text: Find group
+        bind: admin.gq
+        on: (state-set "ui.cmd" "admin-find")
       - text: ""
         bind: admin.groups_head
         color: [0.6, 0.6, 0.6]
@@ -158,6 +198,7 @@ units:
                 color: [0.6, 0.6, 0.6]
               - button: Open
                 on: (begin (state-set "agroup.want" (state-get "admin.groups.{i}.id")) (state-set "ui.cmd" "agroup"))
+      - include: admin_more
       - separator
       - input_text: New group
         bind: admin.gname
@@ -174,6 +215,10 @@ units:
         bind: admin.signup
         options: [Open, Invite only]
         on: (state-set "ui.cmd" "invite-mode")
+      - combo: Codes
+        bind: admin.istate
+        options: [All, "On", "Off", Used up, Expired]
+        on: (state-set "ui.cmd" "admin-find")
       - text: ""
         bind: admin.invites_head
         color: [0.6, 0.6, 0.6]
@@ -198,7 +243,7 @@ units:
               - button: Turn on
                 on: (begin (state-set "invite.want" (state-get "admin.invites.{i}.id")) (state-set "ui.cmd" "invite-on"))
                 visible_when: (!= (state-get "admin.invites.{i}.active") "1")
-      - include: admin_pager
+      - include: admin_more
       - separator
       - input_text: Uses
         bind: admin.iuses
@@ -212,39 +257,137 @@ units:
           - text: "  Uses: how many sign-ups it takes; blank for no limit."
             color: [0.6, 0.6, 0.6]
 
-  # Save saves what has changed.
+  # The site's settings (GET/PUT /site/...), in groups. Save checks them, then saves what has
+  # changed, one setting at a time; what the site says when it refuses one shows under it. The
+  # time zone is a region and a place in it (UTC has none), picked from IANA's names (ui/tz.ari),
+  # so no other text can be saved; Enter in Find zone picks the one with that in its name. Then
+  # the mail servers and federation, each a form of its own (aemail, afed).
   admin_site:
     type: group
     children:
+      - text: "The site"
+        color: [0.45, 0.65, 0.95]
       - input_text: Title
         bind: site.title
       - input_text: About
         bind: site.about
-      - input_text: Time zone
-        bind: site.tz
-      - button: Save
-        on: (state-set "ui.cmd" "site-save")
+      - type: group
+        layout: {kind: horizontal}
+        children:
+          - combo: Time zone
+            bind: site.tz_region
+            options: (string.split (state-get "site.tz_regions") "|")
+            on: (state-set "ui.cmd" "site-tz-region")
+          - text: "  "
+            visible_when: (!= (state-get "site.tz_region") "UTC")
+          - combo: Place
+            bind: site.tz_place
+            options: (string.split (state-get "site.tz_places") "|")
+            visible_when: (!= (state-get "site.tz_region") "UTC")
+      - input_text: Find zone
+        bind: site.tz_find
+        on: (state-set "ui.cmd" "site-tz-find")
+      - text: ""
+        bind: site.tz_note
+        color: [0.95, 0.75, 0.3]
+        visible_when: (!= (state-get "site.tz_note") "")
+      - text: "Groups"
+        color: [0.45, 0.65, 0.95]
+      - combo: New accounts join
+        bind: site.default_group
+        options: (string.split (state-get "site.group_opts") "|")
+      - combo: Administrators
+        bind: site.admin_group
+        options: (string.split (state-get "site.group_opts") "|")
+      - text: "Passwords"
+        color: [0.45, 0.65, 0.95]
+      # Each rule is ticked to hold; a length is the characters it counts.
+      - type: group
+        layout: {kind: horizontal}
+        children:
+          - checkbox: A shortest length
+            bind: site.pw_min_on
+          - text: "  "
+          - input_text: Shortest
+            bind: site.pw_min
+      - type: group
+        layout: {kind: horizontal}
+        children:
+          - checkbox: A longest length
+            bind: site.pw_max_on
+          - text: "   "
+          - input_text: Longest
+            bind: site.pw_max
+      - type: group
+        layout: {kind: horizontal}
+        children:
+          - checkbox: A digit
+            bind: site.pw_digit
+          - text: "  "
+          - checkbox: A capital
+            bind: site.pw_upper
+          - text: "  "
+          - checkbox: A small letter
+            bind: site.pw_lower
+          - text: "  "
+          - checkbox: A symbol
+            bind: site.pw_symbol
+      - input_text: Symbols
+        bind: site.pw_symbols
+      - text: "Sign-up"
+        color: [0.45, 0.65, 0.95]
+      - checkbox: Check an email address's domain takes mail
+        bind: site.deliv
+      - type: group
+        layout: {kind: horizontal}
+        children:
+          - button: Save
+            on: (state-set "ui.cmd" "site-save")
+          - text: "  Who may sign up: Invites. Lengths 1 to 1024."
+            color: [0.6, 0.6, 0.6]
+      - text: ""
+        bind: site.err
+        color: [0.95, 0.75, 0.3]
+        visible_when: (!= (state-get "site.err") "")
       - separator
-      - text: ""
-        bind: site.groups
-      - text: ""
-        bind: site.pw
+      - type: group
+        layout: {kind: horizontal}
+        children:
+          - button: Mail servers
+            on: (state-set "ui.cmd" "aemail")
+          - button: Federation
+            on: (state-set "ui.cmd" "afed")
 
-  # The log: an event a row (when, who, what, and its description), a page of ten.
+  # The log: an event a row (when, who, what, and its description). Events picks one kind (All,
+  # then txwtf's codes in order, 1 to 60), Order the newest or the oldest first, and Enter in User
+  # one account's events (an empty one, everyone's). Nothing is asked until one of the two is
+  # picked, or Show all pressed: txwtf counts the log by reading every row it matches, which on a
+  # big site starves it (tx.wtf, 2026-12-08: 5.1 million rows); cy-pca/txwtf#55 counts in the
+  # database instead.
   admin_log:
     type: group
     children:
       - combo: Events
         bind: admin.log_event
-        options: [All, User Login, User Create, User Update, User Logout, Setting Change,
-                  Deactivate Session, Launch Session, Group Create, Group Delete, Group Add User,
-                  Group Remove User, Group Add Permission, Group Remove Permission,
-                  Group Update Description]
-        values: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
-        on: (state-set "ui.cmd" "admin-log-filter")
+        options: (string.split (state-get "admin.log_opts") "|")
+        on: (begin (state-set "admin.log_all" "") (state-set "ui.cmd" "admin-log-filter"))
+      - type: group
+        layout: {kind: horizontal}
+        children:
+          - input_text: User
+            bind: admin.log_user
+            on: (begin (state-set "admin.log_all" "") (state-set "ui.cmd" "admin-log-filter"))
+          - text: "  "
+          - combo: Order
+            bind: admin.log_order
+            options: [Newest first, Oldest first]
+            on: (state-set "ui.cmd" "admin-log-filter")
       - text: ""
         bind: admin.log_head
         color: [0.6, 0.6, 0.6]
+      - button: Show all
+        on: (begin (state-set "admin.log_all" "1") (state-set "ui.cmd" "admin-log-filter"))
+        visible_when: (= (state-get "admin.log_wait") "1")
       - type: group
         repeat: (state-get "admin.log")
         children:
@@ -261,7 +404,7 @@ units:
                 color: [0.45, 0.65, 0.95]
               - text: ""
                 bind: admin.log.{i}.desc
-      - include: admin_pager
+      - include: admin_more
 
   # Traffic (txwtf's traffic admin API, which needs StatsTrafficView: the admin and site_admin
   # groups hold it; an account in site_admin alone sees this part and no other). First the last
@@ -439,6 +582,93 @@ units:
         color: [0.95, 0.75, 0.3]
         visible_when: (!= (state-get "tpublic.err") "")
 
+  # The site's mail servers (GET/PUT /email/settings): whether it sends email, the server it sends
+  # through (SMTP) and the one it reads (IMAP). A password is never shown: a blank one stays as it
+  # is. Save checks the form, then sends it whole.
+  aemail_view:
+    type: group
+    children:
+      - text: ""
+        bind: aemail.head
+      - checkbox: Send email
+        bind: aemail.email_enabled
+      - text: "Sending (SMTP)"
+        color: [0.45, 0.65, 0.95]
+      - input_text: SMTP server
+        bind: aemail.smtp_host
+      - input_text: SMTP port
+        bind: aemail.smtp_port
+      - input_text: SMTP user
+        bind: aemail.smtp_username
+      - input_text: SMTP password
+        bind: aemail.smtp_password
+        password: true
+      - type: group
+        layout: {kind: horizontal}
+        children:
+          - checkbox: STARTTLS
+            bind: aemail.smtp_use_tls
+          - text: "  "
+          - checkbox: SMTP over SSL
+            bind: aemail.smtp_use_ssl
+      - input_text: From address
+        bind: aemail.smtp_from_address
+      - input_text: From name
+        bind: aemail.smtp_from_name
+      - text: "Reading (IMAP)"
+        color: [0.45, 0.65, 0.95]
+      - input_text: IMAP server
+        bind: aemail.imap_host
+      - input_text: IMAP port
+        bind: aemail.imap_port
+      - input_text: IMAP user
+        bind: aemail.imap_username
+      - input_text: IMAP password
+        bind: aemail.imap_password
+        password: true
+      - checkbox: IMAP over SSL
+        bind: aemail.imap_use_ssl
+      - type: group
+        layout: {kind: horizontal}
+        children:
+          - button: Save
+            on: (state-set "ui.cmd" "aemail-save")
+          - text: "  A password left blank stays as it is."
+            color: [0.6, 0.6, 0.6]
+      - text: ""
+        bind: aemail.err
+        color: [0.95, 0.75, 0.3]
+        visible_when: (!= (state-get "aemail.err") "")
+
+  # Federation (GET/PUT /admin/federation/settings): on or off, the domain other servers know this
+  # one by, and whom it peers with. Save checks the form, then sends it whole.
+  afed_view:
+    type: group
+    children:
+      - text: ""
+        bind: afed.head
+      - text: ""
+        bind: afed.note
+        color: [0.6, 0.6, 0.6]
+      - checkbox: Federate with other servers
+        bind: afed.enabled
+      - input_text: Domain
+        bind: afed.local_domain
+      - radio_row: Peering
+        bind: afed.peering_policy
+        options: [open, allowlist, closed]
+      - type: group
+        layout: {kind: horizontal}
+        children:
+          - button: Save
+            on: (state-set "ui.cmd" "afed-save")
+          - text: "  Domain: this server's own, as tx.example"
+            color: [0.6, 0.6, 0.6]
+      - text: ""
+        bind: afed.err
+        color: [0.95, 0.75, 0.3]
+        visible_when: (!= (state-get "afed.err") "")
+
   # One account, as an administrator sees it.
   auser_view:
     type: group
@@ -535,7 +765,7 @@ units:
             on: (state-set "ui.cmd" "agroup-keep")
             visible_when: (= (state-get "agroup.confirm") "1")
 
-  # One group's permissions, by name, a page of ten. Enter in Find permission finds the names with
+  # One group's permissions, by name, a page at a time. Enter in Find permission finds the names with
   # that in them; Revoke takes one away; Grant adds the one Permission names, as txwtf names it.
   agperm_view:
     type: group
@@ -555,7 +785,7 @@ units:
                 bind: agperm.rows.{i}.name
               - button: Revoke
                 on: (begin (state-set "agperm.pick" (state-get "agperm.rows.{i}.code")) (state-set "agperm.pick_name" (state-get "agperm.rows.{i}.name")) (state-set "ui.cmd" "agperm-revoke"))
-      - include: admin_pager
+      - include: admin_more
       - separator
       - input_text: Permission   # not "Grant": the button's label, and one label is one ImGui ID
         bind: agperm.grant
@@ -603,55 +833,115 @@ functions: |
       (if (ok? r) true (begin (admin-failed r what) nil))))
   (defun left (s n) (let ((s (text s))) (if (> (string.length s) n) (string.substring s 0 n) s)))
   (defun plural (n one many) (str-concat (text n) " " (if (= (int n) 1) one many)))
-  ;; Prev, Next and "Page 2 of 3" for a list at offset off of total, per to a page.
-  (defun pager (off per total)
-    (begin
-      (state-set "admin.prev" (if (> off 0) "1" ""))
-      (state-set "admin.next" (if (< (+ off per) total) "1" ""))
-      (state-set "admin.page"
-        (if (<= total per) ""
-          (str-concat "  Page " (text (+ 1 (int (/ off per)))) " of "
-                      (text (int (/ (+ total (- per 1)) per))))))))
-  (defun no-pager () (begin (state-set "admin.prev" "") (state-set "admin.next" "")
-                            (state-set "admin.page" "")))
-
-  ;; Users: GET /user/list, newest first, the usernames with admin.uq in them. A row is
-  ;; @user and name, when they joined, and what they are (cells 35, 11 and 14 columns wide:
-  ;; ui/admin.ari's col_widths, which a browser window's natural width holds), then Open.
-  (defun user-flags (u)
-    (let ((f (list)))
+  ;; A list's rows at key (admin.users ...): the first page replaces them, a later one is added
+  ;; below. Its count after.
+  (defun rows-put (key rows first)
+    (let ((n 0))
       (begin
-        (if (opt u "is_admin" nil) (set f (append f "admin")))
-        (if (off? u "enabled") (set f (append f "disabled")))
-        (string.join f " "))))
+        (if first (begin (state-set-tree key rows) (set n (length rows)))
+          (begin
+            (set n (int (state-get key)))
+            (for r rows
+              (state-set-tree (str-concat key "." (text n)) r)
+              (set n (+ n 1)))
+            (state-set key n)))
+        n)))
+  ;; Load more, and "10 of 24 shown", for a list showing n of total.
+  (defun more-line (n total)
+    (begin
+      (state-set "admin.more" (if (< n total) "1" ""))
+      (state-set "admin.shown"
+        (if (< n total) (str-concat "  " (text n) " of " (text total) " shown") ""))))
+  (defun no-more () (begin (state-set "admin.more" "") (state-set "admin.shown" "")))
+  ;; Where a list's next page starts: 0 for the first, else the rows it shows.
+  (defun next-off (key first) (if first 0 (int (state-get key))))
+  ;; The index of x in the list l, or -1.
+  (defun index-of (l x)
+    (let ((i 0) (at -1))
+      (begin
+        (for y l (begin (if (and (< at 0) (= (text y) (text x))) (set at i)) (set i (+ i 1))))
+        at)))
+
+  ;; Users: GET /user/list, a page at a time, those with admin.uq in the part admin.uin picks
+  ;; (username, name, email, or the email's domain), in the group admin.ugroup, in admin.usort's
+  ;; order. A row is @user (a crown after an administrator's) and name, when they joined, and
+  ;; whether the account is disabled (cells 35, 11 and 14 columns wide: ui/admin.ari's
+  ;; col_widths, which a browser window's natural width holds), then Open. txwtf's list can't
+  ;; pick accounts by state (disabled, administrators, two-step on): a row says it. The crown is
+  ;; two columns wide in a terminal, so that row's text is cut a character sooner.
   (defun user-row (u)
-    (dict "id" (text (opt u "id" ""))
-          "who" (clip (str-concat "@" (text (opt u "username" "")) "  " (text (opt u "name" "")))
-                      33)
-          "joined" (left (opt u "created_time" "") 10)
-          "flags" (clip (user-flags u) 14)))
-  (defun load-admin-users ()
-    (let ((q (string.trim (text (state-get "admin.uq"))))
-          (off (int (state-get "admin.uoff"))))
-      (let ((r (get-query "/user/list"
-                 (collections.dict-merge
-                  (dict "limit" (text (USERPAGE)) "offset" (text off)
-                        "order_by" "created_time" "order_desc" "true")
-                  (if (= q "") (dict) (dict "username" q))))))
-        (if (ok? r)
-          (let ((b (reply-json r)))
-            (let ((users (opt b "users" (list))) (total (int (opt b "total_count" 0))))
-              (begin
-                (state-set-tree "admin.users" (collections.map users user-row))
-                (state-set "admin.users_head"
-                  (if (= total 0)
-                    (if (= q "") "No accounts." (str-concat "No username has \"" q "\" in it."))
-                    (str-concat (plural total "account" "accounts")
-                                (if (= q "") ", the newest first"
-                                  (str-concat " with \"" q "\" in the username")))))
-                (pager off (USERPAGE) total)
-                true)))
-          (begin (admin-load-failed r "the accounts") nil)))))
+    (let ((admin (if (opt u "is_admin" nil) true nil)))
+      (dict "id" (text (opt u "id" ""))
+            "who" (clip (str-concat "@" (text (opt u "username" "")) (if admin " 👑" "") "  "
+                                    (text (opt u "name" "")))
+                        (if admin 32 33))
+            "joined" (left (opt u "created_time" "") 10)
+            "flags" (if (off? u "enabled") "disabled" ""))))
+  ;; Sort's pick as (order_by order_desc words).
+  (defun user-order ()
+    (let ((s (sget "admin.usort")))
+      (if (= s "Oldest") (list "created_time" "false" ", the oldest first")
+        (if (= s "Username") (list "username" "false" ", by username")
+          (if (= s "Name") (list "name" "false" ", by name")
+            (if (= s "Email") (list "email" "false" ", by email")
+              (if (= s "Last sign-in") (list "last_login" "true" ", the last signed in first")
+                (list "created_time" "true" ", the newest first"))))))))
+  ;; In's pick as (the query's parameter, its words).
+  (defun user-field ()
+    (let ((f (sget "admin.uin")))
+      (if (= f "Name") (list "name" "in the name")
+        (if (= f "Email") (list "email" "in the email address")
+          (if (= f "Email domain") (list "email_domain" "")
+            (list "username" "in the username"))))))
+  ;; The Group combo's options (Any, then each group's name: GET /group/all) and their ids, asked
+  ;; once a visit to the Admin view (admin.ugroup_opts "" until then). Without GroupsRead, Any alone.
+  (defun user-groups ()
+    (if (= (sget "admin.ugroup_opts") "")
+      (let ((r (get-authed "/group/all")))
+        (let ((gs (if (ok? r) (reply-json r) (list))))
+          (begin
+            (if (!= (type-of gs) "list") (set gs (list)))
+            (state-set "admin.ugroup_opts"
+              (string.join (collections.flatten (list (list "Any") (collections.map gs (lambda (g) (text (opt g "name" "")))))) "|"))
+            (state-set "admin.ugroup_ids"
+              (string.join (collections.flatten (list (list "") (collections.map gs (lambda (g) (text (opt g "id" "")))))) "|"))
+            (if (= (sget "admin.ugroup") "") (state-set "admin.ugroup" "Any")))))))
+  ;; The id of the group Group picks, or "" for Any.
+  (defun user-group-id ()
+    (let ((i (index-of (string.split (sget "admin.ugroup_opts") "|") (sget "admin.ugroup"))))
+      (if (< i 1) "" (nth-or (string.split (sget "admin.ugroup_ids") "|") i))))
+  (defun load-admin-users (first)
+    (begin
+      (user-groups)
+      (let ((q (string.trim (text (state-get "admin.uq"))))
+            (off (next-off "admin.users" first))
+            (field (user-field)) (order (user-order)) (gid (user-group-id)))
+        (let ((r (get-query "/user/list"
+                   (collections.dict-merge
+                    (dict "limit" (text (ADMINPAGE)) "offset" (text off)
+                          "order_by" (nth order 0) "order_desc" (nth order 1))
+                    (collections.dict-merge
+                      (if (= q "") (dict) (dict (nth field 0) q))
+                      (if (= gid "") (dict) (dict "group_id" gid)))))))
+          (if (ok? r)
+            (let ((b (reply-json r)))
+              (let ((users (opt b "users" (list))) (total (int (opt b "total_count" 0)))
+                    (which (str-concat
+                             (if (= q "") ""
+                               (if (= (nth field 0) "email_domain")
+                                 (str-concat " with an address at " q)
+                                 (str-concat " with \"" q "\" " (nth field 1))))
+                             (if (= gid "") "" (str-concat " in " (sget "admin.ugroup"))))))
+                (begin
+                  (more-line (rows-put "admin.users" (collections.map users user-row) first) total)
+                  (state-set "admin.users_head"
+                    (clip (if (= total 0)
+                            (if (= which "") "No accounts." (str-concat "No accounts" which "."))
+                            (str-concat (plural total "account" "accounts") which
+                                        (if (= total 1) "" (nth order 2))))
+                          (WIDE)))
+                  true)))
+            (begin (admin-load-failed r "the accounts") nil))))))
 
   ;; One account: GET /user/profile/{id}, which shows an administrator its email and state.
   (defun load-auser (id)
@@ -703,23 +993,39 @@ functions: |
               true)))
         (begin (admin-load-failed r "that account") nil))))
 
-  ;; Groups: GET /group/all. A row is its name and what it is for (cells 20 and 38 columns
-  ;; wide), then Open.
-  (defun load-admin-groups ()
-    (let ((r (get-authed "/group/all")))
+  ;; Groups: GET /group/all, which is every group at once (txwtf pages and searches none), so
+  ;; the ones with admin.gq in the name or what they are for are found here, and shown a page
+  ;; more at a time. A row is its name and what it is for (cells 20 and 38 columns wide), then
+  ;; Open. (load-admin-groups-upto N) shows the first N: all of them after Create, whose new
+  ;; group is the last.
+  (defun load-admin-groups (first) (load-admin-groups-upto (+ (next-off "admin.groups" first) (ADMINPAGE))))
+  (defun load-admin-groups-upto (n)
+    (let ((r (get-authed "/group/all"))
+          (q (string.lower (string.trim (text (state-get "admin.gq"))))))
       (if (ok? r)
         (let ((gs (reply-json r)))
           (begin
             (if (!= (type-of gs) "list") (set gs (list)))
+            (if (!= q "")
+              (set gs (collections.filter gs
+                        (lambda (g) (or (string.contains (string.lower (text (opt g "name" ""))) q)
+                                        (string.contains (string.lower (text (opt g "desc" ""))) q))))))
             (state-set-tree "admin.groups"
-              (collections.map gs
+              (collections.map (slice gs 0 (if (> n (length gs)) (length gs) n))
                 (lambda (g)
                   (dict "id" (text (opt g "id" ""))
                         "name" (clip (text (opt g "name" "")) 18)
                         "about" (clip (one-line (opt g "desc" "")) 38)))))
             (state-set "admin.groups_head"
-              (if (= (length gs) 0) "No groups yet." (plural (length gs) "group" "groups")))
-            (no-pager)
+              (if (= (length gs) 0)
+                (if (= q "") "No groups yet."
+                  (str-concat "No group has \"" (string.trim (text (state-get "admin.gq")))
+                              "\" in its name or description."))
+                (str-concat (plural (length gs) "group" "groups")
+                            (if (= q "") ""
+                              (str-concat " with \"" (string.trim (text (state-get "admin.gq")))
+                                          "\" in the name or description")))))
+            (more-line (int (state-get "admin.groups")) (length gs))
             true))
         (begin (admin-load-failed r "the groups") nil))))
   ;; One group: GET /group/?group_id= for its name, GET /group/members for who is in it.
@@ -767,9 +1073,24 @@ functions: |
         (set i (+ i 1)))
       found))
 
-  ;; Invites: who may sign up (GET /invite/mode), then your codes, the used-up and turned-off
-  ;; ones too. A row is the code, its uses, its state and its note (cells 13, 13, 17 and 13
-  ;; columns wide), then Turn off or Turn on.
+  ;; Invites: who may sign up (GET /invite/mode), then your codes (txwtf lists the signed-in
+  ;; account's own), those admin.istate picks: All, a page at a time; or On, Off, Used up or
+  ;; Expired, which txwtf's list can't pick (it knows on and off alone, and a used-up or expired
+  ;; code is still on), so each is found here among all your codes, and shown a page more at a
+  ;; time. A row is the code, its uses, its state and its note (cells 13, 13, 17 and 13 columns
+  ;; wide), then Turn off or Turn on.
+  (defun used-up? (c)
+    (let ((most (opt c "max_uses" nil)))
+      (and (!= (type-of most) "nil") (>= (int (opt c "use_count" 0)) (int most)))))
+  ;; An ISO 8601 time's seconds since 1970 (its first 19 characters, taken as UTC), as time-now's.
+  (defun iso-secs (iso)
+    (+ (* 86400 (epoch-days (int (string.substring iso 0 4)) (int (string.substring iso 5 2))
+                            (int (string.substring iso 8 2))))
+       (+ (* 3600 (int (string.substring iso 11 2)))
+          (+ (* 60 (int (string.substring iso 14 2))) (int (string.substring iso 17 2))))))
+  (defun expired? (c)
+    (let ((e (text (opt c "expires_at" ""))))
+      (and (>= (string.length e) 19) (< (iso-secs e) (time-now)))))
   (defun invite-row (c)
     (let ((most (opt c "max_uses" nil)) (used (text (opt c "use_count" 0))))
       (dict "id" (text (opt c "id" ""))
@@ -779,98 +1100,435 @@ functions: |
                            (str-concat used " of " (text most) " used"))
                          12)
             "state" (if (opt c "is_active" nil)
-                      (if (= (text (opt c "expires_at" "")) "") "on"
-                        (str-concat "until " (left (opt c "expires_at" "") 10)))
+                      (if (= (text (opt c "expires_at" "")) "") (if (used-up? c) "used up" "on")
+                        (str-concat (if (expired? c) "ended " "until ")
+                                    (left (opt c "expires_at" "") 10)))
                       "off")
             "note" (clip (one-line (opt c "note" "")) 13))))
-  (defun load-admin-invites ()
+  ;; Every one of your codes (pages of 200, txwtf's most), or nil once a page fails (said).
+  (defun all-invites ()
+    (begin
+      (set ai-out (list))
+      (set ai-total 1)
+      (set ai-bad nil)
+      ;; (no let in here: a set inside one would be the let's own, and the loop would not end)
+      (while (and (= (type-of ai-bad) "nil") (< (length ai-out) ai-total))
+        (begin
+          (set ai-r (get-query "/invite/codes" (dict "include_inactive" "true" "limit" "200"
+                                                     "offset" (text (length ai-out)))))
+          (if (ok? ai-r)
+            (begin
+              (set ai-page (opt (reply-json ai-r) "codes" (list)))
+              (set ai-total (if (= (length ai-page) 0) 0 (int (opt (reply-json ai-r) "total_count" 0))))
+              (for c ai-page (append ai-out c)))
+            (set ai-bad ai-r))))
+      (if (= (type-of ai-bad) "nil") ai-out
+        (begin (admin-load-failed ai-bad "your invite codes") nil))))
+  (defun invite-pick? (c st)
+    (if (= st "On") (and (opt c "is_active" nil) (not (used-up? c)) (not (expired? c)))
+      (if (= st "Off") (not (opt c "is_active" nil))
+        (if (= st "Used up") (used-up? c) (expired? c)))))
+  (defun load-admin-invites (first)
     (let ((m (get-authed "/invite/mode")))
       (if (ok? m)
-        (let ((off (int (state-get "admin.ioff"))))
+        (let ((off (next-off "admin.invites" first))
+              (st (if (= (sget "admin.istate") "") "All" (sget "admin.istate"))))
           (begin
             (state-set "admin.signup" (if (opt (reply-json m) "invite_only" nil) "Invite only" "Open"))
-            (let ((r (get-query "/invite/codes" (dict "include_inactive" "true"
-                                                      "limit" (text (LISTPAGE)) "offset" (text off)))))
-              (if (ok? r)
-                (let ((codes (opt (reply-json r) "codes" (list)))
-                      (total (int (opt (reply-json r) "total_count" 0))))
+            (let ((got (if (= st "All")
+                         (let ((r (get-query "/invite/codes" (dict "include_inactive" "true"
+                                                                   "limit" (text (ADMINPAGE))
+                                                                   "offset" (text off)))))
+                           (if (ok? r)
+                             (list (opt (reply-json r) "codes" (list))
+                                   (int (opt (reply-json r) "total_count" 0)))
+                             (begin (admin-load-failed r "your invite codes") nil)))
+                         (let ((every (all-invites)))
+                           (if (= (type-of every) "nil") nil
+                             (let ((hits (collections.filter every (lambda (c) (invite-pick? c st))))
+                                   (n (+ off (ADMINPAGE))))
+                               (list (slice hits off (if (> n (length hits)) (length hits) n))
+                                     (length hits))))))))
+              (if (= (type-of got) "nil") nil
+                (let ((total (nth got 1)))
                   (begin
-                    (state-set-tree "admin.invites" (collections.map codes invite-row))
+                    (more-line (rows-put "admin.invites" (collections.map (nth got 0) invite-row) first)
+                               total)
                     (state-set "admin.invites_head"
                       (str-concat (if (= (state-get "admin.signup") "Open")
                                     "Anyone may sign up. " "Signing up takes an invite code. ")
-                                  (if (= total 0) "You have no codes."
-                                    (str-concat "Your " (plural total "code" "codes") ":"))))
-                    (pager off (LISTPAGE) total)
-                    true))
-                (begin (admin-load-failed r "your invite codes") nil)))))
+                                  (if (= total 0)
+                                    (if (= st "All") "You have no codes."
+                                      (str-concat "No code of yours is " (string.lower st) "."))
+                                    (str-concat "Your " (plural total "code" "codes")
+                                                (if (= st "All") "" (str-concat ", " (string.lower st)))
+                                                ":"))))
+                    true))))))
         (begin (admin-load-failed m "the sign-up setting") nil))))
 
-  ;; Site: GET /site/... (title, description and time zone to change; the groups new accounts
-  ;; and administrators are in, and the password rules, to read).
+  ;; Site: GET /site/... (public, as txwtf's), each setting the Site part shows. txwtf checks none
+  ;; of what it is sent (a time zone, a length, a group's name), so site-save checks them first.
   (defun site-get (k dflt)
     (let ((r (get-authed (str-concat "/site/" k))))
       (if (ok? r)
         (let ((v (reply-json r))) (if (or (= (type-of v) "dict") (= (type-of v) "nil")) dflt v))
         dflt)))
   (defun on? (v) (= (text v) "1"))
+  ;; Each setting the form saves: its key under site., its route (/site/...), the field the
+  ;; route's body takes, its kind (s a string, n a number, b a checkbox: 0 or 1), what to call
+  ;; it once saved, and txwtf's default.
+  (defun SITE-KEYS ()
+    (list (list "title" "title" "title" "s" "title" "tx.wtf")
+          (list "about" "description" "description" "s" "description" "")
+          (list "tz" "timezone" "timezone" "s" "time zone" "UTC")
+          (list "default_group" "default_user_group" "group_name" "s" "group new accounts join" "user")
+          (list "admin_group" "admin_group" "group_name" "s" "administrators' group" "root")
+          (list "pw_min_on" "password/min_length_enabled" "enabled" "b" "password rules" 1)
+          (list "pw_min" "password/min_length" "length" "n" "password rules" 8)
+          (list "pw_max_on" "password/max_length_enabled" "enabled" "b" "password rules" 1)
+          (list "pw_max" "password/max_length" "length" "n" "password rules" 64)
+          (list "pw_digit" "password/digit_enabled" "enabled" "b" "password rules" 1)
+          (list "pw_upper" "password/upper_enabled" "enabled" "b" "password rules" 1)
+          (list "pw_lower" "password/lower_enabled" "enabled" "b" "password rules" 1)
+          (list "pw_symbol" "password/special_symbols_enabled" "enabled" "b" "password rules" 1)
+          (list "pw_symbols" "password/special_symbols" "symbols" "s" "password rules" "$@#%")
+          (list "deliv" "email_validate_deliverability" "enabled" "b" "email check" 1)))
+  ;; A setting's value in the form, as text ("1" or "" for a checkbox; the time zone the combos
+  ;; pick, or the site's own while none is picked).
+  (defun site-now (k kind)
+    (if (= kind "b") (if (scope-on? (str-concat "site." k)) "1" "")
+      (if (= k "tz") (tz-picked)
+        (string.trim (text (state-get (str-concat "site." k)))))))
   (defun load-admin-site ()
     (let ((r (get-authed "/site/title")))
       (if (ok? r)
         (begin
-          (set title (text (reply-json r)))
-          (set about (text (site-get "description" "")))
-          (set tz (text (site-get "timezone" "")))
-          (set rules (list))
-          (if (on? (site-get "password/min_length_enabled" 0))
-            (set rules (append rules (str-concat (text (site-get "password/min_length" 8))
-                                                 " characters or more"))))
-          (for k (list (list "digit" "a digit") (list "upper" "a capital letter")
-                       (list "lower" "a small letter") (list "special_symbols" "a symbol"))
-            (if (on? (site-get (str-concat "password/" (car k) "_enabled") 0))
-              (set rules (append rules (nth k 1)))))
-          (state-set-tree "site"
-            (dict "title" title "about" about "tz" tz
-                  "was_title" title "was_about" about "was_tz" tz
-                  "groups" (clip (str-concat "New accounts join "
-                                             (text (site-get "default_user_group" "-"))
-                                             "; the administrators' group is "
-                                             (text (site-get "admin_group" "-")) ".")
-                                 (WIDE))
-                  "pw" (clip (str-concat "Passwords: "
-                                         (if (= (length rules) 0) "anything goes"
-                                           (string.join rules ", ")) ".")
-                             (WIDE))))
-          (no-pager)
+          ;; the combos' options and the notes kept, so no frame finds them gone
+          (set form (dict "group_opts" (sget "site.group_opts") "tz_regions" (string.join (tz-regions) "|")
+                          "tz_region" "UTC" "tz_place" "" "tz_places" "" "tz_find" "" "tz_note" ""
+                          "err" ""))
+          (for k (SITE-KEYS)
+            (let ((v (if (= (car k) "title") (reply-json r) (site-get (nth k 1) (nth k 5)))))
+              (begin
+                (set-attr form (car k) (if (= (nth k 3) "b") (if (on? v) true (NO)) (text v)))
+                (set-attr form (str-concat "was_" (car k)) (if (= (nth k 3) "b") (if (on? v) "1" "") (text v))))))
+          (state-set-tree "site" form)
+          (tz-show (state-get "site.tz"))
+          (site-group-opts)
+          (no-more)
           true)
         (begin (admin-load-failed r "the site's settings") nil))))
+  ;; The groups combos' options: every group's name (GET /group/all), and the ones the site names
+  ;; now whatever they are, so the form shows them.
+  (defun site-group-opts ()
+    (let ((r (get-authed "/group/all")))
+      (let ((names (if (ok? r) (collections.map (reply-json r) (lambda (g) (text (opt g "name" "")))) (list))))
+        (begin
+          (for k (list "site.default_group" "site.admin_group")
+            (if (and (!= (sget k) "") (< (index-of names (sget k)) 0))
+              (set names (collections.flatten (list (list (sget k)) names)))))
+          (state-set "site.group_opts" (string.join names "|"))))))
+
+  ;; The time zone: a region (tz-regions) and a place in it, or UTC alone. tz-show puts a zone in
+  ;; the combos; for one IANA doesn't name (txwtf takes any text), UTC, and the form says so.
+  (defun tz-places-of (region) (if (= region "UTC") (list) (string.split (tz-places region) "|")))
+  ;; A zone's region and place: America/Argentina/Salta is America and Argentina/Salta.
+  (defun zone-region (z) (car (string.split z "/")))
+  (defun zone-place (z) (let ((p (string.split z "/"))) (string.join (slice p 1 (length p)) "/")))
+  (defun tz-known? (zone)
+    (if (= zone "UTC") true
+      (and (string.contains zone "/")
+           (>= (index-of (tz-places-of (zone-region zone)) (zone-place zone)) 0))))
+  (defun tz-show (zone)
+    (let ((z (text zone)))
+      (if (tz-known? z)
+        (begin
+          (state-set "site.tz_region" (if (= z "UTC") "UTC" (zone-region z)))
+          (state-set "site.tz_places" (if (= z "UTC") "" (tz-places (zone-region z))))
+          (state-set "site.tz_place" (if (= z "UTC") "" (zone-place z)))
+          (state-set "site.tz_note" ""))
+        (begin
+          (state-set "site.tz_region" "UTC")
+          (state-set "site.tz_places" "")
+          (state-set "site.tz_place" "")
+          (state-set "site.tz_note"
+            (clip (str-concat "\"" z "\" is no IANA zone: Save sets UTC, or the one you pick.")
+                  (WIDE)))))))
+  ;; The zone the combos pick: UTC, or region/place.
+  (defun tz-picked ()
+    (let ((r (sget "site.tz_region")))
+      (if (or (= r "") (= r "UTC")) "UTC" (str-concat r "/" (sget "site.tz_place")))))
+  ;; Another region: its places, the first picked.
+  (defun tz-region ()
+    (let ((places (tz-places-of (sget "site.tz_region"))))
+      (begin
+        (state-set "site.tz_places" (string.join places "|"))
+        (state-set "site.tz_place" (if (= (length places) 0) "" (car places)))
+        (state-set "site.tz_note" ""))))
+  ;; Find zone: the zones with its text in their name (a space for an underscore, in any case);
+  ;; one picked where one is the place's whole name or the only one found. (No let here: the
+  ;; loops' sets must outlive it.)
+  (defun tz-find ()
+    (begin
+      (set tzf-said (string.trim (text (state-get "site.tz_find"))))
+      (set tzf-q (string.lower (string.replace tzf-said " " "_")))
+      (set tzf-hits (list))
+      (set tzf-whole "")
+      (if (!= tzf-q "")
+        (for r (tz-regions)
+          (for p (tz-places-of r)
+            (begin
+              (if (string.contains (string.lower (str-concat r "/" p)) tzf-q)
+                (append tzf-hits (str-concat r "/" p)))
+              (if (= (string.lower p) tzf-q) (set tzf-whole (str-concat r "/" p)))))))
+      (if (and (!= tzf-q "") (string.contains "utc" tzf-q))
+        (set tzf-hits (collections.flatten (list (list "UTC") tzf-hits))))
+      (if (= tzf-q "utc") (set tzf-whole "UTC"))
+      (if (and (= tzf-whole "") (= (length tzf-hits) 1)) (set tzf-whole (car tzf-hits)))
+      (if (= tzf-q "") (say "Type part of a zone's name first: Chicago, say.")
+        (if (!= tzf-whole "")
+          (begin (tz-show tzf-whole) (say (str-concat "Time zone: " tzf-whole ". Save saves it.")))
+          (if (= (length tzf-hits) 0)
+            (fail (str-concat "No time zone has \"" tzf-said "\" in its name."))
+            (say (clip (str-concat (text (length tzf-hits)) " zones: "
+                                   (string.join (slice tzf-hits 0 (if (> (length tzf-hits) 4) 4 (length tzf-hits))) ", ")
+                                   (if (> (length tzf-hits) 4) ", ..." ""))
+                       60)))))))
+  ;; What is wrong with the form, or "" when nothing is.
+  (defun site-problem ()
+    (let ((mn (site-now "pw_min" "n")) (mx (site-now "pw_max" "n")))
+      (if (= (site-now "title" "s") "") "The title can't be empty."
+        (if (not (tz-known? (tz-picked)))
+          "Pick the time zone's place."
+          (if (or (= (site-now "default_group" "s") "") (= (site-now "admin_group" "s") ""))
+            "Pick the groups new accounts join and administrators are in."
+            (if (not (and (digits? mn) (>= (int mn) 1) (<= (int mn) 1024)))
+              "The shortest password is a number of characters, 1 to 1024."
+              (if (not (and (digits? mx) (>= (int mx) 1) (<= (int mx) 1024)))
+                "The longest password is a number of characters, 1 to 1024."
+                (if (and (scope-on? "site.pw_min_on") (scope-on? "site.pw_max_on") (> (int mn) (int mx)))
+                  "The shortest password can't be longer than the longest."
+                  (if (and (scope-on? "site.pw_symbol") (= (site-now "pw_symbols" "s") ""))
+                    "A password needs a symbol: list the symbols it may use."
+                    (if (string.contains (site-now "pw_symbols" "s") " ")
+                      "The symbols are listed without spaces: !@#$%"
+                      ""))))))))))
+  ;; Save: the form checked, then each setting that has changed sent (PUT /site/...), stopping at
+  ;; the first the site refuses, whose words show under Save. True when all of it was saved.
+  (defun site-save ()
+    (begin
+      (set ss-bad (site-problem))
+      (set ss-saved (list))
+      (set ss-saving true)
+      (state-set "site.err" ss-bad)
+      ;; (no let in here: the loop's sets must outlive it)
+      (if (= ss-bad "")
+        (for k (SITE-KEYS)
+          (if ss-saving
+            (begin
+              (set ss-now (site-now (car k) (nth k 3)))
+              (if (!= ss-now (sget (str-concat "site.was_" (car k))))
+                (begin
+                  (set ss-r (send-authed "PUT" (str-concat "/site/" (nth k 1))
+                              (dict (nth k 2) (if (= (nth k 3) "b") (if (= ss-now "1") 1 0)
+                                                (if (= (nth k 3) "n") (int ss-now) ss-now)))))
+                  (if (ok? ss-r)
+                    (begin
+                      (state-set (str-concat "site.was_" (car k)) ss-now)
+                      (if (< (index-of ss-saved (nth k 4)) 0) (append ss-saved (nth k 4))))
+                    (begin
+                      (set ss-saving nil)
+                      (state-set "site.err" (clip (str-concat "The " (nth k 4) ": " (detail-of ss-r)) (WIDE)))
+                      (admin-failed ss-r "change the site's settings")))))))))
+      (if (!= ss-bad "") (begin (fail ss-bad) nil)
+        (begin
+          (if (>= (index-of ss-saved "title") 0) (begin (ses-site-info) (site-titles)))
+          (if (not ss-saving)
+            (if (> (length ss-saved) 0)
+              (fail (clip (str-concat "Saved the " (string.join ss-saved ", ") "; not the rest.") 60)))
+            (if (= (length ss-saved) 0) (say "Nothing to save: nothing has changed.")
+              (if (load-admin-site) (say (clip (str-concat "Saved the " (string.join ss-saved ", ") ".") 60)))))
+          ss-saving))))
+
+  ;; The mail servers (GET/PUT /email/settings). Its passwords are never sent back: the form's
+  ;; are blank, and a blank one isn't sent.
+  (defun aemail-show (b)
+    (state-set-tree "aemail"
+      (dict "head" (clip (str-concat "Email: " (if (off? b "email_enabled") "off" "on")
+                                     "; sending " (if (opt b "smtp_configured" nil) "set up" "not set up")
+                                     ", reading " (if (opt b "imap_configured" nil) "set up." "not set up."))
+                         (WIDE))
+            "email_enabled" (if (off? b "email_enabled") (NO) true)
+            "smtp_host" (text (opt b "smtp_host" "")) "smtp_port" (text (opt b "smtp_port" ""))
+            "smtp_username" (text (opt b "smtp_username" "")) "smtp_password" ""
+            "smtp_use_tls" (if (opt b "smtp_use_tls" nil) true (NO))
+            "smtp_use_ssl" (if (opt b "smtp_use_ssl" nil) true (NO))
+            "smtp_from_address" (text (opt b "smtp_from_address" ""))
+            "smtp_from_name" (text (opt b "smtp_from_name" ""))
+            "imap_host" (text (opt b "imap_host" "")) "imap_port" (text (opt b "imap_port" ""))
+            "imap_username" (text (opt b "imap_username" "")) "imap_password" ""
+            "imap_use_ssl" (if (opt b "imap_use_ssl" nil) true (NO))
+            "err" "")))
+  (defun load-aemail ()
+    (let ((r (get-authed "/email/settings")))
+      (if (ok? r) (begin (aemail-show (reply-json r)) true)
+        (begin (admin-load-failed r "the mail servers' settings") nil))))
+  (defun af (k) (string.trim (text (state-get (str-concat "aemail." k)))))
+  (defun port-ok? (p) (or (= p "") (and (digits? p) (>= (int p) 1) (<= (int p) 65535))))
+  (defun host-ok? (h) (not (or (string.contains h " ") (string.contains h "/") (string.contains h ":"))))
+  (defun aemail-problem ()
+    (if (not (and (host-ok? (af "smtp_host")) (host-ok? (af "imap_host"))))
+      "A server is a host's name alone: smtp.example.org"
+      (if (not (port-ok? (af "smtp_port"))) "The SMTP port is a number, 1 to 65535."
+        (if (not (port-ok? (af "imap_port"))) "The IMAP port is a number, 1 to 65535."
+          (if (and (scope-on? "aemail.smtp_use_tls") (scope-on? "aemail.smtp_use_ssl"))
+            "STARTTLS or SSL, not both: SSL is port 465, STARTTLS 587."
+            (if (and (!= (af "smtp_from_address") "")
+                     (not (and (string.contains (af "smtp_from_address") "@")
+                               (not (string.contains (af "smtp_from_address") " ")))))
+              "The From address is an email address: noreply@example.org"
+              (if (and (scope-on? "aemail.email_enabled")
+                       (or (= (af "smtp_host") "") (= (af "smtp_from_address") "")))
+                "To send email, name the SMTP server and the From address."
+                "")))))))
+  (defun aemail-save ()
+    (let ((bad (aemail-problem)))
+      (if (!= bad "") (begin (state-set "aemail.err" bad) (fail bad) nil)
+        (let ((body (dict "email_enabled" (if (scope-on? "aemail.email_enabled") true (NO))
+                          "smtp_host" (af "smtp_host") "smtp_username" (af "smtp_username")
+                          "smtp_use_tls" (if (scope-on? "aemail.smtp_use_tls") true (NO))
+                          "smtp_use_ssl" (if (scope-on? "aemail.smtp_use_ssl") true (NO))
+                          "smtp_from_address" (af "smtp_from_address")
+                          "smtp_from_name" (af "smtp_from_name")
+                          "imap_host" (af "imap_host") "imap_username" (af "imap_username")
+                          "imap_use_ssl" (if (scope-on? "aemail.imap_use_ssl") true (NO)))))
+          (begin
+            (for k (list "smtp_port" "imap_port")
+              (if (!= (af k) "") (set-attr body k (int (af k)))))
+            (for k (list "smtp_password" "imap_password")
+              (if (!= (text (state-get (str-concat "aemail." k))) "")
+                (set-attr body k (text (state-get (str-concat "aemail." k))))))
+            (let ((r (send-authed "PUT" "/email/settings" body)))
+              (if (ok? r)
+                (begin (aemail-show (reply-json r)) (say "Saved the mail servers' settings.") true)
+                (begin
+                  (state-set "aemail.err" (clip (detail-of r) (WIDE)))
+                  (admin-failed r "change the mail servers' settings")
+                  nil))))))))
+
+  ;; Federation (GET/PUT /admin/federation/settings; txwtf's router answers a refusal with 403).
+  (defun afed-show (b)
+    (state-set-tree "afed"
+      (dict "head" (clip (str-concat "Federation is " (if (opt b "enabled" nil) "on" "off")
+                                     (if (= (text (opt b "local_domain" "")) "") ", and no domain is set."
+                                       (str-concat ", as " (text (opt b "local_domain" "")) "."))
+                                     " Peering: " (text (opt b "peering_policy" "")) ".")
+                         (WIDE))
+            "note" (clip (str-concat "Its key: " (let ((f (text (opt b "key_fingerprint" ""))))
+                                                   (if (= f "") "none yet" f)))
+                         (WIDE))
+            "enabled" (if (opt b "enabled" nil) true (NO))
+            "local_domain" (text (opt b "local_domain" ""))
+            "peering_policy" (let ((p (text (opt b "peering_policy" "")))) (if (= p "") "allowlist" p))
+            "err" "")))
+  (defun load-afed ()
+    (let ((r (get-authed "/admin/federation/settings")))
+      (if (ok? r) (begin (afed-show (reply-json r)) true)
+        (begin (admin-load-failed r "federation's settings") nil))))
+  ;; A domain as other servers reach it: letters, digits, hyphens and dots, two parts at least.
+  (defun domain-ok? (d)
+    (let ((parts (string.split d ".")))
+      (and (> (length parts) 1)
+           (= (length (collections.filter parts
+                        (lambda (p) (or (= p "") (string.starts-with p "-") (string.ends-with p "-")
+                                        (!= (string.lower p) p)
+                                        (> (length (collections.filter (string.split p "")
+                                                     (lambda (ch) (not (string.contains "abcdefghijklmnopqrstuvwxyz0123456789-" ch)))))
+                                           0)))))
+              0))))
+  (defun afed-save ()
+    (let ((d (string.lower (string.trim (text (state-get "afed.local_domain"))))))
+      (let ((bad (if (and (!= d "") (not (domain-ok? d)))
+                   "The domain is a host's name alone, as tx.example: no https://, no path."
+                   (if (and (scope-on? "afed.enabled") (= d ""))
+                     "To federate, set the domain other servers know this one by."
+                     ""))))
+        (if (!= bad "") (begin (state-set "afed.err" bad) (fail bad) nil)
+          (let ((r (send-authed "PUT" "/admin/federation/settings"
+                     (dict "enabled" (if (scope-on? "afed.enabled") true (NO))
+                           "local_domain" d
+                           "peering_policy" (text (state-get "afed.peering_policy"))))))
+            (if (ok? r)
+              (begin (afed-show (reply-json r)) (say "Saved federation's settings.") true)
+              (begin
+                (state-set "afed.err" (clip (detail-of r) (WIDE)))
+                (admin-failed r "change federation's settings")
+                nil)))))))
   (defun event-name (c)
     (let ((n (int c)))
       (if (and (> n 0) (< n (length (EVENTS)))) (nth (EVENTS) n) (str-concat "Event " (text n)))))
+  ;; Events' pick as its code: 0 for All.
+  (defun event-code ()
+    (let ((i (index-of (EVENTS) (sget "admin.log_event"))))
+      (if (< i 1) 0 i)))
+  ;; The account User names, by its username exactly (GET /user/list finds those with it in
+  ;; them): its id, "" for none typed, or nil when there is none (said).
+  (defun log-user-id ()
+    (let ((who (string.trim (text (state-get "admin.log_user")))))
+      (begin
+        (if (string.starts-with who "@") (set who (string.substring who 1 (- (string.length who) 1))))
+        (if (= who "") ""
+          (let ((r (get-query "/user/list" (dict "username" who "limit" "200" "offset" "0"))))
+            (if (ok? r)
+              (let ((hits (collections.filter (opt (reply-json r) "users" (list))
+                            (lambda (u) (= (string.lower (text (opt u "username" ""))) (string.lower who))))))
+                (if (= (length hits) 0) (begin (fail (str-concat "No account is called " who ".")) nil)
+                  (text (opt (nth hits 0) "id" ""))))
+              (begin (admin-load-failed r "the accounts") nil)))))))
   (defun log-row (e)
     (dict "at" (posted-at (opt e "event_time" ""))
           "who" (let ((u (text (opt e "username" "")))) (if (= u "") "-" (clip u 12)))
           "what" (clip (event-name (opt e "event_code" 0)) 18)
           "desc" (clip (one-line (opt e "event_desc" "")) 17)))
-  (defun load-admin-log ()
-    (let ((off (int (state-get "admin.loff"))) (ev (int (state-get "admin.log_event"))))
-      (let ((r (get-query "/logs/"
-                 (collections.dict-merge
-                  (dict "limit" (text (LISTPAGE)) "offset" (text off) "order_desc" "true")
-                  (if (= ev 0) (dict) (dict "event_code" (text ev)))))))
-        (if (ok? r)
-          (let ((entries (opt (reply-json r) "entries" (list)))
-                (total (int (opt (reply-json r) "total_count" 0))))
-            (begin
-              (state-set-tree "admin.log" (collections.map entries log-row))
-              (state-set "admin.log_head"
-                (if (= total 0) "Nothing logged."
-                  (str-concat (plural total "event" "events")
-                              (if (= ev 0) "" (str-concat ": " (event-name ev)))
-                              ", the newest first")))
-              (pager off (LISTPAGE) total)
-              true))
-          (begin (admin-load-failed r "the system log") nil)))))
+  (defun load-admin-log (first)
+    (begin
+      (if (= (sget "admin.log_opts") "")
+        (state-set "admin.log_opts" (string.join (collections.flatten (list (list "All") (cdr (EVENTS)))) "|")))
+      (state-set "admin.log_wait" "")
+      (if (and first (= (event-code) 0) (= (string.trim (text (state-get "admin.log_user"))) "")
+               (!= (sget "admin.log_all") "1"))
+        ;; the whole log only when asked for (Show all): see admin_log
+        (begin
+          (state-set "admin.log_wait" "1")
+          (state-set-tree "admin.log" (list))
+          (state-set "admin.log_head" "Nothing asked yet: pick a kind of event or an account, or Show all.")
+          (no-more)
+          true)
+      (let ((off (next-off "admin.log" first)) (ev (event-code)) (uid (log-user-id))
+            (old (= (sget "admin.log_order") "Oldest first")))
+        (if (= (type-of uid) "nil") nil
+          (let ((r (get-query "/logs/"
+                     (collections.dict-merge
+                      (dict "limit" (text (ADMINPAGE)) "offset" (text off)
+                            "order_desc" (if old "false" "true"))
+                      (collections.dict-merge
+                        (if (= ev 0) (dict) (dict "event_code" (text ev)))
+                        (if (= uid "") (dict) (dict "user_id" uid)))))))
+            (if (ok? r)
+              (let ((entries (opt (reply-json r) "entries" (list)))
+                    (total (int (opt (reply-json r) "total_count" 0)))
+                    (who (string.trim (text (state-get "admin.log_user")))))
+                (begin
+                  (more-line (rows-put "admin.log" (collections.map entries log-row) first) total)
+                  (state-set "admin.log_head"
+                    (clip (str-concat
+                            (if (= total 0) "Nothing logged" (plural total "event" "events"))
+                            (if (= ev 0) "" (str-concat ": " (event-name ev)))
+                            (if (= uid "") "" (str-concat (if (= total 0) " by " ", by ") who))
+                            (if (= total 0) "." (if old ", the oldest first" ", the newest first")))
+                          (WIDE)))
+                  true))
+              (begin (admin-load-failed r "the system log") nil)))))))))
 
   ;; The part of the Admin view a key names (users, groups, invites, site, log, traffic).
   (defun admin-key (tab) (string.lower tab))
@@ -884,11 +1542,25 @@ functions: |
                                           (if (= key "log") "system log"
                                             (if (= key "traffic") "traffic" "accounts")))))
                        "..."))
-      (if (= key "groups") (load-admin-groups)
-        (if (= key "invites") (load-admin-invites)
+      (if (= key "groups") (load-admin-groups true)
+        (if (= key "invites") (load-admin-invites true)
           (if (= key "site") (load-admin-site)
-            (if (= key "log") (load-admin-log)
-              (if (= key "traffic") (load-admin-traffic) (load-admin-users))))))))
+            (if (= key "log") (begin (state-set "admin.log_all" "") (load-admin-log true))
+              (if (= key "traffic") (load-admin-traffic) (load-admin-users true))))))))
+  ;; Load more: the next page of the part shown (or of a group's permissions).
+  (defun admin-more ()
+    (let ((tab (if (= (state-get "ui.screen") "agperm") "agperm" (state-get "admin.tab"))))
+      (if (= tab "agperm") (load-agperm (state-get "agperm.id") nil)
+        (if (= tab "Groups") (load-admin-groups nil)
+          (if (= tab "Invites") (load-admin-invites nil)
+            (if (= tab "Log") (load-admin-log nil)
+              (if (= tab "Users") (load-admin-users nil) true)))))))
+  ;; Its filters again, from the first page.
+  (defun admin-find ()
+    (let ((tab (state-get "admin.tab")))
+      (if (= tab "Groups") (load-admin-groups true)
+        (if (= tab "Invites") (load-admin-invites true)
+          (if (= tab "Log") (load-admin-log true) (load-admin-users true))))))
   ;; Traffic: txwtf's traffic admin API (docs/STATISTICS.md, "Traffic admin API"). Its times are
   ;; ISO 8601 in UTC: epoch-days is a date's days since 1970 and secs-iso a time's text (the
   ;; civil-calendar formulas of H. Hinnant's chrono, for a proleptic Gregorian calendar); curves
@@ -1240,7 +1912,7 @@ functions: |
   ;; by it (traffic-tick), and only a refusal stops it.
   (defun load-admin-traffic ()
     (begin
-      (no-pager)
+      (no-more)
       (state-set "traffic.next" (+ (time-now) 10))
       (state-set "traffic.charts_next" "")
       (state-set "traffic.top_ok" "")
@@ -1378,16 +2050,17 @@ functions: |
             "")))))
 
   ;; One group's permissions: GET /group/perms (their codes), named by GET /perms/codes (every
-  ;; permission's name and code), sorted by name, those with agperm.q in their name, a page of
-  ;; ten from agperm.off.
-  (defun load-agperm (gid)
+  ;; permission's name and code), sorted by name, those with agperm.q in their name: a page, or
+  ;; (first nil) a page more than it shows.
+  (defun load-agperm (gid first)
     (let ((g (get-query "/group/" (dict "group_id" (text gid))))
           (r (get-query "/group/perms" (dict "group_id" (text gid))))
           (c (get-authed "/perms/codes")))
       (if (and (ok? g) (ok? r) (ok? c))
         (let ((codes (reply-json c)) (have (reply-json r))
               (q (string.lower (string.trim (text (state-get "agperm.q")))))
-              (off (int (state-get "agperm.off")))
+              (shown (+ (if (and (not first) (= (sget "agperm.id") (text gid))) (int (state-get "agperm.rows")) 0)
+                        (ADMINPAGE)))
               (name (text (opt (reply-json g) "name" ""))))
           (begin
             (set names (dict)) ;; a code (as text) -> its name
@@ -1400,7 +2073,6 @@ functions: |
                   (set found (append found n)))))
             (set found (collections.sort found))
             (set total (length found))
-            (if (>= off total) (set off 0))
             (state-set-tree "agperm"
               (dict "id" (text gid)
                     "name" name
@@ -1414,12 +2086,11 @@ functions: |
                                  (WIDE))
                     "q" (state-get "agperm.q")
                     "grant" (state-get "agperm.grant")
-                    "off" off
-                    "rows" (collections.map (slice found off (if (> (+ off (LISTPAGE)) total) total (+ off (LISTPAGE))))
+                    "rows" (collections.map (slice found 0 (if (> shown total) total shown))
                              (lambda (n) (dict "name" n "code" (text (opt codes n 0)))))
                     "pick" ""
                     "pick_name" ""))
-            (pager off (LISTPAGE) total)
+            (more-line (int (state-get "agperm.rows")) total)
             true))
         (begin
           (admin-load-failed (if (ok? g) (if (ok? r) c r) g) "that group's permissions")
