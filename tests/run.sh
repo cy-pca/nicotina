@@ -311,7 +311,7 @@ fi
 # ari test (libcvc 3.7.13): how a site is named, its key in the state tree (tx_wtf), its credential,
 # its account's handle in the E2EE key store (a long host's never loses the user id), and main.ari's
 # slot_of (docs/COMPONENTS.md 3.6, 4.1). An ari without `test` skips.
-if "$ARI" test --help >/dev/null 2>&1 || "$ARI" 2>&1 | grep -q "ari test"; then
+if "$ARI" test --help >/dev/null 2>&1 || grep -q "ari test" <<<"$("$ARI" 2>&1)"; then
   "$ARI" test --net-allow "$base" "$root/tests/naming_test.ari" >"$out/naming-test.txt" 2>&1
   echo "exit $?" >>"$out/naming-test.txt"
   check "ari test: site keys, credentials, E2EE handles and slot_of" "$out/naming-test.txt" \
@@ -323,7 +323,7 @@ fi
 # ari test: components/session.ari mounted as a host mounts it (docs/COMPONENTS.md 3.2-3.8): out
 # with no session kept, a guest, a session the host makes and hands over (adopt), no token in the
 # state, a sign-out. Against a stub of its own, since its sign-out ends ada's session there.
-if "$ARI" test --help >/dev/null 2>&1 || "$ARI" 2>&1 | grep -q "ari test"; then
+if "$ARI" test --help >/dev/null 2>&1 || grep -q "ari test" <<<"$("$ARI" 2>&1)"; then
   python3 -I -B "$here/stub_txwtf.py" --port 0 --port-file "$work/port3" --log "$out/stub3.log" \
     2>"$out/stub3.stderr" &
   stub3_pid=$!
@@ -341,7 +341,7 @@ fi
 # 3.11), from a host that mounts only the session and the sign-in and reacts to sessions.one.event
 # alone: none with nothing kept, then signed_in, restored, signed_out, switched and expired, in
 # order. Against a stub of its own: it signs out there.
-if "$ARI" test --help >/dev/null 2>&1 || "$ARI" 2>&1 | grep -q "ari test"; then
+if "$ARI" test --help >/dev/null 2>&1 || grep -q "ari test" <<<"$("$ARI" 2>&1)"; then
   python3 -I -B "$here/stub_txwtf.py" --port 0 --port-file "$work/port10" --log "$out/stub10.log" \
     2>"$out/stub10.stderr" &
   stub10_pid=$!
@@ -358,7 +358,7 @@ fi
 # beside nicotina in a shell does (tests/peer_events_test.ari; docs/COMPONENTS.md 3.12): its own
 # session watches the credential, and sees ada sign in, sign out, mary sign in (switched) and her
 # token refused (signed_out), with nothing more.
-if "$ARI" test --help >/dev/null 2>&1 || "$ARI" 2>&1 | grep -q "ari test"; then
+if "$ARI" test --help >/dev/null 2>&1 || grep -q "ari test" <<<"$("$ARI" 2>&1)"; then
   python3 -I -B "$here/stub_txwtf.py" --port 0 --port-file "$work/port15" --log "$out/stub15.log" \
     2>"$out/stub15.stderr" &
   stub15_pid=$!
@@ -718,37 +718,37 @@ snap() { # snap NAME BACKEND STORE [doc args...]
 # Whether this ari shows pictures from a URL (image.url, transfix/libcvc#931): where it does,
 # the avatar and the banner are pictures, not the placeholders.
 pictures=
-"$ARI" check --net "$main" 2>&1 | grep -q "optional requirement image.url" || pictures=1
+lacks image.url || pictures=1
 # Whether this ari plays video and audio (media.player: ari-media and arigl with
 # transfix/libcvc#935): then a card's recording has a player, three Tab stops (Play, the seek
 # slider, Mute), and four where the player has a Loop box too (libcvc 3.7.13, #1079; the players'
 # snapshot below tells). Its video plays with no controls, so no stops: the viewer has them.
 media=
-"$ARI" check --net "$main" 2>&1 | grep -q "optional requirement media.player" || media=1
+lacks media.player || media=1
 player_stops=0
 [ -n "$media" ] && player_stops=3
 # Whether this ari draws a post's :emoji: (text.emoji, transfix/libcvc#1052): a standard one's
 # shortcode becomes its character; a custom one stays its :name: in a terminal, which can't put
 # a picture in a line of text.
 emoji=
-"$ARI" check --net "$main" 2>&1 | grep -q "optional requirement text.emoji" || emoji=1
+lacks text.emoji || emoji=1
 # Whether this ari draws a post's text as rich text (text.runs, transfix/libcvc#1180): its
 # mentions, hashtags and URLs are links then, and in a terminal each link is a Tab stop, before
 # its card's buttons. The first card has two (#engines, #brass), and the feed's first page five
 # (with post 306's @ada and URL, and post 303's #engines).
 runs=
-"$ARI" check --net "$main" 2>&1 | grep -q "optional requirement text.runs" || runs=1
+lacks text.runs || runs=1
 card1_links=0
 page1_links=0
 [ -n "$runs" ] && card1_links=2 page1_links=5
 # Whether this ari picks and uploads files (file-pick and http-upload, transfix/libcvc#1190): a new
 # post then has Attach. ari has no picker of its own, so the Runtime draws an Open file window.
 attach=
-"$ARI" check --net "$main" 2>&1 | grep -q "optional requirement file-pick" || attach=1
+lacks file-pick || attach=1
 # Whether this ari saves a URL as a file (save-url, libcvc 4.0.9's #1533): a mail attachment with
 # a URL then has Save between View and Save to files.
 saveurl=
-"$ARI" check --net "$main" 2>&1 | grep -q "optional requirement save-url" || saveurl=1
+lacks save-url || saveurl=1
 mail_btns="[ View ][ Save to files ]"
 [ -n "$saveurl" ] && mail_btns="[ View ][ Save ][ Save to files ]"
 # check_line NAME FILE A B: a line of FILE has both A and B (a row and its buttons).
@@ -866,7 +866,7 @@ for backend in ftxui tvision; do
     " @grace@$hostport2  Grace Hopper" "Signed in to $hostport2."
   # One tray for every site (main.ari's), where the host has one (notify): one mail icon,
   # counting every site's unread conversations, and one bell, however many sites are signed in.
-  if ! "$ARI" check --net "$main" 2>&1 | grep -q "optional requirement notify"; then
+  if ! lacks notify; then
     if python3 -I -B -c '
 import sys
 bar = next(l for l in open(sys.argv[1], encoding="utf-8") if not l.startswith("ari: "))
@@ -1228,7 +1228,7 @@ check_not "ari snapshot: ... nothing to View yet" "$out/snap-view-mail-04.txt" "
 # client runs go to the feed, which the tray's bell shows (🔔 and the unread count), and the mail
 # icon counts the conversations with a message not read here (✉ and the count).
 tray=
-"$ARI" check --net "$main" 2>&1 | grep -q "optional requirement notify" || tray=1
+lacks notify || tray=1
 if [ -n "$tray" ]; then
   check "ari snapshot: the tray: the mail icon, and the bell with ada's two unread notifications" \
     "$out/snap-ftxui-feed.txt" "✉" "🔔2"
@@ -1712,7 +1712,7 @@ fi
 
 # The spinner, while a request is out: slowpoke's profile takes the stub 12 s, longer than
 # `ari snapshot` waits for requests (10 s), so the frame shows the start-up line still turning.
-if "$ARI" check --net "$main" 2>&1 | grep -q "optional requirement spinner"; then
+if lacks spinner; then
   skip "ari snapshot: the spinner (this ari has no spinner widget; transfix/libcvc#915)"
   have_spinner=
 else
