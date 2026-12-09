@@ -2203,8 +2203,17 @@ else
     keys Enter
     step "$t: Load more: the last four" "@student01  Student 1"
     check_not "$t: ... and no more" "$out/tmux-$(slug "$t: Load more: the last four").txt" " shown"
+    # Load more again, with nothing left: no request, and the rows stay in view (its "That's
+    # all of them." is on the status line, scrolled away above them).
+    lists_before=$(grep -c '"path": "/user/list' "$out/stub.log")
     keys Enter
-    step "$t: Load more: nothing more" "That's all of them." "@student01  Student 1"
+    step "$t: Load more: nothing more, the rows still in view" "@student01  Student 1" \
+      "[ Load more ]"
+    if [ "$(grep -c '"path": "/user/list' "$out/stub.log")" = "$lists_before" ]; then
+      pass "$t: ... and nothing asked"
+    else
+      fail "$t: Load more asked again with nothing left" "$out/stub.log"
+    fi
     # A group: add her, make her its admin and not, remove her.
     start "$backend" "$xdg" "$base" -- --start agroup:2
     step "$t: --start agroup:2: analysts" "analysts  ·  1 member" "[ Add ][ Delete group ]"
