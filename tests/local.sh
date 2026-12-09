@@ -125,12 +125,12 @@ tokens_from() { awk '!/^#/ && NF == 3 { print $3 }' "$1" >>"$work/secrets"; }
 # Whether this ari shows pictures from a URL (image.url, libcvc 3.7.9 and later), as run.sh asks:
 # then a card's avatar is a picture, not the author's initials.
 pictures=
-"$ARI" check --net "$main" 2>&1 | grep -q "optional requirement image.url" || pictures=1
+lacks image.url || pictures=1
 ada_card="(AL) Ada Lovelace"
 # Whether this ari draws a post's text as rich text (text.runs, transfix/libcvc#1180), as run.sh
 # asks: then a post's #hashtag is a link in its text, one more focus stop before its Tags.
 runs=
-"$ARI" check --net "$main" 2>&1 | grep -q "optional requirement text.runs" || runs=1
+lacks text.runs || runs=1
 post_links=0
 [ -n "$runs" ] && post_links=1
 # The bar along the main window's top: its seven buttons are the first seven focus stops, and
@@ -139,7 +139,7 @@ bar="[ Back ][ Home ][ Tags ][ Search ][ Alerts ][ Profile ][ Post ][ DMs ]"
 # Whether this ari picks and uploads files (file-pick, http-upload): then a post gets a picture,
 # a small PNG drawn by the stub's writer.
 attach=
-"$ARI" check --net "$main" 2>&1 | grep -q "optional requirement file-pick" || attach=1
+lacks file-pick || attach=1
 attach_file=$work/attach/kitten.png
 mkdir -p "$work/attach"
 python3 -I -B -c "
