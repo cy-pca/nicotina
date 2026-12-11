@@ -46,6 +46,14 @@ and with the errors tx.wtf answers that the schema doesn't list:
                              Upload-Offset when N is not where the upload is
   GET  /social/files/resumable/{id}   Bearer -> {upload_id, offset, total_size}
   POST /social/files/resumable/{id}/complete  Bearer -> FileUploadResponse (409 if short)
+  GET  /social/files/search?mime_type_prefix=&search=&limit=&offset=
+                             Bearer -> {files, total_count, limit, offset}: the user's own files,
+                             newest first, as txwtf's search_files lists them (each with its
+                             /uploads url and its content_url by id). ada has LIBRARY's 20
+                             pictures (one of them encrypted) and 3 videos; no one else has any
+  GET  /social/files/{id}/content
+                             a LIBRARY file's bytes, to its owner's token only (they're private,
+                             so with no token or another's, 404 as txwtf answers)
   GET  /social/emojis/12/image
                              no auth: the custom emoji :gear:'s picture
   GET  /site/title, /site/description, ... (public); the admin routes (users, groups, invite
@@ -469,6 +477,57 @@ FILES = {
     "/uploads/media/lecture.ogg": ("audio/ogg", "lecture.ogg"),
     "/uploads/media/cobol-notes.pdf": ("application/pdf", b"%PDF-1.4\n% nicotina test\n%%EOF\n"),
 }
+
+
+# ada's own files (GET /social/files/search, /social/files/{id}/content): the pictures and videos
+# nicotina's main-window picker lists, newest first. Ids count down from 812 as they get older; one
+# picture is end-to-end encrypted (its bytes would be ciphertext), which the picker leaves out.
+LIBRARY_PICTURES = [
+    "harbour-dusk", "kitchen-window", "moth-wing", "loom-cards", "garden-steps", "bridge-fog",
+    "diary-scan", "tide-pool", "lamp-post", "rooftops", "orchard", "snow-field", "workbench",
+    "harbour-noon", "river-bend", "market-day", "clock-face", "attic-light", "fern", "pier",
+]
+LIBRARY_VIDEOS = ["waves", "engine-run", "night-drive"]
+LIBRARY = []
+for _n, (_name, _mime) in enumerate(
+        [(v + ".mp4", "video/mp4") for v in LIBRARY_VIDEOS[:2]]
+        + [(p + ".png", "image/png") for p in LIBRARY_PICTURES[:10]]
+        + [(LIBRARY_VIDEOS[2] + ".mp4", "video/mp4")]
+        + [(p + ".png", "image/png") for p in LIBRARY_PICTURES[10:]]):
+    _fid = 812 - _n
+    LIBRARY.append({
+        "id": _fid, "owner": "ada", "original_name": _name, "mime_type": _mime,
+        "url": "/uploads/library/%s" % _name, "content_url": "/social/files/%d/content" % _fid,
+        "created_at": "2026-11-%02dT09:00:00" % (30 - _n), "is_encrypted": _name == "diary-scan.png"})
+    FILES["/uploads/library/%s" % _name] = (_mime, "engine.mp4" if _mime == "video/mp4" else None)
+
+
+def library_item(f):
+    """A LIBRARY file as txwtf's search lists it (_blob_item_dict, and is_own_file)."""
+    return {"id": f["id"], "original_name": f["original_name"], "mime_type": f["mime_type"],
+            "file_size": 4096, "url": f["url"], "content_url": f["content_url"],
+            "created_at": f["created_at"], "updated_at": f["created_at"], "description": None,
+            "alt_text": None, "is_global": False, "is_private": True, "shared_with_group_id": None,
+            "owner_id": USERS[f["owner"]]["id"], "purpose": None, "tags": [], "metadata": {},
+            "is_encrypted": f["is_encrypted"],
+            "encryption_algorithm": "x25519-xchacha20poly1305" if f["is_encrypted"] else None,
+            "encryption_nonce": None, "is_own_file": True}
+
+
+def search_files(user, query):
+    """GET /social/files/search: the user's own files, newest first, filtered and paged."""
+    prefix = query.get("mime_type_prefix", [""])[0]
+    name = query.get("search", [""])[0].lower()
+    try:
+        limit = max(1, min(int(query.get("limit", ["50"])[0]), 200))
+        offset = max(0, int(query.get("offset", ["0"])[0]))
+    except ValueError:
+        limit, offset = 50, 0
+    found = [f for f in LIBRARY if f["owner"] == user and f["mime_type"].startswith(prefix)
+             and name in f["original_name"].lower()]
+    found.sort(key=lambda f: (f["created_at"], f["id"]), reverse=True)
+    return {"files": [library_item(f) for f in found[offset:offset + limit]],
+            "total_count": len(found), "limit": limit, "offset": offset}
 
 
 def attachment(aid, path, size, alt=None):
@@ -1040,6 +1099,9 @@ def picture(path):
         return png(240, 120, lambda x, y: (90 + x // 3, 50 + y, 150 - x // 4))
     if "/bg-" in path:  # a page background: soft diagonal bands
         return png(320, 180, lambda x, y: (30, 40 + ((x + y) // 20 % 2) * 20, 60))
+    if "/library/" in path:  # a file of ada's own: 4:3, a band of a colour of its own
+        tint = [(60, 120, 190), (190, 110, 60), (80, 160, 110), (150, 90, 170)][sum(path.encode()) % 4]
+        return png(160, 120, lambda x, y: tint if 30 <= y < 90 else (235, 232, 222))
     if "/media/" in path:  # a post's picture: 4:3, stripes in a colour of its own
         tint = [(200, 90, 60), (60, 140, 200), (90, 170, 90), (180, 160, 60)][sum(path.encode()) % 4]
         return png(160, 120, lambda x, y: tint if (x // 16 + y // 16) % 2 else (230, 225, 210))
@@ -1460,6 +1522,22 @@ def make_handler(state):
                 if value is None:
                     return self.reply(404, {"detail": "Not Found"}), None
                 return self.reply(200, value), None
+            if (method == "GET" and path.startswith("/social/files/")
+                    and path.endswith("/content")):
+                # a file's bytes by id, as txwtf's get_file_content: auth optional, and a private
+                # file (every one of LIBRARY's) to its owner only, else 404
+                user = self.bearer_user()[0]
+                fid = path[len("/social/files/"):-len("/content")]
+                f = next((f for f in LIBRARY if str(f["id"]) == fid), None)
+                if not f or f["owner"] != user:
+                    return self.reply(404, {"detail": "File not found"}), user
+                mime, source = FILES[f["url"]]
+                if isinstance(source, str):
+                    with open(os.path.join(FIXTURES, source), "rb") as fh:
+                        data = fh.read()
+                else:
+                    data = picture(f["url"])
+                return self.reply_bytes(200, data, mime), user
             if method == "GET" and MEDIA_FEED and path.startswith("/uploads/feed/"):
                 return self.media_file(path[len("/uploads/feed/"):]), None
             if method == "GET" and (path.startswith("/uploads/") or path.startswith("/static/")):
@@ -1608,6 +1686,8 @@ def make_handler(state):
                                         "default": DEFAULT_READ_LEVEL}), user
             if method == "POST" and path == "/social/posts":
                 return self.create_post(user), user
+            if method == "GET" and path == "/social/files/search":
+                return self.reply(200, search_files(user, query)), user
             if path == "/social/files" or path.startswith("/social/files/resumable"):
                 return self.files(method, path, user), user
             parts = path.split("/")  # ['', 'social', 'posts', ID, ...]
