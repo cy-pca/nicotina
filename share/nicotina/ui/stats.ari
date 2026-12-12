@@ -142,7 +142,7 @@ units:
                           - text: ""
                             bind: stats.week.regions.{i}.bar
                             color: [0.45, 0.65, 0.95]
-      # Requests a day, the last 30 UTC days, x counted back from the last (0).
+      # Requests a day, the last 30 UTC days, on a UTC time axis (x each day's midnight).
       - type: group
         visible_when: (= (state-get "stats.has_daily") "1")
         children:
@@ -155,6 +155,8 @@ units:
           - chart: Requests a day (thousands)
             bind: stats.daily
             height: 140
+            x_time: utc
+            x_label: day (UTC)
 
   # The view, signed out: in the sign-in form's place, Back to the form (stats-out-close).
   stats_out_window:
@@ -300,8 +302,15 @@ functions: |
         (stats-window-rows c "day" "the last day")
         (stats-window-rows c "week" "the last week"))))
   ;; Requests a day as a chart's one curve, in thousands (a terminal's sparkline prints its
-  ;; newest value and range, which would read 6.36e+04 whole), x the days back from the last (0);
-  ;; and a line of the figures themselves: today so far, and the busiest day.
+  ;; newest value and range, which would read 6.36e+04 whole), x each day's midnight in Unix
+  ;; seconds (its date, YYYY-MM-DD; a time axis in UTC); and a line of the figures themselves:
+  ;; today so far, and the busiest day.
+  (defun stats-day-secs (d)
+    (let ((date (text (opt d "date" ""))))
+      (if (< (string.length date) 10) ""
+        (text (int (* 86400 (epoch-days (int (string.substring date 0 4))
+                                        (int (string.substring date 5 2))
+                                        (int (string.substring date 8 2)))))))))
   (defun stats-daily (b)
     (let ((days (opt b "daily" (list))))
       (let ((n (length days)))
@@ -309,9 +318,7 @@ functions: |
           (state-set-tree "stats.daily"
             (dict "s" (if (= n 0) (list)
                         (list (dict "label" "thousands" "style" "c0"
-                                    "x" (string.join (collections.map (collections.range n)
-                                                       (lambda (i) (text (- (+ i 1) n))))
-                                                     ",")
+                                    "x" (string.join (collections.map days (lambda (d) (stats-day-secs d))) ",")
                                     "y" (string.join (collections.map days
                                                        (lambda (d) (text (/ (math.round (/ (float (opt d "requests" 0)) 100))
                                                                             10.0))))
@@ -324,7 +331,7 @@ functions: |
           (state-set "stats.daily_head"
             (if (= n 0) "No days to show."
               (clip (str-concat "Requests a day, the " (text n) " days to "
-                                (text (opt (nth days (- n 1)) "date" "")) " (x: days from then).")
+                                (text (opt (nth days (- n 1)) "date" "")) ".")
                     (WIDE))))
           (state-set "stats.daily_line"
             (if (= n 0) ""

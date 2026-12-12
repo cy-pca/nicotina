@@ -412,8 +412,9 @@ units:
   # socket (txwtf's traffic.live channel, held while this part shows), and asked for only when
   # no push came for 15 s (traffic-live). Then charts over the range picked: requests a second
   # and the live connections always, one more picked by Chart; and the values of one label with
-  # the most events over the same range. A chart is libcvc's chart: (4.0.0); a terminal draws
-  # each curve as a 32-column sparkline with its newest value and range. Last, for an
+  # the most events over the same range. A chart is libcvc's chart: (4.0.0), its x each bucket's
+  # start in Unix seconds on a UTC time axis (x_time, 4.0.16); a terminal draws each curve as a
+  # 32-column sparkline with its newest value and range, under the range's times. Last, for an
   # administrator, the country policy and what the public figures show (tpolicy, tpublic).
   admin_traffic:
     type: group
@@ -443,9 +444,13 @@ units:
       - chart: Requests a second
         bind: traffic.req
         height: 140
+        x_time: utc
+        x_label: time (UTC)
       - chart: Live
         bind: traffic.conn
         height: 110
+        x_time: utc
+        x_label: time (UTC)
       # One more chart, its series asked for when it is picked: each chart's curves are a few
       # series' (traffic-more).
       - combo: Chart
@@ -455,22 +460,32 @@ units:
       - chart: Latency (ms)
         bind: traffic.more
         height: 110
+        x_time: utc
+        x_label: time (UTC)
         visible_when: (= (state-get "traffic.chart") "Latency")
       - chart: Bytes a second (KB)
         bind: traffic.more
         height: 110
+        x_time: utc
+        x_label: time (UTC)
         visible_when: (= (state-get "traffic.chart") "Bytes")
       - chart: Sign-ins and refusals a minute
         bind: traffic.more
         height: 110
+        x_time: utc
+        x_label: time (UTC)
         visible_when: (= (state-get "traffic.chart") "Sign-ins")
       - chart: WebSockets a minute
         bind: traffic.more
         height: 110
+        x_time: utc
+        x_label: time (UTC)
         visible_when: (= (state-get "traffic.chart") "WebSockets")
       - chart: Federation
         bind: traffic.more
         height: 110
+        x_time: utc
+        x_label: time (UTC)
         visible_when: (= (state-get "traffic.chart") "Federation")
       - separator
       - combo: Most
@@ -1688,14 +1703,12 @@ functions: |
     (and (= (state-get "ui.screen") "admin") (= (state-get "admin.tab") "Traffic")
          (!= (sget "traffic.next") "")))
 
-  ;; The range picked: its seconds; the step asked for (a point a minute up to a day, else an
-  ;; hour); and the unit the charts' x counts in, back from the range's end (0).
+  ;; The range picked: its seconds, and the step asked for (a point a minute up to a day, else an
+  ;; hour).
   (defun traffic-span ()
     (let ((r (state-get "traffic.range")))
       (if (= r "24 h") 86400 (if (= r "7 d") 604800 (if (= r "30 d") 2592000 3600)))))
   (defun traffic-step () (if (<= (traffic-span) 86400) 60 3600))
-  (defun traffic-unit ()
-    (let ((sp (traffic-span))) (if (= sp 3600) 60 (if (= sp 86400) 3600 86400))))
   (defun traffic-range-words ()
     (let ((sp (traffic-span)))
       (if (= sp 3600) "the last hour"
@@ -1789,15 +1802,14 @@ functions: |
           (admin-load-failed tb-bad what)
           nil))))
   ;; The range's buckets: from, to (the last whole step), how many, the step, and each bucket's
-  ;; end in the range's unit back from its end (0), the charts' x.
+  ;; start in Unix seconds, the charts' x (a UTC time axis).
   (defun traffic-window ()
     (let ((step (traffic-step)))
       (let ((to (* (idiv (time-now) step) step)))
-        (let ((n (idiv (traffic-span) step)) (unit (float (traffic-unit))))
-          (list (- to (traffic-span)) to n step
+        (let ((n (idiv (traffic-span) step)) (frm (- to (traffic-span))))
+          (list frm to n step
                 (string.join (collections.map (collections.range n)
-                               (lambda (i) (text (/ (math.round (/ (* (- (+ i 1) n) (* step 1000)) unit))
-                                                    1000.0))))
+                               (lambda (i) (text (int (+ frm (* i step))))))
                              ","))))))
   ;; The charts over the range picked, to the last whole step: requests a second by status
   ;; class; the live WebSocket connections, each node's, and the signed-in sessions; and the
@@ -1821,12 +1833,7 @@ functions: |
                   (clip (str-concat
                           (if (= (length req) 0) "No requests in " "Requests, ")
                           (traffic-range-words) " to "
-                          (string.substring (posted-at (secs-iso to)) 5 11) " UTC"
-                          (if (= (length req) 0) "."
-                            (str-concat " (x: "
-                                        (if (= (traffic-unit) 60) "minutes"
-                                          (if (= (traffic-unit) 3600) "hours" "days"))
-                                        " from then).")))
+                          (string.substring (posted-at (secs-iso to)) 5 11) " UTC.")
                         (WIDE)))
                 (state-set "traffic.charts_next" (+ (time-now) 60))
                 (traffic-more-in w))))))))
