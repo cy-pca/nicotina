@@ -276,9 +276,11 @@ set it, with **Put back**.
   in to several sites, a **Site** combo picks one.
 - Alone, nicotina has no main window to change, and in a shell that doesn't grant
   `request.main_window` the page says the shell doesn't let it.
-- **The fetch.** The shell fetches the file with its own credentials. When nicotina's catalog
-  entry keeps a credential store of its own, as `bin/nicotina` does, the shell holds no session
-  for the site: its page says the picture needs your sign-in, and the colour shows.
+- **The fetch.** libcvc 4.0.16's shell fetches the file with its own credentials. When
+  nicotina's catalog entry keeps a credential store of its own, as `bin/nicotina` does, the
+  shell holds no session for the site: its page says the picture needs your sign-in, and the
+  colour shows. A libcvc that fetches with the store of the application that set the picture
+  (in progress after 4.0.16) shows it.
 
 ## Running M0 today
 
@@ -454,7 +456,9 @@ nicotina golden, nicotina's half; about 10 s, no tmux).
   nicotina, with the shell's badge (the stub's origin, pinned by the link, signed), its dataset
   loaded from the pack. Then the shell's Settings: nicotina's Main window page, its picker, a
   picture clicked, the shell's question answered Allow, and the shell's page naming the file and
-  nicotina as the one that set it.
+  nicotina as the one that set it. Then the file fetched with ada's session, from nicotina's
+  store, where the shell does that (after libcvc 4.0.16; 4.0.16 skips this check, saying why),
+  and never without it.
 - **The checks.** The opened application asks the stub who is signed in with nicotina's
   credential name and finds none (the shell keeps credentials per principal), while nicotina's
   own requests carry ada's token; the pack is fetched once; no output shows a token.
@@ -592,12 +596,15 @@ The client uses only an instance's public API:
   system's file dialog, a browser page with its own picker, and `ari` (FTXUI and tvision) with
   an Open file window in the terminal: type a name or a path, then Enter. Without them a post
   is text only, and the view says so.
-- The main window's picker (libcvc 4.0.16) sends the shell a file with your sign-in, and the
-  shell fetches it with its own credentials. libcvc's SH18b takes those to be the catalog
-  application's, but a catalog entry with a credential store of its own (as `bin/nicotina` runs
-  nicotina) keeps the session where the shell's main window doesn't look, so the shell shows its
-  colour and says the picture needs your sign-in. Its tiles use the files' public `/uploads`
-  URLs, since an `image:`'s `auth:` is a fixed name and a site's credential is named per site.
+- The main window's picker (libcvc 4.0.16) sends the shell a file with your sign-in, and
+  4.0.16's shell fetches it with its own credentials. libcvc's SH18b takes those to be the
+  catalog application's, but a catalog entry with a credential store of its own (as
+  `bin/nicotina` runs nicotina) keeps the session where that shell's main window doesn't look,
+  so the shell shows its colour and says the picture needs your sign-in. The fix, fetching with
+  the store of the application that set the picture, is in progress in libcvc after 4.0.16;
+  `tests/shell.sh` checks the fetch there and skips it on 4.0.16. The picker's tiles use the
+  files' public `/uploads` URLs, since an `image:`'s `auth:` is a fixed name and a site's
+  credential is named per site.
 
 ## Layout
 

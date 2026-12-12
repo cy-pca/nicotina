@@ -187,10 +187,8 @@ fi
 # its button opens nicotina's picker on ada's pictures and videos at the stub, and a picture in it
 # asks the shell to show it behind the windows. The shell asks (its main window's change is "Ask
 # me"), the click on Allow answers, and once the picker is closed the shell's page names the file
-# and that nicotina set it. The shell fetches that file with its own credentials, which hold no
-# session of ada's when nicotina keeps a store of its own, as here and as bin/nicotina runs it, so
-# the fetch is not checked here: tests/main_window_test.ari checks the look and tests/run.sh the
-# stub's content route.
+# and that nicotina set it. tests/main_window_test.ari checks the look itself, and tests/run.sh
+# the stub's content route.
 : >"$out/shell-stub.log"
 sets=(--set tree.settings.maximized=1)
 if run_shell shell-main-window about-orrery Settings "Shell settings..." \
@@ -204,6 +202,19 @@ check "... the picker lists ada's pictures from the stub, with ada's session" \
   "$out/shell-mw-served.txt" "valid ada GET /social/files/search"
 check "... and once allowed, the shell's main window is that file, set by nicotina" \
   "$out/shell-main-window.txt" "$base/social/files/810/content" "nicotina[ Put back ]"
+# The file itself: the shell fetches it with the credential the look names, from the store of the
+# application that set it, here nicotina's own (as bin/nicotina keeps it), with ada's session.
+# libcvc 4.0.16's shell looked in its own store instead, which holds none here: its page says the
+# picture needs that sign-in, and it fetches nothing. Such a shell skips this.
+if grep -q "valid ada GET /social/files/810/content" "$out/shell-mw-served.txt"; then
+  pass "... and the shell fetches it with ada's sign-in, from nicotina's credential store"
+elif grep -q "needs your sign-in to ${hostport%:*} (credential 'txwtf')" "$out/shell-main-window.txt"; then
+  skip "the shell fetches the main window's file with its own credentials, not nicotina's (libcvc 4.0.16)"
+else
+  fail "the shell neither fetched the main window's file nor said why" "$out/shell-mw-served.txt"
+fi
+check_not "... and never without ada's sign-in" "$out/shell-mw-served.txt" \
+  "None GET /social/files/810/content"
 
 no_secrets_in_output "$work/tokens"
 finish
