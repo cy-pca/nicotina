@@ -303,7 +303,7 @@ for backend in ftxui tvision; do
   step "$t: the form for linus" "Username: [linus"
   sign_in "$work/password"
   step "$t: linus must change his password first" "Change your password at 127.0.0.1" \
-    "Sign in to tx.wtf"
+    "Sign in to tx.wtf (127.0.0.1:$port)"
   if [ "$(sessions_in "$store")" = 0 ]; then pass "$t: and no session is kept"; else
     fail "$t: a session was kept for an account that must change its password"
   fi

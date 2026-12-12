@@ -835,7 +835,7 @@ view_row="│[image] engine-diagram.png · 47 KB · The engine, from the ... [ V
 for backend in ftxui tvision; do
   snap "snap-$backend-signin" "$backend" "" --user ada
   check "ari snapshot ($backend): the sign-in form" "$out/snap-$backend-signin.txt" \
-    "Sign in to TX.WTF" "Site: < $base >" "Username: [ada" "Password: []" "[ Sign in ]" \
+    "Sign in to TX.WTF ($hostport)" "Site: < $base >" "Username: [ada" "Password: []" "[ Sign in ]" \
     "[ ] Advanced options" "No account here? [ Create an account ]" \
     "How busy is it? [ Site traffic ]"
   check_not "ari snapshot ($backend): ... the session's length only under them" \
@@ -853,7 +853,7 @@ for backend in ftxui tvision; do
   # A card's rows from its left edge, without the padding to its right edge: how wide a card is
   # comes from ari (4.0.10's window gives its scroll bar a column of its own), not from nicotina.
   check "ari snapshot ($backend): a stored session opens the home feed, a card a post" \
-    "$out/snap-$backend-feed.txt" " TX.WTF " "$bar 2" \
+    "$out/snap-$backend-feed.txt" " TX.WTF ($hostport) " "$bar 2" \
     "Show: (*) Following  ( ) Everyone  ( ) Friends" "Signed in to 127.0.0.1" \
     " Charles Babbage  @charles@$hostport" " 2026-10-30 22:40" \
     "│The Difference Engine No. 2, working at last. #engines #brass " \
@@ -922,7 +922,7 @@ sys.exit(0 if bar.count("✉") == 1 and bar.count("\U0001F514") == 1 else 1)' \
   fi
   snap "snap-$backend-resume" "$backend" "$store" --start profile
   check "ari snapshot ($backend): --start profile: the profile, as the web app lays it out" \
-    "$out/snap-$backend-resume.txt" " TX.WTF " "$bar" " @ada@$hostport  Ada Lovelace" \
+    "$out/snap-$backend-resume.txt" " TX.WTF ($hostport) " "$bar" " @ada@$hostport  Ada Lovelace" \
     "Writes notes on the analytical engine. Prefers punched cards t..." \
     "admin · Verified · online" "GB · Joined 2025-03-01 · 42 posts · 1234 views" \
     "Groups: users, analysts" "[ Refresh ][ Sign out ][ Admin ]" \
@@ -970,7 +970,7 @@ sys.exit(0 if bar.count("✉") == 1 and bar.count("\U0001F514") == 1 else 1)' \
   seed_store "$store" stale
   snap "snap-$backend-expired" "$backend" "$store"
   check "ari snapshot ($backend): an expired session goes back to the sign-in form" \
-    "$out/snap-$backend-expired.txt" "Sign in to TX.WTF" "Your session has expired. Sign in again."
+    "$out/snap-$backend-expired.txt" "Sign in to TX.WTF ($hostport)" "Your session has expired. Sign in again."
   if [ "$(sessions_in "$store")" = 0 ]; then
     pass "ari snapshot ($backend): the host forgot the expired session"
   else
@@ -1773,9 +1773,35 @@ seed_store "$work/snap-down/credentials" ada http://127.0.0.1:9
 "$ARI" snapshot --width 80 --height 24 --net-allow http://127.0.0.1:9 \
   --credential-store "$work/snap-down/credentials" "$main" --instance http://127.0.0.1:9 \
   >"$out/snap-unreachable.txt" 2>&1
-# (No site answers to name the window, so its host does.)
+# (No site answers to name the window, so its host does, alone.)
 check "ari snapshot: an instance that doesn't answer" "$out/snap-unreachable.txt" \
   "Sign in to 127.0.0.1:9" "Can't reach 127.0.0.1:9"
+check_not "ari snapshot: ... the host alone, no \"(...)\"" "$out/snap-unreachable.txt" "(127.0.0.1:9)"
+
+# A site titled by its own host (its admin set it so): the windows name the host once, not
+# "127.0.0.1:N (127.0.0.1:N)". A stub of its own, its title its host and port (--title).
+python3 -I -B "$here/stub_txwtf.py" --port 0 --port-file "$work/port17" --log "$out/stub17.log" \
+  --signed-in ada --title "{host}" 2>"$out/stub17.stderr" &
+stub17_pid=$!
+for _ in $(seq 100); do [ -s "$work/port17" ] && break; sleep 0.05; done
+base17="http://127.0.0.1:$(cat "$work/port17" 2>/dev/null)"
+hostport17=${base17#http://}
+mkdir -p "$work/snap-title-host" && chmod 700 "$work/snap-title-host"
+"$ARI" snapshot --width 80 --height 24 --net-allow "$base17" \
+  --credential-store "$work/snap-title-host/none" "$main" --instance "$base17" \
+  >"$out/snap-title-host-signin.txt" 2>&1
+seed_store "$work/snap-title-host/credentials" ada "$base17"
+"$ARI" snapshot --width 80 --height 24 --net-allow "$base17" \
+  --credential-store "$work/snap-title-host/credentials" "$main" --instance "$base17" \
+  >"$out/snap-title-host-feed.txt" 2>&1
+kill "$stub17_pid" 2>/dev/null
+check "ari snapshot: a site titled by its host: the sign-in window names it" \
+  "$out/snap-title-host-signin.txt" "Sign in to $hostport17" "Site: < $base17 >"
+check "ari snapshot: ... and the signed-in window" "$out/snap-title-host-feed.txt" " $hostport17 " \
+  "Signed in to $hostport17."
+check_not "ari snapshot: ... the host alone in both, no \"(...)\"" "$out/snap-title-host-signin.txt" \
+  "($hostport17)"
+check_not "ari snapshot: ... (signed in)" "$out/snap-title-host-feed.txt" "($hostport17)"
 
 # --- 4. arigl snapshot ------------------------------------------------------------------------
 
@@ -1833,9 +1859,14 @@ else
     xdg=$work/xdg-$backend
     store=$xdg/nicotina/credentials
     t="nicotina --terminal --backend $backend"
+    # The sign-in window's title. tvision cuts a title to its window's width less its icons, and
+    # the form is narrower than "Sign in to TX.WTF (127.0.0.1:N)": there the host is checked whole
+    # on the form's first line (Site: < ... >).
+    signin="Sign in to TX.WTF ($hostport)"
+    [ "$backend" = tvision ] && signin="Sign in to TX.WTF (${hostport%%:*}:"
 
     start "$backend" "$xdg" "$base"
-    step "$t: the sign-in form" "Sign in to TX.WTF" "Site: < $base >"
+    step "$t: the sign-in form" "$signin" "Site: < $base >"
     form_focus; type_text ada; keys Tab; type_text "correct horse"
     if [ -n "$masked" ]; then # a bullet per character, never the text
       step "$t: the password is masked as it is typed" "Password: [•••••••••••••"
@@ -1911,9 +1942,9 @@ else
       start "$backend" "$xdg" "$base"
       step "$t: started again, for the menu's Maximize" "$bar" " Charles Babbage"
       keys F10; keys Right; keys Down; keys Down; keys Enter
-      step "$t: the menu's Maximize the window: the window fills the terminal" "┏ TX.WTF [↕][x]"
+      step "$t: the menu's Maximize the window: the window fills the terminal" "┏ TX.WTF ($hostport) [↕][x]"
       keys F10; keys Right; keys Down; keys Down; keys Enter
-      step "$t: ... and again: back to its size" "  ┏ TX.WTF [↑][x]"
+      step "$t: ... and again: back to its size" "  ┏ TX.WTF ($hostport) [↑][x]"
     fi
 
     # The feed: a card's Open shows the whole post; Back; Load more adds the next page.
@@ -2201,7 +2232,8 @@ else
     step "$t: the form for $who" "Username: [$who"
     form_focus; keys Tab; type_text "correct horse"; keys Tab; keys Enter
     step "$t: disabled: the instance won't sign $who in" \
-      "This account is disabled. Ask the site's administrators." "Sign in to TX.WTF"
+      "This account is disabled. Ask the site's administrators." "$signin" \
+      "Site: < $base >"
     check_not "$t: ... nor ask for a code" \
       "$out/tmux-$(slug "$t: disabled: the instance won't sign $who in").txt" "Two-step verification"
     if [ "$(sessions_in "$work/xdg-$who/nicotina/credentials")" = 0 ]; then
@@ -2373,14 +2405,14 @@ else
     type_text "Analytical Engines"
     for _ in $(seq 16); do keys Tab; done
     keys Enter # Save
-    step "$t: the title saved" "Saved the title." " Analytical Engines " \
+    step "$t: the title saved" "Saved the title." " Analytical Engines ($hostport) " \
       "Title: [Analytical Engines]"
     for _ in $(seq 16); do keys BTab; done
     keys End; for _ in $(seq 18); do keys BSpace; done
     type_text "TX.WTF"
     for _ in $(seq 16); do keys Tab; done
     keys Enter # Save
-    step "$t: ... and back" "Saved the title." " TX.WTF " "Title: [TX.WTF]"
+    step "$t: ... and back" "Saved the title." " TX.WTF ($hostport) " "Title: [TX.WTF]"
     # The time zone, found by name: its region and place picked, and saved; then UTC again.
     for _ in $(seq 13); do keys BTab; done # Find zone
     type_text "chicago"; keys Enter
@@ -2790,13 +2822,13 @@ else
     step "$t: Profile, to sign out" "@ada@$hostport  Ada Lovelace" "[ Sign out ]"
     for _ in $(seq 9); do keys Tab; done
     keys Enter # past the bar and Refresh to Sign out
-    step "$t: signed out" "Signed out." "Sign in to TX.WTF" "Username: [ada"
+    step "$t: signed out" "Signed out." "$signin" "Site: < $base >" "Username: [ada"
     if [ "$(sessions_in "$store")" = 0 ]; then pass "$t: sign-out drops the session"; else
       fail "$t: the session is still in the store after signing out"
     fi
 
     form_focus; keys Tab; type_text "not the password"; keys Tab; keys Enter
-    step "$t: a wrong password" "Wrong username or password." "Sign in to TX.WTF"
+    step "$t: a wrong password" "Wrong username or password." "$signin" "Site: < $base >"
 
     start "$backend" "$xdg" "$base" -- --user grace
     step "$t: --user fills in the form" "Username: [grace"
@@ -2930,7 +2962,7 @@ else
     step "$t: the form for linus" "Username: [linus"
     form_focus; keys Tab; type_text "correct horse"; keys Tab; keys Enter
     step "$t: a password that must change first" "Change your password at 127.0.0.1" \
-      "Sign in to TX.WTF"
+      "$signin" "Site: < $base >"
     if [ "$(sessions_in "$store")" = 0 ]; then pass "$t: and no session is kept"; else
       fail "$t: a session was kept for an account that must change its password"
     fi

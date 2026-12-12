@@ -161,7 +161,8 @@ units:
         bind: alerts.badge_n
         color: [0.95, 0.75, 0.3]
 
-  # The window, titled by the site it is signed in to (app.title: GET /site/title, else its host).
+  # The window, titled by the site it is signed in to (app.title: "name (host)" from GET /site/title,
+  # else its host).
   # Its X closes it (the nicotina menu's Show the window brings it back), its arrow folds it into
   # its title bar.
   app_window:

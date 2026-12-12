@@ -417,10 +417,8 @@ functions: |
                                       "password2" "" "invite" "" "invite_only" (if only "1" "")
                                       "invite_note" (if only "This site is invite-only: an invite code is required."
                                                       "An invite code, if you have one (optional).")
-                                      "site" (clip (str-concat "At " (state-get "app.title")
-                                                               (if (= (state-get "app.title") (state-get "session.host")) ""
-                                                                 (str-concat " (" (state-get "session.host") ")")))
-                                                   60)))
+                                      "site" (host-title "At " (sget "session.site_info.name")
+                                                         (state-get "session.host"))))
           (state-set "app.register_title" (clip (str-concat "Create an account at " (state-get "session.host")) 60))
           (state-set "ui.screen" "register")
           (say "")))))
@@ -500,15 +498,23 @@ functions: |
                  (!= (state-get "ui.screen") "closed"))
           (if (= why "expired") (to-signin "Your session has expired. Sign in again." true)
             (to-signin "Signed out." nil))))))
-  ;; The windows' titles: the site's name, or its host until the site answers.
+  ;; The windows' titles: the site's name and its host, so a window says which site it is for
+  ;; (Joe, 2026-12-12), or its host alone until the site answers.
   (defun site-titles ()
-    (let ((name (sget "session.site_info.name")))
-      (let ((t2 (if (= name "") (state-get "session.host") name)))
-        (begin
-          (state-set "ui.titled" name)
-          (state-set "app.title" t2)
-          (state-set "ui.title" t2)
-          (state-set "app.signin_title" (str-concat "Sign in to " t2))))))
+    (let ((name (sget "session.site_info.name")) (host (state-get "session.host")))
+      (begin
+        (state-set "ui.titled" name)
+        (state-set "app.title" (host-title "" name host))
+        (state-set "ui.title" (host-title "" name host))
+        (state-set "app.signin_title" (host-title "Sign in to " name host)))))
+  ;; A title: pre, then "name (host)", or the host alone when the site has no name or names
+  ;; itself by its host. At most 60 characters, the windows' width: the name gives way first,
+  ;; so the host stays whole.
+  (defun host-title (pre name host)
+    (let ((n (string.trim name)) (room (- 60 (+ (string.length pre) (string.length host) 3))))
+      (if (or (= n "") (= (string.lower n) (string.lower host)) (< room 8))
+        (clip (str-concat pre host) 60)
+        (str-concat pre (clip n room) " (" host ")"))))
   ;; A reply from /user/login or /user/login/2fa.
   (defun after-login (r)
     (let ((b (reply-json r)))
@@ -553,16 +559,18 @@ functions: |
   (defun signed-in-msg () (str-concat "Signed in to " (state-get "session.host") "."))
   ;; The site this copy signs in to (its base URL), and what follows from it: its host, its
   ;; origin, the credential its session token is kept under, the Site combo's pick, and the
-  ;; windows' titles until GET /site/title answers. ui.site, ui.name (its host) and ui.title are
+  ;; windows' titles until GET /site/title answers (its host; site-titles adds the name when it
+  ;; comes, the same as the last site's or not). ui.site, ui.name (its host) and ui.title are
   ;; the loader's to read: main.ari names each site's menu by its host, and opens no site twice.
   (defun use-site (url)
     (let ((b (site-base url)))
       (begin
         (site-use b)
-        (state-set "app.title" (site-host b))
-        (state-set "app.signin_title" (str-concat "Sign in to " (site-host b)))
+        (state-set "ui.titled" "")
+        (state-set "app.title" (host-title "" "" (site-host b)))
+        (state-set "app.signin_title" (host-title "Sign in to " "" (site-host b)))
         (state-set "ui.site" b)
         (state-set "ui.site_pick" (site-label b))
-        (state-set "ui.title" (site-host b))
+        (state-set "ui.title" (host-title "" "" (site-host b)))
         (state-set "ui.name" (site-host b))
         b)))
