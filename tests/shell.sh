@@ -109,6 +109,7 @@ EOF
 # terminal would, at most --settle seconds) until a frame shows it, so a click on a post's link is
 # also the proof that nicotina signed in and drew the feed. Its exit status is ari's (1: a CLICK
 # never showed).
+sets=(--set tree.settings.maximized=0) # more --set for the next run_shell
 run_shell() { # run_shell NAME CLICK...
   local name=$1 clicks=() c
   shift
@@ -116,7 +117,7 @@ run_shell() { # run_shell NAME CLICK...
   XDG_CACHE_HOME="$work/cache" CVC_DATA_CACHE="$work/data" \
     "$ARI" snapshot --net --width 200 --height 70 --frames 20 --settle 30 "${components[@]}" \
     --set "shell.apps.nicotina.argv=--instance $base" --set tree.launcher.open=0 \
-    --set tree.settings.open=0 "${clicks[@]}" \
+    --set tree.settings.open=0 "${sets[@]}" "${clicks[@]}" \
     "$shell_doc" --catalog "$work/apps.json" --open nicotina >"$out/$name.txt" 2>&1
 }
 served() { python3 -I -c 'import json,sys
@@ -181,6 +182,39 @@ if grep -E "│ Quit +│" "$out/shell-menu.txt" >/dev/null; then
 else
   pass "... main.ari's own Quit hidden, the shell's Quit nicotina doing it"
 fi
+
+# 5. The main window (libcvc SH18b section 9): the shell's Settings has nicotina's Main window page,
+# its button opens nicotina's picker on ada's pictures and videos at the stub, and a picture in it
+# asks the shell to show it behind the windows. The shell asks (its main window's change is "Ask
+# me"), the click on Allow answers, and once the picker is closed the shell's page names the file
+# and that nicotina set it. tests/main_window_test.ari checks the look itself, and tests/run.sh
+# the stub's content route.
+: >"$out/shell-stub.log"
+sets=(--set tree.settings.maximized=1)
+if run_shell shell-main-window about-orrery Settings "Shell settings..." \
+  "Use one of my pictures or videos..." harbour-dusk.png Allow Close; then
+  pass "the shell's Settings: nicotina's Main window, its picker, a picture, the shell's question"
+else
+  fail "nicotina's picker never reached the shell's question" "$out/shell-main-window.txt"
+fi
+served "$out/shell-stub.log" >"$out/shell-mw-served.txt"
+check "... the picker lists ada's pictures from the stub, with ada's session" \
+  "$out/shell-mw-served.txt" "valid ada GET /social/files/search"
+check "... and once allowed, the shell's main window is that file, set by nicotina" \
+  "$out/shell-main-window.txt" "$base/social/files/810/content" "nicotina[ Put back ]"
+# The file itself: the shell fetches it with the credential the look names, from the store of the
+# application that set it, here nicotina's own (as bin/nicotina keeps it), with ada's session.
+# libcvc 4.0.16's shell looked in its own store instead, which holds none here: its page says the
+# picture needs that sign-in, and it fetches nothing. Such a shell skips this.
+if grep -q "valid ada GET /social/files/810/content" "$out/shell-mw-served.txt"; then
+  pass "... and the shell fetches it with ada's sign-in, from nicotina's credential store"
+elif grep -q "needs your sign-in to ${hostport%:*} (credential 'txwtf')" "$out/shell-main-window.txt"; then
+  skip "the shell fetches the main window's file with its own credentials, not nicotina's (libcvc 4.0.16)"
+else
+  fail "the shell neither fetched the main window's file nor said why" "$out/shell-mw-served.txt"
+fi
+check_not "... and never without ada's sign-in" "$out/shell-mw-served.txt" \
+  "None GET /social/files/810/content"
 
 no_secrets_in_output "$work/tokens"
 finish

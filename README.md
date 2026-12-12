@@ -261,6 +261,27 @@ txwtf's `/mail` routes). It is the bar's **📬** where the bar is icons, and th
   picker, sent up as a new post's are but private, then attached by id. **Save draft** needs a
   txwtf with `POST /mail/{id}/drafts`, which 0.4.0 doesn't have; it says so there.
 
+### The main window, in libcvc's shell
+
+In libcvc's shell (4.0.16 or newer), the shell's Settings has a **nicotina — Main window**
+page (libcvc's SH18b section 9). Its **Use one of my pictures or videos...** opens a window of
+your own files at the site (`GET /social/files/search`, newest first, a page at a time):
+pictures drawn small, videos by name with ▶, a Pictures / Videos switch, and a Name field.
+Encrypted files are left out. Click one (where a host has no clickable groups, its **Use**) and
+nicotina asks the shell to show it behind your windows, at its own URL
+(`/social/files/<id>/content`), fetched with your sign-in to that site, as **Fill**. The shell
+may ask you first (its Settings, *May change the main window*), and its page then says nicotina
+set it, with **Put back**.
+- Signed in nowhere, the page says *Sign in to TX.WTF to choose one of your pictures*. Signed
+  in to several sites, a **Site** combo picks one.
+- Alone, nicotina has no main window to change, and in a shell that doesn't grant
+  `request.main_window` the page says the shell doesn't let it.
+- **The fetch.** libcvc 4.0.16's shell fetches the file with its own credentials. When
+  nicotina's catalog entry keeps a credential store of its own, as `bin/nicotina` does, the
+  shell holds no session for the site: its page says the picture needs your sign-in, and the
+  colour shows. A libcvc that fetches with the store of the application that set the picture
+  (in progress after 4.0.16) shows it.
+
 ## Running M0 today
 
 M0 runs in the stock hosts: the `ari` and `arigl` packages from cvcpkg.org, 3.7.8 or newer
@@ -377,6 +398,11 @@ ARI=$NICOTINA_ARI ARIGL=$NICOTINA_ARIGL tests/run.sh
   PDF, an HTML-only one as its text, Drafts and a draft, the form, an account with no mailbox,
   and a message from a txwtf 0.4.0 site, whose attachments have no URL. In tmux: a reply sent, a
   new email with a Cc and a picture saved as a draft and sent, and Save to files on 0.4.0.
+- `ari test tests/main_window_test.ari`, the main window's picker in a stand-in shell: nothing
+  listed signed out, ada's pictures newest first and a page at a time to the end, the Videos
+  switch, a search by name, and the exact look a picture and a video send (`image.src`,
+  `image.auth`, `image.fit`, or the `video.*` ones), as the shell writes it, and when it asks.
+  The stub's log shows the pages asked for with ada's session and the file's content route.
 - In tmux: sign in to the home feed; a post opened whole and back; Load more; Everyone; a
   direct message sent; the profile's tabs (Replies, Balances) and an older page of posts; a post
   with a picture and a big file attached (the Open file window, then the uploads, which the stub
@@ -428,7 +454,11 @@ nicotina golden, nicotina's half; about 10 s, no tmux).
 - **The steps.** `ari snapshot --click` clicks the post's links in nicotina's card, as the mouse
   does: the page is not a document, so nicotina copies it; the application opens at once, beside
   nicotina, with the shell's badge (the stub's origin, pinned by the link, signed), its dataset
-  loaded from the pack.
+  loaded from the pack. Then the shell's Settings: nicotina's Main window page, its picker, a
+  picture clicked, the shell's question answered Allow, and the shell's page naming the file and
+  nicotina as the one that set it. Then the file fetched with ada's session, from nicotina's
+  store, where the shell does that (after libcvc 4.0.16; 4.0.16 skips this check, saying why),
+  and never without it.
 - **The checks.** The opened application asks the stub who is signed in with nicotina's
   credential name and finds none (the shell keeps credentials per principal), while nicotina's
   own requests carry ada's token; the pack is fetched once; no output shows a token.
@@ -566,6 +596,15 @@ The client uses only an instance's public API:
   system's file dialog, a browser page with its own picker, and `ari` (FTXUI and tvision) with
   an Open file window in the terminal: type a name or a path, then Enter. Without them a post
   is text only, and the view says so.
+- The main window's picker (libcvc 4.0.16) sends the shell a file with your sign-in, and
+  4.0.16's shell fetches it with its own credentials. libcvc's SH18b takes those to be the
+  catalog application's, but a catalog entry with a credential store of its own (as
+  `bin/nicotina` runs nicotina) keeps the session where that shell's main window doesn't look,
+  so the shell shows its colour and says the picture needs your sign-in. The fix, fetching with
+  the store of the application that set the picture, is in progress in libcvc after 4.0.16;
+  `tests/shell.sh` checks the fetch there and skips it on 4.0.16. The picker's tiles use the
+  files' public `/uploads` URLs, since an `image:`'s `auth:` is a fixed name and a site's
+  credential is named per site.
 
 ## Layout
 

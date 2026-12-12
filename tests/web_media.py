@@ -15,10 +15,13 @@ and the long tasks (over 50 ms on the main thread). The stub's log counts what w
 how: 200 (the bytes again) or 304 (asked again, not sent).
 
 Phases: sign in; the feed until its pictures settle; a click on the first picture opens the
-viewer, which stays DWELL seconds; Back; the feed again until it settles. Each phase's numbers
-are printed, and written to OUT/media.json. With --check, the pass/fail checks of a regression
-test: going back fetches no picture's bytes again, uploads at most as many rasters as the feed
-shows, and the frames after Back settle.
+viewer, which stays DWELL seconds; Back; the feed again until it settles; then the feed scrolled
+to its end with the mouse wheel, a step at a time. Each phase's numbers are printed, and written
+to OUT/media.json. With --check, the pass/fail checks of a regression test: the feed fetches the
+pictures near its view, each once (from libcvc 4.0.16 a page loads only the pictures within a
+screen of its view, transfix/libcvc#1777; an older one loads all of them), going back fetches no
+picture's bytes again, uploads at most as many rasters as the feed shows, and scrolled to its
+end the feed has fetched every picture once.
 
 ARIGL_WEB is arigl-web's share/arigl-web; PLAYWRIGHT as tests/web_smoke.py's. The pictures are
 JPEGs made with Pillow when the python has it, else PNGs made with the standard library.
@@ -185,6 +188,7 @@ def summary(phase: dict, fetched: list[dict], sizes: dict) -> dict:
         "pictures_mb": round(sum(sizes.get(os.path.basename(r["path"]), 0) for r in got) / 2**20, 1),
         "wasm_heap_mb": round(phase["heap"] / 2**20, 1),
         "asked": [os.path.basename(r["path"]) for r in pics],
+        "fetched": [os.path.basename(r["path"]) for r in got],
     }
 
 
@@ -221,6 +225,26 @@ def settle(log: str, quiet: float, longest: float) -> None:
         elif time.time() - last_t >= quiet:
             return
         time.sleep(0.25)
+
+
+def feed_fetched(log: str, previews: bool) -> list[str]:
+    """The feed's pictures the stub has sent so far (200s), in order: txwtf's previews where it has
+    them, else the originals (so with previews, the viewer's original is not one of them)."""
+    return [os.path.basename(r["path"]) for r in seen(log)
+            if str(r.get("path", "")).startswith("/uploads/feed/") and r.get("status") == 200
+            and (".preview." in r["path"]) == previews]
+
+
+def scroll_to_end(page, log: str, x: int, y: int, want: int, previews: bool, steps: int = 60) -> None:
+    """The mouse wheel over the feed at x, y, a step at a time, each step's pictures given time to
+    be asked for, until the feed has fetched all `want` of them (at most `steps` steps); then the
+    feed settles."""
+    for _ in range(steps):
+        if len(set(feed_fetched(log, previews))) >= want:
+            break
+        page("wheel", x=x, y=y, dy=240)
+        time.sleep(0.5)
+    settle(log, 4, 60)
 
 
 def main() -> int:
@@ -338,6 +362,11 @@ def main() -> int:
         time.sleep(2)
         phase("back")
         page("screenshot", path=os.path.join(out, "4-back-settled.png"))
+
+        # The feed scrolled to its end: the pictures it hadn't asked for, as they come near.
+        scroll_to_end(page, log, vx, vy, sum(COUNTS), a.previews)
+        phase("scroll")
+        page("screenshot", path=os.path.join(out, "5-scrolled.png"))
     finally:
         stub.terminate()
         if page:
@@ -360,12 +389,18 @@ def main() -> int:
         results.append(ok)
         print(("ok    " if ok else "FAIL  ") + name, flush=True)
 
-    feed, idle, viewer, back = (phases.get(k, {}) for k in ("feed", "feed-idle", "viewer", "back"))
+    feed, idle, viewer, back, scroll = (phases.get(k, {}) for k in
+                                        ("feed", "feed-idle", "viewer", "back", "scroll"))
     n = sum(COUNTS)
-    check(feed.get("pictures_200") == n, f"the feed fetches each of its {n} pictures once"
-          f" ({feed.get('pictures_200')} fetched, {feed.get('pictures_304')} asked again)")
+    # From libcvc 4.0.16 the feed asks only for the pictures within a screen of its view
+    # (transfix/libcvc#1777); an older page asks for all n at once. Either way, each only once.
+    got, fetched = feed.get("pictures_200") or 0, feed.get("fetched", [])
+    twice = len(fetched) - len(set(fetched))
+    check(0 < got <= n and twice == 0 and feed.get("pictures_304") == 0,
+          f"the feed fetches the pictures near its view, each once ({got} of {n} fetched,"
+          f" {twice} twice, {feed.get('pictures_304')} asked again)")
     if a.previews:
-        originals = [x for x in feed.get("asked", []) if ".preview." not in x]
+        originals = [x for x in feed.get("asked", []) + scroll.get("asked", []) if ".preview." not in x]
         check(not originals, "... txwtf's previews, never an original"
               + ("" if not originals else ": " + ", ".join(originals[:4])))
         check(any(".preview." not in x for x in viewer.get("asked", [])),
@@ -383,6 +418,14 @@ def main() -> int:
     check(back.get("tex_upload_mb", 0) < 0.5,
           f"... and none decoded and uploaded again ({back.get('tex_uploads')} uploads,"
           f" {back.get('tex_upload_mb')} MB)")
+    # Scrolled to its end, the feed has every picture, each fetched once in all (the viewer's
+    # original apart): those it passed on the way were asked for as they came near, not again.
+    every = [x for k in ("feed", "feed-idle", "back", "scroll")
+             for x in phases.get(k, {}).get("fetched", []) if (".preview." in x) == a.previews]
+    check(len(set(every)) == n and len(every) == n,
+          f"scrolled to its end, the feed has fetched each of its {n} pictures once"
+          f" ({len(set(every))} of {n}, {len(every) - len(set(every))} twice;"
+          f" {scroll.get('pictures_200')} while scrolling)")
     failed = results.count(False)
     print(f"\n{len(results) - failed} passed, {failed} failed")
     return 1 if failed else 0

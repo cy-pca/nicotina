@@ -289,7 +289,7 @@ docs=("$root"/share/nicotina/*.ari "$root"/share/nicotina/ui/*.ari "$root"/share
       "$root"/tests/host.ari "$root"/tests/host_two.ari "$root"/tests/host_signin.ari "$root"/tests/events_test.ari
       "$root"/tests/host_two_dm.ari "$root"/tests/host_dm.ari "$root"/tests/host_feed.ari
       "$root"/tests/host_profile.ari
-      "$root"/tests/peer_events_test.ari)
+      "$root"/tests/peer_events_test.ari "$root"/tests/main_window_test.ari)
 if ! "$ARI" schema >/dev/null 2>&1; then
   skip "ari validate (this ari has none: libcvc 4.0.7, transfix/libcvc#1464)"
 else
@@ -370,6 +370,48 @@ if "$ARI" test --help >/dev/null 2>&1 || grep -q "ari test" <<<"$("$ARI" 2>&1)";
   kill "$stub15_pid" 2>/dev/null
   check "ari test: a peer's sign-in events, from the shared credential alone" \
     "$out/peer-events-test.txt" "ok   " "exit 0"
+fi
+
+# ari test: the main-window picker (components/main_window.ari; libcvc's ARIADNE_SHELL_SH18b.md 9)
+# under a document that stands in for the shell (tests/main_window_test.ari): signed out, ada's
+# pictures a page at a time, Videos, a search, and the look a pick sends, which the stand-in
+# writes into its settings. Then the stub's log: what each search asked for, all as ada, and the
+# picked picture fetched by id with her sign-in (image.auth), as the shell's main window fetches it.
+if "$ARI" test --help >/dev/null 2>&1 || grep -q "ari test" <<<"$("$ARI" 2>&1)"; then
+  python3 -I -B "$here/stub_txwtf.py" --port 0 --port-file "$work/port16" --log "$out/stub16.log" \
+    2>"$out/stub16.stderr" &
+  stub16_pid=$!
+  for _ in $(seq 100); do [ -s "$work/port16" ] && break; sleep 0.05; done
+  base16="http://127.0.0.1:$(cat "$work/port16" 2>/dev/null)"
+  "$ARI" test --net-allow "$base16" --set "sites.stub.instance=$base16" \
+    "$root/tests/main_window_test.ari" >"$out/main-window-test.txt" 2>&1
+  echo "exit $?" >>"$out/main-window-test.txt"
+  kill "$stub16_pid" 2>/dev/null
+  check "ari test: the main-window picker (pages, Pictures / Videos, a search, the look a pick sends)" \
+    "$out/main-window-test.txt" "ok   " "exit 0"
+  # Each search as "<who> <mime_type_prefix> <limit> <offset> <search>", in order.
+  python3 -I -c 'import json, sys
+from urllib.parse import parse_qs, urlsplit
+for line in open(sys.argv[1]):
+    d = json.loads(line)
+    if d.get("method") != "GET":
+        continue
+    u = urlsplit(d["path"])
+    q = {k: v[0] for k, v in parse_qs(u.query).items()}
+    if u.path == "/social/files/search":
+        print("search", d["authorization"], d["user"], q.get("mime_type_prefix"), q.get("limit"),
+              q.get("offset"), q.get("search", "-"))
+    elif u.path.startswith("/social/files/"):
+        print("content", d["authorization"], d["user"], u.path)' "$out/stub16.log" \
+    >"$out/main-window-served.txt" 2>&1
+  page=8 # a page is two rows of four in a terminal (ari test lays out with FTXUI)
+  check "... the stub: pictures, newest first, a page at a time to the end, then videos and a name" \
+    "$out/main-window-served.txt" "search valid ada image/ $page 0 -" \
+    "search valid ada image/ $page $page -" "search valid ada image/ $page $((2 * page)) -" \
+    "search valid ada video/ $page 0 -" "search valid ada image/ $page 0 HARBOUR"
+  check_not "... every search as ada" "$out/main-window-served.txt" "search none" "search rejected"
+  check "... the picture picked fetched by its id, with ada's sign-in (image.auth)" \
+    "$out/main-window-served.txt" "content valid ada /social/files/809/content"
 fi
 
 # A host that isn't nicotina (tests/host.ari, tests/host_two.ari; docs/COMPONENTS.md 3, 3.6): its

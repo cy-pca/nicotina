@@ -23,12 +23,17 @@
 # shell_entry.json beside this file, if the page or package put one there ({"instance":
 # "https://example.site", "sites": "", "start": "feed", "user": ""}, every key optional), and the
 # defaults below for the rest. Given an argv, the file is ignored.
+#
+# In the shell, nicotina's page in the shell's Settings window has a Main window section: one of
+# your own pictures or videos on a site you are signed in to, behind every window (libcvc's
+# ARIADNE_SHELL_SH18b.md 9). Its button opens the picker, components/main_window.ari, loaded below,
+# which asks the shell with (app-set-main-window), and the shell asks you.
 
 meta:
   name: nicotina
   description: A TX.WTF client
   version: 0.0.1
-  min_libcvc: 4.0.14
+  min_libcvc: 4.0.16
 
 args:
   instance: {type: string, default: "https://tx.wtf",
@@ -42,11 +47,14 @@ args:
 # Without --net (or --net-allow) the host has no http-request and keeps no credentials, and the
 # load fails here, naming what is missing. (nicotina.ari lists the rest.) request.open is the
 # shell's (libcvc's components/shell.ari): held here, it is passed on to each site's copy below,
-# which asks the shell to open the links nicotina does not follow itself.
+# which asks the shell to open the links nicotina does not follow itself. request.main_window is
+# the shell's too (libcvc 4.0.16): held here, it is passed on to the main-window picker below,
+# which asks the shell to show one of your pictures or videos behind every window.
 requires:
   - net
   - net.auth
   - {name: request.open, optional: true}
+  - {name: request.main_window, optional: true}
 
 # shell_entry.json, beside this file, when there is one (above, and init).
 data:
@@ -206,6 +214,29 @@ functions: |
   ;; in with one unread, else the first signed in), in its window.
   (defun open-dms ()
     (state-set (slot-key (int (state-get "slots.dm_site")) "cmd") "dms"))
+  ;; The Main window page's button (contributes, below): the picker (components/main_window.ari)
+  ;; for the site picked there, the only one signed in to or the Site combo's, at its session
+  ;; (mainwin.session, the picker's: site, origin, host, cred, and state in).
+  (defun mainwin-open ()
+    (begin
+      (set labels (string.split (text-of (state-get "mainwin.sites")) "\n"))
+      (set pick (text-of (state-get "mainwin.site_pick")))
+      (set label (if (> (length (collections.filter labels (lambda (x) (= x pick)))) 0) pick
+                   (car labels)))
+      (set at -1)
+      (set i 0)
+      (while (< i (int (state-get "slots.n")))
+        (begin
+          (if (and (< at 0) (slot-signed-in i) (= (site-label (state-get (slot-key i "site"))) label))
+            (set at i))
+          (set i (+ i 1))))
+      (if (>= at 0)
+        (begin
+          (set s (str-concat "slots." (str at) ".session."))
+          (for k (list "site" "origin" "host" "cred")
+            (state-set (str-concat "mainwin.session." k) (text-of (state-get (str-concat s k)))))
+          (state-set "mainwin.session.state" "in")
+          (state-set "mainwin.ui.cmd" "open")))))
   ;; Sign out of every site: each open slot signs out and closes, but for the first, which
   ;; shows its sign-in form again.
   (defun sign-out-all ()
@@ -272,6 +303,26 @@ menubar:
 # The tray's bell shows even with nothing in it (libcvc 4.0.5; an older host takes it as false).
 notifications: always
 
+# nicotina's page in the shell's Settings window (libcvc's ARIADNE_SHELL.md 4.14, contributes:
+# settings:), titled "nicotina — Main window": one of your pictures or videos behind every window
+# (ARIADNE_SHELL_SH18b.md 9). Signed in to one site, its button opens the picker there; to more,
+# a Site combo says which. Signed out, it says to sign in. Alone, with no shell, nothing shows it.
+contributes:
+  settings:
+    - page: Main window
+      children:
+        - text: Sign in to TX.WTF to choose one of your pictures
+          visible_when: (= (int (state-get "mainwin.sites_n")) 0)
+        - text: This shell does not let applications change its main window.
+          visible_when: (and (> (int (state-get "mainwin.sites_n")) 0) (not (has? "request.main_window")))
+        - combo: Site
+          bind: mainwin.site_pick
+          options: (string.split (state-get "mainwin.sites") "\n")
+          visible_when: (and (> (int (state-get "mainwin.sites_n")) 1) (has? "request.main_window"))
+        - button: Use one of my pictures or videos...
+          on: (mainwin-open)
+          visible_when: (and (> (int (state-get "mainwin.sites_n")) 0) (has? "request.main_window"))
+
 # The slots: slots.n of them, each a copy of the client at slots.<i>.ui (ui.site its site,
 # ui.screen where it is). The sites: fleet.labels, --instance's, then --sites', then the fleet's,
 # each once and only where the host may reach it (net-allowed?). A session the host keeps
@@ -298,6 +349,12 @@ init: |
   (state-set "slots.dm_site" 0)
   (state-set "slots.live_badge" "")
   (state-set "slots.live_text" "")
+  ;; the Main window page's sites (on_tick), and the picker's session and commands: there before
+  ;; the picker reads and writes through its holes (docs/COMPONENTS.md 3.1)
+  (state-set "mainwin.sites" "")
+  (state-set "mainwin.sites_n" 0)
+  (state-set-tree "mainwin.session" (dict "site" "" "origin" "" "host" "" "cred" "" "state" "out"))
+  (state-set "mainwin.ui.cmd" "")
   (for label labels
     (if (net-auth-has? (site-cred (site-url label)) (site-url label))
       (open-site (site-url label))))
@@ -316,6 +373,7 @@ on_tick: |
   (set dms 0)
   (set first_in -1)
   (set first_dm -1)
+  (set in_sites (list))
   (set i 0)
   (while (< i n)
     (begin
@@ -323,6 +381,7 @@ on_tick: |
       (if (slot-signed-in i)
         (begin
           (set signed (+ signed 1))
+          (set in_sites (append in_sites (site-label (state-get (slot-key i "site")))))
           (if (< first_in 0) (set first_in i))
           (set d (slot-dms i))
           (set dms (+ dms d))
@@ -335,6 +394,17 @@ on_tick: |
   (if (!= total (state-get "slots.dm_total")) (state-set "slots.dm_total" total))
   (set at (if (>= first_dm 0) first_dm (if (>= first_in 0) first_in 0)))
   (if (!= at (int (state-get "slots.dm_site"))) (state-set "slots.dm_site" at))
+  ;; the Main window page: the sites signed in to, one a line, for its Site combo; and the
+  ;; picker's site signed out of signs the picker out
+  (set sites (string.join in_sites "\n"))
+  (if (!= sites (text-of (state-get "mainwin.sites")))
+    (begin
+      (state-set "mainwin.sites" sites)
+      (state-set "mainwin.sites_n" (length in_sites))
+      (set mw (site-label (text-of (state-get "mainwin.session.site"))))
+      (if (and (= (text-of (state-get "mainwin.session.state")) "in")
+               (= (length (collections.filter in_sites (lambda (x) (= x mw)))) 0))
+        (state-set "mainwin.session.state" "out"))))
   ;; slot_of, again only when the open sites change
   (set sig "")
   (set i 0)
@@ -381,3 +451,12 @@ windows:
       session: {to: "slots.{i}.session", mode: rw}   # its session.*: site, you, caps, news, DMs
       fleet: {to: fleet, mode: ro}
       peers: {to: slots, mode: ro}
+  # The main-window picker (components/main_window.ari): its window, opened from the Main window
+  # page above, lists your files on the site mainwin.session names and asks the shell to show
+  # one. It holds request.main_window when this document does (granted by the shell).
+  - load: components/main_window.ari
+    as: main_window
+    grants: [request.main_window]
+    link:
+      session: {to: mainwin.session, mode: ro}
+      ui: {to: mainwin.ui, mode: rw}
