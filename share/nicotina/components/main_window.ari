@@ -1,0 +1,272 @@
+# components/main_window.ari — one of your own TX.WTF pictures or videos as the main window of
+# libcvc's shell, what shows behind every window (libcvc's docs/roadmap/ARIADNE_SHELL_SH18b.md 9).
+# Its window lists the files you keep on a site (GET /social/files/search: your own, newest first, a
+# page at a time), the pictures or the videos (a switch), found by name. A picture is drawn small,
+# through the host's picture cache; a video is its name with a play mark. A click on one asks the
+# shell to show it:
+#
+#   (app-set-main-window (dict "show" "image"
+#                              "image.src" "<site>/social/files/<id>/content"
+#                              "image.auth" "<the site's credential, session.cred>"
+#                              "image.fit" "cover"))
+#
+# (or the same video.* keys). The shell fetches the file by its id with your sign-in, as its owner
+# (image.auth, video.auth: libcvc 4.0.16), so a private file shows too. It answers granted (the
+# look changes), asked (it asks you, in its own window) or refused (its Settings or nicotina's
+# Permissions... say no). main.ari loads it and opens it from its settings page (Main window):
+#
+#   windows:
+#     - load: components/main_window.ari
+#       as: main_window
+#       grants: [request.main_window]               # what main.ari holds of its shell
+#       link:
+#         session: {to: mainwin.session, mode: ro}  # the site to list (docs/COMPONENTS.md 3.2)
+#         ui: {to: mainwin.ui, mode: rw}            # its state, and ui.cmd, the command it takes
+#
+# Its session is one site's: site, origin, host, cred and state, which is "in" once signed in.
+# Signed out, it lists nothing and says so. The commands (ui.cmd): open (the window, at the first
+# page), kind (Pictures or Videos, ui.kind: image or video), search (by name, ui.q), more (the next
+# page, added below), pick (the file at index ui.pick) and close. Each command counts ui.gen up
+# when it is done. What a pick sent is kept in ui.sent (the look, as JSON: its keys have dots, which
+# name no node) and ui.answer (the shell's).
+#
+# The tiles draw the picture's storage URL (url: /uploads/... on the site), as the feed draws a
+# post's pictures, since an image:'s auth: names one credential in the document and this one is the
+# site's. The look uses the file's own URL by id with the credential, which TX.WTF keeps to its
+# owner.
+
+meta:
+  name: TX.WTF main window
+  description: One of your TX.WTF pictures or videos behind every window of the shell
+  min_libcvc: 4.0.16
+
+requires:
+  - net
+  - net.auth
+  - json-parse
+  - state-set-tree
+  - {name: image.url, optional: true}  # the pictures drawn small; without it, their names only
+  # The shell's main window (libcvc 4.0.16, ARIADNE_SHELL_SH18b.md): granted by the document that
+  # loads this, as main.ari grants what its shell grants it. Without it the window says so.
+  - {name: request.main_window, optional: true}
+  - {name: app-set-main-window, optional: true}
+
+import:
+  - api.ari                  # nic-get-query, nic-json, nic-opt ... with the session's site
+
+functions: |
+  ;; How many files a page lists: two rows of four in a terminal (80x24), three in a window.
+  (defun mw-page () (if (has? "term") 8 12))
+  (defun mw-say (msg err) (begin (state-set "ui.msg" msg) (state-set "ui.err" (if err "1" ""))))
+  (defun mw-int (k) (let ((v (nic-sget k))) (if (= v "") 0 (int v))))
+  (defun mw-video? () (= (nic-sget "ui.kind") "video"))
+  (defun mw-what () (if (mw-video?) "videos" "pictures"))
+  ;; The site's host, for the window's title and what it says.
+  (defun mw-host () (let ((h (nic-sget "session.host"))) (if (= h "") (nic-site "session") h)))
+  ;; A file as the window lists it: id, name, kind (image or video), label (its name, short enough
+  ;; for a tile; a video's with a play mark), tile (a picture's URL to draw it small; "" for a
+  ;; video) and src (its bytes by id at the site, which the look names).
+  (defun mw-row (f)
+    (begin
+      (set name (nic-text (nic-opt f "original_name" "")))
+      (set id (nic-text (nic-opt f "id" "")))
+      (set kind (if (string.starts-with (nic-text (nic-opt f "mime_type" "")) "video/") "video" "image"))
+      (set tile (nic-picture "session" (nic-opt f "url" nil)))
+      (if (= tile "") (set tile (nic-picture "session" (nic-opt f "content_url" nil))))
+      (dict "id" id "name" name "kind" kind
+            "label" (if (= kind "video") (str-concat "▶ " (nic-clip name 16)) (nic-clip name 18))
+            "tile" (if (= kind "image") tile "")
+            "src" (str-concat (nic-site "session") "/social/files/" id "/content"))))
+  ;; The look a file makes: it fills the screen (cover), fetched with the site's credential.
+  (defun mw-look (kind src cred)
+    (if (= kind "video")
+      (dict "show" "video" "video.src" src "video.auth" cred "video.fit" "cover")
+      (dict "show" "image" "image.src" src "image.auth" cred "image.fit" "cover")))
+  ;; The rows at ui.items: a first page replaces them, a later one is added below. Their count.
+  (defun mw-put (rows first)
+    (begin
+      (set n (if first 0 (mw-int "ui.items")))
+      (if first (state-set-tree "ui.items" rows)
+        (begin
+          (for r rows
+            (state-set-tree (str-concat "ui.items." (str n)) r)
+            (set n (+ n 1)))
+          (state-set "ui.items" n)))
+      (if first (length rows) n)))
+  (defun mw-clear ()
+    (begin
+      (state-set-tree "ui.items" (list))
+      (state-set "ui.offset" 0)
+      (state-set "ui.total" 0)
+      (state-set "ui.more" "")
+      (state-set "ui.left_out" 0)))
+  ;; What the window says under its list.
+  (defun mw-count-words (n total)
+    (if (= n 0)
+      (if (!= (string.trim (nic-sget "ui.q")) "")
+        (str-concat "None of your " (mw-what) " is named like \"" (string.trim (nic-sget "ui.q")) "\".")
+        (str-concat "You have no " (mw-what) " on " (mw-host) " yet."))
+      (str-concat (str n) (if (= (nic-sget "ui.more") "1") (str-concat " of " (str total)) "")
+                  " " (if (= n 1) (if (mw-video?) "video" "picture") (mw-what))
+                  (if (> (mw-int "ui.left_out") 0)
+                    (str-concat "; " (str (mw-int "ui.left_out")) " encrypted, left out") "")
+                  ". Click one to show it behind your windows.")))
+  (defun mw-failed (r)
+    (let ((s (nic-status r)))
+      (if (= s 401)
+        (begin (mw-clear)
+               (mw-say (str-concat "Signed out of " (mw-host) ": sign in again to list your files.") #t))
+        (if (= s 404)
+          (mw-say (str-concat (mw-host) " does not list your files (an older TX.WTF).") #t)
+          (if (or (is-null s) (= s 0))
+            (mw-say (str-concat "Couldn't reach " (mw-host) ".") #t)
+            (mw-say (str-concat "Couldn't list your files (HTTP " (str s) ").") #t))))))
+  ;; GET /social/files/search: your own files of the kind shown, newest first, a page from
+  ;; ui.offset (0 for the first), with the name searched for. An encrypted file is left out: its
+  ;; bytes are its ciphertext, which no main window can show.
+  (defun mw-load (first)
+    (begin
+      (set off (if first 0 (mw-int "ui.offset")))
+      (set q (dict "mime_type_prefix" (if (mw-video?) "video/" "image/")
+                   "limit" (str (mw-page)) "offset" (str off)))
+      (if (!= (string.trim (nic-sget "ui.q")) "") (set-attr q "search" (string.trim (nic-sget "ui.q"))))
+      (if first (mw-clear))
+      (state-set "ui.busy" "1")
+      (set r (nic-get-query "session" "/social/files/search" q))
+      (state-set "ui.busy" "")
+      (if (nic-ok? r)
+        (begin
+          (set j (nic-json r))
+          (set files (nic-opt j "files" (list)))
+          (set rows (list))
+          (set left 0)
+          (for f files
+            (if (nic-opt f "is_encrypted" nil) (set left (+ left 1)) (set rows (append rows (mw-row f)))))
+          (set n (mw-put rows first))
+          (set total (int (nic-opt j "total_count" 0)))
+          (state-set "ui.offset" (+ off (length files)))
+          (state-set "ui.total" total)
+          (state-set "ui.more" (if (and (> (length files) 0) (< (+ off (length files)) total)) "1" ""))
+          (state-set "ui.left_out" (+ (if first 0 (mw-int "ui.left_out")) left))
+          (mw-say (mw-count-words n total) nil))
+        (mw-failed r))))
+  ;; A click on a file: ask the shell to show it (granted, asked or refused), and say what came of
+  ;; it. On its own, with no shell, nicotina may not: the verb refuses, and the window says why.
+  (defun mw-pick (i)
+    (begin
+      (set at (str-concat "ui.items." (str i) "."))
+      (set kind (nic-sget (str-concat at "kind")))
+      (set name (nic-sget (str-concat at "name")))
+      (if (= (nic-sget (str-concat at "id")) "")
+        (mw-say "That file is no longer listed." #t)
+        (begin
+          (set look (mw-look kind (nic-sget (str-concat at "src")) (nic-cred "session")))
+          (set answer
+            (if (has? "request.main_window")
+              (try (app-set-main-window look) (catch (e) "alone"))
+              "refused"))
+          (state-set "ui.sent" (json-encode look))
+          (state-set "ui.answer" answer)
+          (if (= answer "granted")
+            (mw-say (str-concat "Your main window shows " name " now.") nil)
+            (if (= answer "asked")
+              (mw-say (str-concat "The shell asks you whether to show " name ": answer it there.") nil)
+              (if (= answer "alone")
+                (mw-say "Only libcvc's shell has a main window to change; here nicotina runs alone." #t)
+                (mw-say "The shell does not let nicotina change the main window (its Settings, or nicotina's Permissions...)." #t))))))))
+  (defun mw-init ()
+    (begin
+      (state-set "tree.mw_picker.open" 0)
+      (state-set "ui.kind" "image")
+      (state-set "ui.q" "")
+      (state-set "ui.pick" "")
+      (state-set "ui.busy" "")
+      (state-set "ui.answer" "")
+      (state-set "ui.title" "Your pictures and videos")
+      (state-set "ui.gen" 0)
+      (mw-clear)
+      (mw-say "" nil)))
+  ;; One frame: the command, if there is one; and a session gone out while the window lists its
+  ;; files empties it.
+  (defun mw-tick ()
+    (begin
+      (set cmd (nic-sget "ui.cmd"))
+      (if (and (not (nic-signed-in? "session")) (> (mw-int "ui.items") 0))
+        (begin (mw-clear) (mw-say "Sign in to TX.WTF to choose one of your pictures" nil)))
+      (if (!= cmd "")
+        (begin
+          (state-set "ui.cmd" "")
+          (if (= cmd "close")
+            (state-set "tree.mw_picker.open" 0)
+            (begin
+              (if (= cmd "open")
+                (begin
+                  (state-set "ui.title" (str-concat "Your pictures and videos on " (mw-host)))
+                  (state-set "tree.mw_picker.open" 1)
+                  (state-set "tree.mw_picker.raise" "1")))
+              (if (not (nic-signed-in? "session"))
+                (begin (mw-clear) (mw-say "Sign in to TX.WTF to choose one of your pictures" nil))
+                (if (or (= cmd "open") (= cmd "kind") (= cmd "search")) (mw-load #t)
+                  (if (= cmd "more") (mw-load nil)
+                    (if (= cmd "pick") (mw-pick (mw-int "ui.pick"))))))))
+          (state-set "ui.gen" (+ (mw-int "ui.gen") 1))))))
+
+init: (mw-init)
+on_tick: (mw-tick)
+
+windows:
+  - window: Your pictures and videos
+    id: mw_picker
+    bind: ui.title
+    closable: true
+    pos: [96, 64]
+    children:
+      - type: group
+        layout: {kind: horizontal}
+        children:
+          - radio_row: Show
+            bind: ui.kind
+            options: [Pictures, Videos]
+            values: [image, video]
+            on: (state-set "ui.cmd" "kind")
+            enabled_when: (!= (state-get "ui.busy") "1")
+      - type: group
+        layout: {kind: horizontal}
+        children:
+          - input_text: Name
+            bind: ui.q
+            on: (state-set "ui.cmd" "search")
+          - button: Find
+            on: (state-set "ui.cmd" "search")
+            enabled_when: (!= (state-get "ui.busy") "1")
+      # Four to a row. A tile is a picture and its name, or a video's name with its play mark; a
+      # click on it shows it behind your windows (with no clickable groups, its Use button).
+      - type: group
+        layout: {kind: grid, col_widths: ["25%", "25%", "25%", "25%"]}
+        children:
+          - type: group
+            repeat: (state-get "ui.items")
+            on_click: (if (has? "ui.group_click") (begin (state-set "ui.pick" "{i}") (state-set "ui.cmd" "pick")))
+            children:
+              - image: ""
+                bind: ui.items.{i}.tile
+                size: [112, 84]
+                fit: cover
+                visible_when: (and (has? "image.url") (= (state-get "ui.items.{i}.kind") "image"))
+              - text: ""
+                bind: ui.items.{i}.label
+              - button: Use
+                on: (begin (state-set "ui.pick" "{i}") (state-set "ui.cmd" "pick"))
+                visible_when: (not (has? "ui.group_click"))
+      - text: ""
+        bind: ui.msg
+        color: (if (= (state-get "ui.err") "1") "#e34948" "")
+      - type: group
+        layout: {kind: horizontal}
+        children:
+          - button: More
+            on: (state-set "ui.cmd" "more")
+            visible_when: (= (state-get "ui.more") "1")
+            enabled_when: (!= (state-get "ui.busy") "1")
+          - button: Close
+            on: (state-set "ui.cmd" "close")

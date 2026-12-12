@@ -31,9 +31,9 @@ depends:
     - name: nicotina-components
       version: "==0.0.1"
     - name: ari
-      version: ">=4.0.14"
+      version: ">=4.0.16"
     - name: arigl  # a window; in a terminal only ari is needed
-      version: ">=4.0.14"
+      version: ">=4.0.16"
   host_tools: []
 
 build:

@@ -171,8 +171,10 @@ jobs:
         run: |
           python3 tests/web_smoke.py ~/nicotina-web/share/arigl-web \
             ~/nicotina-ci/deps/share/libcvc/ariadne/components/shell.ari ~/nicotina-ci/playwright
-      # A feed of 30 phone-size pictures, one opened in the viewer, and Back (tests/web_media.py):
-      # the feed draws txwtf's previews, and Back fetches, decodes and uploads none of them again.
+      # A feed of 30 phone-size pictures, one opened in the viewer, Back, then the feed scrolled to
+      # its end (tests/web_media.py): the feed draws txwtf's previews, fetching those near its view
+      # (libcvc 4.0.16, transfix/libcvc#1777), Back fetches, decodes and uploads none of them again,
+      # and scrolled to its end the feed has fetched each picture once.
       # 40 s in the viewer: past the 30 s idle drop of arigl-web before 4.0.14, which libcvc 4.0.14's
       # media cache (transfix/libcvc#1760) made 5 minutes.
       - name: tests/web_media.py

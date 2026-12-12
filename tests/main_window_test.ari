@@ -1,0 +1,185 @@
+# tests/main_window_test.ari — the main-window picker (components/main_window.ari; libcvc's
+# docs/roadmap/ARIADNE_SHELL_SH18b.md 9) loaded as main.ari loads it, against tests/stub_txwtf.py.
+# This document stands in for the shell: its main_window: block is the look the picker asks to
+# change (settings.main_window, change: always, so a request is granted at once), and its load:
+# grants request.main_window. tests/run.sh runs it:
+#
+#   ari test --net-allow BASE --set sites.stub.instance=BASE tests/main_window_test.ari
+#
+# The tests run in order and share the state: signed out it lists nothing and says so; signed in
+# as ada, her pictures newest first a page at a time (the encrypted one left out), More to the
+# end, the Pictures / Videos switch, a search by name; a pick sends exactly the look the design
+# names, which the shell writes into its settings with the credential beside the source; a video
+# the same, muted by the shell; then one the shell asks about; and signed out again.
+# tests/run.sh checks the stub's log for the requests' queries.
+
+meta:
+  name: nicotina main window tests
+  min_libcvc: 4.0.16
+
+requires: [net, net.auth, json-parse, state-set-tree]
+
+import:
+  - ../share/nicotina/site.ari                 # site-cred-name, site-origin, site-host
+  - ../share/nicotina/components/api.ari       # nic-sget ...
+
+# The look the picker asks to change, as libcvc's shell.ari keeps the user's.
+main_window:
+  bind: settings.main_window
+
+functions: |
+  (defun base () (site-base (nic-sget "sites.stub.instance")))
+  ;; ui.cmd, then wait until the picker has done it (ui.gen counts up), 10 s at most.
+  (defun ask (cmd)
+    (begin
+      (set g (int (nic-sget "pick.ui.gen")))
+      (state-set "pick.ui.cmd" cmd)
+      (set n 0)
+      (while (and (< n 100) (<= (int (nic-sget "pick.ui.gen")) g))
+        (begin (sleep 0.1) (set n (+ n 1))))
+      (nic-sget "pick.ui.msg")))
+  ;; Wait until key holds v, 10 s at most; whether it came to.
+  (defun until (key v)
+    (begin
+      (set n 0)
+      (while (and (< n 50) (!= (nic-sget key) v)) (begin (sleep 0.2) (set n (+ n 1))))
+      (= (nic-sget key) v)))
+  (defun item (i k) (nic-sget (str-concat "pick.ui.items." (str i) "." k)))
+  (defun shown () (int (nic-sget "pick.ui.items")))
+  ;; The names the picker lists, in order, comma separated.
+  (defun names ()
+    (string.join (collections.map (collect (range (shown))) (lambda (i) (item i "name"))) ","))
+  (defun page () (if (has? "term") 8 12))
+  ;; The look the last pick sent (ui.sent, its JSON), and whether it is exactly KIND's look of
+  ;; file ID: show, KIND.src (the file by id at the site), KIND.auth (the site's credential) and
+  ;; KIND.fit cover, and nothing more.
+  (defun sent-is (kind id)
+    (let ((look (json-parse (nic-sget "pick.ui.sent"))))
+      (and (= (length (collections.dict-keys look)) 4)
+           (= (get-attr look "show") kind)
+           (= (get-attr look (str-concat kind ".src"))
+              (str-concat (base) "/social/files/" (str id) "/content"))
+           (= (get-attr look (str-concat kind ".auth")) (nic-sget "sessions.stub.cred"))
+           (= (get-attr look (str-concat kind ".fit")) "cover"))))
+
+# The holes' targets are there before the picker reads or writes through them (docs/COMPONENTS.md
+# 3.1): one site's session, signed out, and the picker's own state.
+init: |
+  (state-set "settings.main_window.change" "always")
+  (state-set "settings.main_window.show" "color")
+  (state-set-tree "sessions.stub" (dict "site" (base) "origin" (site-origin (base))
+                                        "host" (site-host (base)) "cred" (site-cred-name (base))
+                                        "state" "out"))
+  (state-set "pick.ui.cmd" "")
+
+windows:
+  - load: ../share/nicotina/components/main_window.ari
+    as: main_window
+    grants: [request.main_window]
+    link:
+      session: {to: sessions.stub, mode: ro}
+      ui: {to: pick.ui, mode: rw}
+
+tests:
+  signed_out_lists_nothing: |
+    (assert (= (ask "open") "Sign in to TX.WTF to choose one of your pictures") (nic-sget "pick.ui.msg"))
+    (assert (= (shown) 0) (str (shown)))
+    (assert (= (nic-sget "includes.main_window.tree.mw_picker.open") "1") "the window opens")
+  signs_in: |
+    (set r (http-request "POST" (str-concat (base) "/user/login")
+             (dict "headers" (dict "Content-Type" "application/json" "Accept" "application/json")
+                   "body" (json-encode (dict "username" "ada" "password" "correct horse"))
+                   "capture_auth" (dict "name" (nic-sget "sessions.stub.cred") "field" "token"))))
+    (assert (= (get-attr r "status") 200) (str (get-attr r "status")))
+    (state-set "sessions.stub.state" "in")
+  first_page_newest_first: |
+    (ask "open")
+    (set ns (names))
+    (assert (= (nic-sget "pick.ui.err") "") (nic-sget "pick.ui.msg"))
+    ;; 20 pictures, one encrypted: the first page is the newest page's less the encrypted one
+    (assert (= (int (nic-sget "pick.ui.total")) 20) (nic-sget "pick.ui.total"))
+    (assert (= (shown) (- (page) 1)) ns)
+    (assert (string.starts-with ns "harbour-dusk.png,kitchen-window.png,moth-wing.png,loom-cards.png,garden-steps.png,bridge-fog.png,tide-pool.png") ns)
+    (assert (not (string.contains ns "diary-scan")) "the encrypted picture is left out")
+    (assert (= (item 0 "id") "810") (item 0 "id"))
+    (assert (= (item 0 "kind") "image"))
+    (assert (= (item 0 "src") (str-concat (base) "/social/files/810/content")) (item 0 "src"))
+    (assert (= (item 0 "tile") (str-concat (site-origin (base)) "/uploads/library/harbour-dusk.png")) (item 0 "tile"))
+    (assert (= (nic-sget "pick.ui.more") "1") "more to come")
+    (assert (string.contains (nic-sget "pick.ui.msg") "1 encrypted, left out") (nic-sget "pick.ui.msg"))
+  more_to_the_end: |
+    (set before (shown))
+    (ask "more")
+    (assert (> (shown) before) (str (shown)))
+    (assert (= (item before "id") (str (- 810 (page)))) (item before "id"))
+    (set n 0)
+    (while (and (< n 5) (= (nic-sget "pick.ui.more") "1")) (begin (ask "more") (set n (+ n 1))))
+    (set ns (names))
+    (assert (= (shown) 19) ns)
+    (assert (string.ends-with ns "attic-light.png,fern.png,pier.png") ns)
+    (assert (= (nic-sget "pick.ui.more") "") "nothing more")
+  videos: |
+    (state-set "pick.ui.kind" "video")
+    (ask "kind")
+    (set ns (names))
+    (assert (= ns "waves.mp4,engine-run.mp4,night-drive.mp4") ns)
+    (assert (= (item 0 "kind") "video"))
+    (assert (= (item 0 "label") "▶ waves.mp4") (item 0 "label"))
+    (assert (= (item 0 "tile") "") "a video has no picture")
+    (assert (= (nic-sget "pick.ui.more") ""))
+  search_by_name: |
+    (state-set "pick.ui.kind" "image")
+    (state-set "pick.ui.q" "HARBOUR")
+    (ask "search")
+    (set ns (names))
+    (assert (= ns "harbour-dusk.png,harbour-noon.png") ns)
+    (state-set "pick.ui.q" "nothing-like-it")
+    (ask "search")
+    (assert (= (shown) 0))
+    (assert (string.contains (nic-sget "pick.ui.msg") "None of your pictures") (nic-sget "pick.ui.msg"))
+    (state-set "pick.ui.q" "")
+    (ask "search")
+  a_picture_sends_its_look: |
+    (state-set "pick.ui.pick" "1")
+    (assert (string.contains (ask "pick") "kitchen-window.png") (nic-sget "pick.ui.msg"))
+    (assert (= (nic-sget "pick.ui.answer") "granted") (nic-sget "pick.ui.answer"))
+    ;; exactly what the design names: show, the source by id, its credential, cover
+    (assert (sent-is "image" 809) (nic-sget "pick.ui.sent"))
+    ;; ... which the shell takes: written into its settings, with who set it
+    (assert (until "settings.main_window.image.src" (str-concat (base) "/social/files/809/content"))
+            (state-json "settings"))
+    (assert (= (nic-sget "settings.main_window.show") "image"))
+    (assert (= (nic-sget "settings.main_window.image.auth") (nic-sget "sessions.stub.cred")))
+    (assert (= (nic-sget "settings.main_window.image.fit") "cover"))
+    (assert (= (nic-sget "settings.main_window.set_by") "main_window") (nic-sget "settings.main_window.set_by"))
+  a_video_sends_its_look: |
+    (state-set "pick.ui.kind" "video")
+    (ask "kind")
+    (state-set "pick.ui.pick" "2")
+    (ask "pick")
+    (assert (= (nic-sget "pick.ui.answer") "granted") (nic-sget "pick.ui.answer"))
+    (assert (sent-is "video" 800) (nic-sget "pick.ui.sent"))
+    (assert (until "settings.main_window.video.src" (str-concat (base) "/social/files/800/content"))
+            (state-json "settings"))
+    (assert (= (nic-sget "settings.main_window.show") "video"))
+    (assert (= (nic-sget "settings.main_window.video.auth") (nic-sget "sessions.stub.cred")))
+    (assert (= (nic-sget "settings.main_window.video.fit") "cover"))
+    (assert (= (nic-sget "settings.main_window.video.muted") "1") "the shell mutes it")
+  # Under "Ask me" the shell asks the user, and nothing changes until they answer. (A refusal is
+  # libcvc's to test: the shell warns of it, and a warning ends an ari test run.)
+  the_shell_may_ask: |
+    (state-set "settings.main_window.change" "ask")
+    (state-set "pick.ui.pick" "0")
+    (assert (string.contains (ask "pick") "asks you") (nic-sget "pick.ui.msg"))
+    (assert (= (nic-sget "pick.ui.answer") "asked") (nic-sget "pick.ui.answer"))
+    (assert (sent-is "video" 812) (nic-sget "pick.ui.sent"))
+    (sleep 0.5)
+    (assert (= (nic-sget "settings.main_window.video.src") (str-concat (base) "/social/files/800/content"))
+            "nothing changed")
+  signed_out_again: |
+    (state-set "sessions.stub.state" "out")
+    (assert (until "pick.ui.items" "0") (str (shown)))
+    (assert (= (ask "open") "Sign in to TX.WTF to choose one of your pictures"))
+  closes: |
+    (ask "close")
+    (assert (= (nic-sget "includes.main_window.tree.mw_picker.open") "0"))

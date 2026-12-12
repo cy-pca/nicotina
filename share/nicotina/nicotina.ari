@@ -111,6 +111,7 @@ import:
   - ui/dm.ari
   - ui/mail.ari
   - ui/admin.ari
+  - ui/tz.ari                # the time zones the Site part offers
   - ui/stats.ari
   - site.ari                 # site-base, site-host, site-label, site-cred ...
 

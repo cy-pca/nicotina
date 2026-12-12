@@ -162,7 +162,15 @@ step() { # step NAME TEXT CHECK-TEXT...: wait for TEXT, then check the screen
 masks_passwords() {
   printf '%s\n' 'init: (state-set "p" "probe-text")' 'windows:' '  - window: P' '    children:' \
     '      - input_text: P' '        bind: p' '        password: true' >"$work/password-probe.ari"
-  "$ARI" snapshot --width 40 --height 6 "$work/password-probe.ari" 2>/dev/null | grep -qF '••••'
+  grep -qF '••••' <<<"$("$ARI" snapshot --width 40 --height 6 "$work/password-probe.ari" 2>/dev/null)"
+}
+
+# lacks NAME: ari check says main.ari's optional requirement NAME is one this ari doesn't provide.
+# Its output is read whole, once: grep -q on a pipe can SIGPIPE ari under pipefail, and the pipe's
+# failure then reads as the host having NAME.
+lacks() {
+  [ -n "${ari_check+x}" ] || ari_check=$("$ARI" check --net "$main" 2>&1 || true)
+  grep -qF -- "optional requirement $1" <<<"$ari_check"
 }
 
 # form_focus: give the form's first field the focus. A host with transfix/libcvc#906 does it
