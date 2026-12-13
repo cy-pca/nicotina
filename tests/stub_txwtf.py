@@ -2411,6 +2411,9 @@ def main():
                     help="serve DIR's tree at GET /web/PATH (a browser page at the site's origin)")
     ap.add_argument("--media-feed", metavar="DIR",
                     help="DIR/feed.json's posts, with DIR's pictures, at the top of the home feed")
+    ap.add_argument("--title", metavar="TITLE",
+                    help="the site's title (/site/title, /social/site-info), as its admin set it; "
+                    "{host} stands for the stub's own host and port")
     ap.add_argument("--post-html-file", metavar="FILE",
                     help="once FILE exists, a post of charles's at the top of the home feed, its "
                     "text FILE's HTML")
@@ -2457,6 +2460,8 @@ def main():
         state.live[TOKENS[user]] = user
     server = ThreadingHTTPServer((args.host, args.port), make_handler(state))
     port = server.server_address[1]
+    if args.title is not None:
+        ADMIN.site["title"] = args.title.replace("{host}", f"{args.host}:{port}")
     if args.port_file:
         with open(args.port_file + ".tmp", "w") as f:
             f.write(str(port))

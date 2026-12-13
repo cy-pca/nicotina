@@ -134,6 +134,8 @@ fi
 check "a page in a post: the shell says it is no document, nicotina copies the link" \
   "$out/shell-page.txt" "$base/apps/about.html"
 check_not "... and nothing opens" "$out/shell-page.txt" "Open about?" "about ["
+check "nicotina's window in the shell: titled by the site's name and its host" "$out/shell-page.txt" \
+  " TX.WTF ($hostport) "
 
 # 2 and 3. The application: opened at once, beside nicotina, with its badge; no session of
 # nicotina's reaches it.
