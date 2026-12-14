@@ -10,6 +10,14 @@ and with the errors tx.wtf answers that the schema doesn't list:
                              or 400 {"detail": "Access denied! (...)"}
   POST /user/login/2fa       {challenge, code} -> LoginResponse, or 400
   POST /user/logout          Bearer -> {"message": ...}; the token stops working
+  GET  /.well-known/openid-configuration  -> {issuer}: https://localhost (TX.WTF's without a
+                             local domain), or what POST /stub/issuer {issuer} set
+  POST /guest/challenge      -> {challenge, expires_in: 60}: single use
+  POST /guest/login          {device_key, challenge, signature} -> LoginResponse for the key's
+                             guest (made on first use: guest-<12 hex>, is_guest), its Ed25519
+                             signature of "txwtf-guest-v1\0" + issuer + "\0" + challenge checked;
+                             else 401 GuestLoginRefused. A guest gets a 403 GuestNotAllowed on
+                             every route but GUEST_ROUTES' (GET /user/, logout, /ws/ticket, DMs)
   GET  /user/                Bearer -> UserProfileResponse (the signed-in user), with the
                              avatar, header and card image URLs txwtf resolves (/uploads/...,
                              or its default avatar under /static/), emblems, presence and groups
@@ -259,7 +267,7 @@ def post_from_file():
         POST_HTML_FILE = None
         FEED.insert(0, post("charles", 390, "2026-10-31T09:00:00", html, None, (0, 0, 1, 12)))
 TOP_LEVEL = ("/user/", "/billing/", "/social/", "/uploads/", "/static/", "/notifications", "/ws/",
-             "/stub/",
+             "/stub/", "/guest/", "/.well-known/",
              "/search/", "/site/", "/group/", "/invite/", "/logs/", "/perms/", "/e2ee/",
              "/mail/", "/stats/")
 TWO_FACTOR_CODE = "123456"
@@ -1152,12 +1160,98 @@ class State:
         self.next_user = 100  # the ids of accounts made here (POST /user/register)
         self.verify_sent = set()  # who asked for an email verification code
         self.verified = set()  # who sent it back
+        self.guest_challenges = {}  # a /guest/challenge's challenge -> when it expires
+        self.guests = {}  # a device key (base64url) -> its guest's username
 
     def log(self, entry):
         if not self.log_path:
             return
         with self.lock, open(self.log_path, "a", encoding="utf-8") as f:
             f.write(json.dumps(entry) + "\n")
+
+
+# --- device-key guests: POST /guest/challenge and /guest/login, as TX.WTF 0.7.2 answers them -----
+# A guest signs "txwtf-guest-v1\0" + the site's OIDC issuer + "\0" + a single-use challenge with an
+# Ed25519 device key; the same key is always the same guest. The issuer is
+# GET /.well-known/openid-configuration's; TX.WTF's is https://<its local domain>, https://localhost
+# unless one is set, and /stub/issuer sets another for a test. Ed25519 (RFC 8032 section 5.1.7) is
+# checked here in pure Python, verify only, so the stub stays on the standard library.
+ISSUER = ["https://localhost"]
+GUEST_SIGNED = b"txwtf-guest-v1\0"
+# What a guest may call (TX.WTF's GUEST_ROUTES, the ones nicotina reaches); else a 403.
+GUEST_ROUTES = (("GET", "/user/"), ("POST", "/user/logout"), ("POST", "/ws/ticket"),
+                ("GET", "/social/dm/conversations"), ("POST", "/social/dm/conversations"))
+GUEST_ROUTE_PREFIXES = ("/social/dm/conversations/", "/user/by-username/")
+
+_P = 2**255 - 19
+_L = 2**252 + 27742317777372353535851937790883648493
+_D = -121665 * pow(121666, _P - 2, _P) % _P
+_I = pow(2, (_P - 1) // 4, _P)
+
+
+def _ed_add(a, b):
+    x1, y1, z1, t1 = a
+    x2, y2, z2, t2 = b
+    A, B = (y1 - x1) * (y2 - x2) % _P, (y1 + x1) * (y2 + x2) % _P
+    C, D = t1 * 2 * _D * t2 % _P, z1 * 2 * z2 % _P
+    E, F, G, H = B - A, D - C, D + C, B + A
+    return (E * F % _P, G * H % _P, F * G % _P, E * H % _P)
+
+
+def _ed_mul(s, pt):
+    q = (0, 1, 1, 0)
+    while s > 0:
+        if s & 1:
+            q = _ed_add(q, pt)
+        pt, s = _ed_add(pt, pt), s >> 1
+    return q
+
+
+def _ed_x(y, sign):
+    if y >= _P:
+        return None
+    x2 = (y * y - 1) * pow(_D * y * y + 1, _P - 2, _P) % _P
+    if x2 == 0:
+        return None if sign else 0
+    x = pow(x2, (_P + 3) // 8, _P)
+    if (x * x - x2) % _P:
+        x = x * _I % _P
+    if (x * x - x2) % _P:
+        return None
+    return _P - x if (x & 1) != sign else x
+
+
+def _ed_point(s):
+    y = int.from_bytes(s, "little")
+    sign, y = y >> 255, y & ((1 << 255) - 1)
+    x = _ed_x(y, sign)
+    return None if x is None else (x, y, 1, x * y % _P)
+
+
+_GY = 4 * pow(5, _P - 2, _P) % _P
+_G = (_ed_x(_GY, 0), _GY, 1, _ed_x(_GY, 0) * _GY % _P)
+
+
+def ed25519_verify(public, message, signature):
+    """Whether signature is public's Ed25519 signature of message (RFC 8032 5.1.7)."""
+    if len(public) != 32 or len(signature) != 64:
+        return False
+    a, r = _ed_point(public), _ed_point(signature[:32])
+    s = int.from_bytes(signature[32:], "little")
+    if a is None or r is None or s >= _L:
+        return False
+    h = int.from_bytes(hashlib.sha512(signature[:32] + public + message).digest(), "little") % _L
+    left, right = _ed_mul(s, _G), _ed_add(r, _ed_mul(h, a))
+    return ((left[0] * right[2] - right[0] * left[2]) % _P == 0
+            and (left[1] * right[2] - right[1] * left[2]) % _P == 0)
+
+
+def b64url_decode(s):
+    return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+
+
+def guest_route(method, path):
+    return (method, path) in GUEST_ROUTES or any(path.startswith(p) for p in GUEST_ROUTE_PREFIXES)
 
 
 def email_verified(username):
@@ -1229,6 +1323,7 @@ def profile_response(username):
         "post_count": u["post_count"],
         "status": u.get("status", "offline"),  # presence, raw: online, away, busy, ...
         "is_admin": u.get("is_admin", False),
+        "is_guest": u.get("is_guest", False),
         "storage_limit": None,
         "emblems": u.get("emblems", []),  # the profile's key is emblem_type (a post author's: type)
         "groups": [
@@ -1444,6 +1539,19 @@ def make_handler(state):
                 self.end_headers()
                 self.wfile.write(data)
                 return 200, None
+            # device-key guests (above): public, as TX.WTF's are
+            if method == "GET" and path == "/.well-known/openid-configuration":
+                return self.reply(200, {"issuer": ISSUER[0]}), None
+            if method == "POST" and path == "/stub/issuer":
+                ISSUER[0] = self.json_body().get("issuer", "https://localhost")
+                return self.reply(200, {"issuer": ISSUER[0]}), None
+            if method == "POST" and path == "/guest/challenge":
+                challenge = secrets.token_urlsafe(32)
+                with state.lock:
+                    state.guest_challenges[challenge] = time.time() + 60
+                return self.reply(200, {"challenge": challenge, "expires_in": 60}), None
+            if method == "POST" and path == "/guest/login":
+                return self.guest_login(), None
             if method == "POST" and path == "/stub/push":
                 return self.push(self.json_body() or {}), None
             if method == "GET" and path == "/stats/public":
@@ -1570,6 +1678,9 @@ def make_handler(state):
             user, refused = self.bearer_user()
             if refused:
                 return self.reply(401, {"detail": refused}), None
+            if USERS.get(user, {}).get("is_guest") and not guest_route(method, path):
+                return self.reply(403, {"detail": "Guests can't use this; sign in to an account "
+                                                  "(GuestNotAllowed)"}), user
             if ADMIN:
                 done = ADMIN.handle(self, method, unquote(path), query, user)
                 if done:
@@ -2155,6 +2266,41 @@ def make_handler(state):
                                     "invite_code": code}})
             state.log({"email_verify_sent": username, "to": email})
             return self.reply(200, login_response(username)["user"])
+
+        def guest_login(self):
+            """POST /guest/login {device_key, challenge, signature}: the challenge spent first, then
+            the signature checked; the key's guest (made on first use) signed in. Every refusal is
+            one 401, as TX.WTF's."""
+            b = self.json_body()
+            key, challenge, sig = b.get("device_key", ""), b.get("challenge", ""), b.get("signature", "")
+            with state.lock:
+                live = state.guest_challenges.pop(challenge, 0) > time.time()
+            try:
+                good = live and ed25519_verify(
+                    b64url_decode(key), GUEST_SIGNED + ISSUER[0].encode() + b"\0" + challenge.encode(),
+                    b64url_decode(sig))
+            except ValueError:
+                good = False
+            if not good:
+                state.log({"guest_login_refused": bool(live)})
+                return self.reply(401, {"detail": "Guest sign-in refused (GuestLoginRefused)"})
+            with state.lock:
+                name = state.guests.get(key)
+                if name is None:
+                    h = hashlib.sha256(key.encode()).hexdigest()
+                    name = "guest-" + h[:12]
+                    state.next_user += 1
+                    USERS[name] = {
+                        "id": state.next_user, "name": "guest-" + h[:4],
+                        "email": name + "@guest.invalid", "description": None, "post_count": 0,
+                        "created_time": "2026-12-14T12:00:00", "login_2fa_email_enabled": False,
+                        "force_password_change": False, "balance": "0E-10", "runway_days": None,
+                        "cents": 0, "groups": ["guests"], "is_guest": True,
+                    }
+                    state.guests[key] = name
+                state.live[token_of(name)] = name
+            state.log({"guest_login": name})
+            return self.reply(200, login_response(name))
 
         # --- live updates: /ws/events, and what the tests push through it -------------------
         def push(self, body):

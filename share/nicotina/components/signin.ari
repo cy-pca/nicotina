@@ -24,6 +24,7 @@ requires:
   - net.auth
   - json-parse
   - state-set-tree
+  - {name: device-sign-challenge, optional: true}  # session.ari's guest-account (3.13); ari check has none
 
 import:
   - ../site.ari              # site-base, site-url, site-label, site-cred ...

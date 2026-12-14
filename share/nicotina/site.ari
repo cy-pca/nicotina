@@ -56,6 +56,9 @@ functions: |
         whole)))
   ;; The credential a site's session token is kept under: txwtf.<host>, so each site keeps its own.
   (defun site-cred-name (base) (site-name "txwtf." (site-host base) ""))
+  ;; A site's own guest's token (components/session.ari's guest-account): txwtf-guest.<host>, apart
+  ;; from the account's, so an app sharing the account credential never sees a guest as signed in.
+  (defun site-guest-cred-name (base) (site-name "txwtf-guest." (site-host base) ""))
   ;; A site's key, which names what a host keeps for it in its state (sessions.<key>, slot_of.<key>):
   ;; its host in lower case, each character but a letter or a digit made _ (tx.wtf is tx_wtf,
   ;; 127.0.0.1:8000 is 127_0_0_1_8000).
@@ -71,8 +74,9 @@ functions: |
     (let ((name (site-cred-name base)))
       (if (net-auth-has? name base) name (if (net-auth-has? "txwtf" base) "txwtf" name))))
   ;; A session's site (docs/COMPONENTS.md 3.2): session.site its base URL, session.host,
-  ;; session.origin, session.key (site-key), and session.cred the credential its token is kept
-  ;; under. components/session.ari and nicotina.ari's use-site both set it this way.
+  ;; session.origin, session.key (site-key), session.cred the credential its token is kept under,
+  ;; and session.guest_cred its guest's (3.13); session.auth, the credential its calls carry when
+  ;; it isn't cred, is none yet. components/session.ari and nicotina.ari's use-site both set it.
   (defun site-use (url)
     (let ((b (site-base url)))
       (begin
@@ -81,4 +85,6 @@ functions: |
         (state-set "session.origin" (site-origin b))
         (state-set "session.key" (site-key b))
         (state-set "session.cred" (site-cred b))
+        (state-set "session.guest_cred" (site-guest-cred-name b))
+        (state-set "session.auth" "")
         b)))

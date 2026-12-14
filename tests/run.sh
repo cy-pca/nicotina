@@ -329,11 +329,12 @@ if "$ARI" test --help >/dev/null 2>&1 || grep -q "ari test" <<<"$("$ARI" 2>&1)";
   stub3_pid=$!
   for _ in $(seq 100); do [ -s "$work/port3" ] && break; sleep 0.05; done
   base3="http://127.0.0.1:$(cat "$work/port3" 2>/dev/null)"
-  "$ARI" test --net-allow "$base3" --set "sites.stub.instance=$base3" \
+  # CVC_DEVICE_KEY_FILE: the device key the site's own guest signs with (3.13), this run's only
+  CVC_DEVICE_KEY_FILE="$work/device-key" "$ARI" test --net-allow "$base3" --set "sites.stub.instance=$base3" \
     "$root/tests/session_test.ari" >"$out/session-test.txt" 2>&1
   echo "exit $?" >>"$out/session-test.txt"
   kill "$stub3_pid" 2>/dev/null
-  check "ari test: the session component (resume, guest, adopt, no token in state, traffic.live, sign-out)" \
+  check "ari test: the session component (resume, guest, adopt, no token in state, traffic.live, sign-out, the site's own guest)" \
     "$out/session-test.txt" "ok   " "exit 0"
 fi
 
@@ -512,7 +513,11 @@ kill "$stub4_pid" "$stub5_pid" "$stub6_pid" 2>/dev/null
   >"$out/check-host-signin.txt" 2>&1
 echo "exit $?" >>"$out/check-host-signin.txt"
 check "the sign-in mounted alone loads with no warning" "$out/check-host-signin.txt" "exit 0"
-check_not "... none at all" "$out/check-host-signin.txt" "warning"
+# ari check attaches no relay links, so the one thing it may lack is the session's optional
+# device key (the site's own guest, docs/COMPONENTS.md 3.13), which ari run and test have
+grep "warning" "$out/check-host-signin.txt" | grep -v "optional requirement device-sign-challenge" \
+  >"$out/check-host-signin-other.txt"
+check_not "... none at all (but the device key ari check lacks)" "$out/check-host-signin-other.txt" "warning"
 host_stub 9 ada
 base9="http://127.0.0.1:$(cat "$work/port9" 2>/dev/null)"
 "$ARI" snapshot --width 90 --height 24 --net-allow "$base9" "$root/tests/host_signin.ari" --instance "$base9" \
@@ -554,14 +559,17 @@ base11="http://127.0.0.1:$(cat "$work/port11" 2>/dev/null)"
 echo "exit $?" >>"$out/check-host-dm-keys.txt"
 check "the DMs mounted alone (session, sign-in, DMs) load with no warning where the host keeps keys" \
   "$out/check-host-dm-keys.txt" "exit 0"
-check_not "... none at all" "$out/check-host-dm-keys.txt" "warning"
+grep "warning" "$out/check-host-dm-keys.txt" | grep -v "optional requirement device-sign-challenge" \
+  >"$out/check-host-dm-keys-other.txt"
+check_not "... none at all (but the device key ari check lacks)" "$out/check-host-dm-keys-other.txt" "warning"
 "$ARI" check --net-allow "$base11" "$root/tests/host_dm.ari" --instance "$base11" \
   >"$out/check-host-dm.txt" 2>&1
 echo "exit $?" >>"$out/check-host-dm.txt"
-grep "warning" "$out/check-host-dm.txt" | grep -v "optional requirement e2ee-" >"$out/check-host-dm-other.txt"
+grep "warning" "$out/check-host-dm.txt" | grep -v -e "optional requirement e2ee-" \
+  -e "optional requirement device-sign-challenge" >"$out/check-host-dm-other.txt"
 check "... where it keeps none, it loads" "$out/check-host-dm.txt" "exit 0" \
   "optional requirement e2ee-seal"
-check_not "... warning of nothing but the e2ee-* verbs it lacks" "$out/check-host-dm-other.txt" "warning"
+check_not "... warning of nothing but the e2ee-* verbs and the device key it lacks" "$out/check-host-dm-other.txt" "warning"
 if command -v tmux >/dev/null; then
   kill "$stub11_pid" 2>/dev/null
   # ada's and grace's sessions, both live at one stub

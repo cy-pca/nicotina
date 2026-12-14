@@ -38,6 +38,7 @@ requires:
   - {name: app-open, optional: true}
   - {name: notify-read, optional: true}  # nicotina's own; this component posts nothing to the bell
   - {name: notify-clear-all, optional: true}
+  - {name: device-sign-challenge, optional: true}  # session.ari's guest-account (3.13); ari check has none
 
 import:
   - ../site.ari              # site-base, site-url, site-label, site-cred ...

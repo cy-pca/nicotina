@@ -94,6 +94,7 @@ requires:
   - {name: app-open, optional: true}
   - json-parse
   - state-set-tree
+  - {name: device-sign-challenge, optional: true}  # session.ari's guest-account (3.13); ari check has none
 
 import:
   - ui/controller.ari        # nic-init, nic-tick: the controller

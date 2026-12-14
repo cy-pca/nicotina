@@ -39,6 +39,7 @@ requires:
   - {name: e2ee-backup, optional: true}
   - {name: e2ee-restore, optional: true}
   - {name: e2ee-forget, optional: true}
+  - {name: device-sign-challenge, optional: true}  # session.ari's guest-account (3.13); ari check has none
 
 import:
   - ../site.ari              # site-base, site-url, site-label, site-cred ...
