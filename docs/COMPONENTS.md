@@ -575,7 +575,7 @@ sign-out and a switch of account from one place, `sessions.<key>.event`, which `
 
 | Key | What |
 |---|---|
-| `event.kind` | `signed_in` (a sign-in, on the form or a session the host made and handed over with `adopt`), `restored` (a session the host kept, resumed), `switched` (a sign-in as another account than the last one signed in here), `signed_out`, `expired` (the site refused the token) |
+| `event.kind` | `signed_in` (a sign-in, on the form or a session the host made and handed over with `adopt`), `restored` (a session the host kept, resumed), `switched` (a sign-in as another account than the last one signed in here), `signed_out`, `expired` (the site refused the token), `guest_in` (the site's own guest, 3.13) |
 | `event.user` | the account's username (for `expired` of a session never signed in this run, "") |
 | `event.host` | the site's host |
 | `event.seq` | one more for each event, written last: **the key a host watches** |
@@ -645,6 +645,48 @@ cy-pca/sublevels#122 and #123). Neither app mounts the other.
   Alone, Sites is the bar's menu as before (`tests/shell.sh` step 4). `tests/web_smoke.py` checks
   it in headless Chromium: such a page at the stub's origin, a sign-in on nicotina's form, nicotina's
   feed, and a second application answered as the same account (CI's `web` job).
+
+### 3.13 The site's own guest: a TX.WTF guest by the device key
+
+A host app may want a visitor's DMs without an account: the sublevels app's guests, with TX.WTF
+conversations of their own (sublevels' docs/CLIENT_DMS.md, DM3c). TX.WTF signs in such a guest
+by a challenge the device's key signs (`POST /guest/challenge`, then `POST /guest/login`, since
+TX.WTF 0.7.2). The same key is always the same guest, until it has been idle for TX.WTF's
+`guests.idle_days`. `session.cmd` `guest-account` does it, on a host with libcvc 4.0.17's
+`device-sign-challenge`.
+
+- **What's signed.** TX.WTF's bytes, `"txwtf-guest-v1\0" + issuer + "\0" + challenge`, signed with
+  the host's device key for the issuer, the URL TX.WTF checks the signature with: OIDC
+  discovery's `issuer`, `https://<its local domain>`. Deriving the key for the issuer means a site
+  keeps one guest whatever URL reached it.
+- **Only for the site itself.** It signs only for an issuer whose host is the site's own, or
+  `localhost` for a loopback site (127.0.0.1, ::1, localhost). So a discovery document never
+  picks which site's guest key the page signs for. It signs over https, or to a loopback site
+  only. A host without the verb signs nothing. Each refusal is a line in `session.guest_error`,
+  and the state stays as it was.
+- **Its own credential.** The token is kept under `session.guest_cred`, `txwtf-guest.<host>`,
+  never under the account's `txwtf.<host>`. So an app beside this one that shares the account's
+  credential (a shell's nicotina, 3.12) never sees a guest as signed in. While the guest is in,
+  `session.auth` names it, and `api.ari`'s calls (`nic-get`, `nic-send`) carry it. A sign-in
+  captures into, and the watch looks at, `session.cred` alone. The token is never in state.
+- **While in.**
+  - `session.state` is `guest-in`, `me.is_guest` is `"1"`, and the event is `guest_in` (3.11).
+  - The live connection (3.9) and the conversations' news (3.10) run as for an account. The
+    notifications don't: they aren't a guest's route.
+  - TX.WTF refuses a guest the routes that aren't a guest's (a 403), which isn't an ended session.
+  - A guest's session lasts 24 hours, so the session signs in again (the same guest) after 23,
+    or on a 401.
+- **Ended.** A sign-out logs the guest out and forgets its credential. A sign-in to an account
+  (the form, `adopt`, or a sibling app's) replaces the guest and forgets its credential. Merging a
+  guest's conversations into the account isn't done: TX.WTF's `/guest/merge` takes the guest's
+  token in a body, which a document never holds.
+- **Tested** in `tests/session_test.ari`, against `tests/stub_txwtf.py`, which checks the
+  Ed25519 signature as TX.WTF does:
+  - an issuer on another host refused, with nothing signed or bound;
+  - the site's own guest signed in, under its own credential, with no token in state;
+  - a 403 not an ended session;
+  - the same device, the same guest;
+  - an account replacing it.
 
 ## 4. What a host gets, and what it doesn't
 

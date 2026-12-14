@@ -14,10 +14,16 @@
 #
 #   site host origin key cred   the site (site.ari's site-use); cred names the credential the
 #                               host keeps the token under. The token itself is never in state.
+#   guest_cred auth   the credential the site's own guest's token is kept under (txwtf-guest.<host>,
+#             3.13), and the one the session's calls carry when it isn't cred: guest_cred while
+#             guest-in, else "" (api.ari's nic-auth). guest_error says why guest-account didn't
+#             sign one in.
 #   event.*   the sign-in events, the contract an outer app watches (docs/COMPONENTS.md 3.11):
-#             kind (signed_in, restored, switched, signed_out, expired), user, host, and seq, one
-#             more each time. state, reason and gen below stay readable, but aren't the contract.
-#   state     boot | out | guest | in
+#             kind (signed_in, restored, switched, signed_out, expired, and guest_in: the site's
+#             own guest, 3.13), user, host, and seq, one more each time. state, reason and gen
+#             below stay readable, but aren't the contract.
+#   state     boot | out | guest | guest-in | in (guest: no account; guest-in: a TX.WTF guest of
+#             its own, signed in by the host's device key, 3.13)
 #   reason    why it is out: none (no session kept), signed-out, expired, unreachable: ...,
 #             failed: HTTP n
 #   gen       counts the changes of state, so a view can tell one happened
@@ -54,6 +60,7 @@
 #   signin-done  a sign-in captured a token under session.cred: in, or out with why
 #   adopt        the same, for a token the host document captured itself (3.8)
 #   guest        no account: the public routes only (3.7)
+#   guest-account  a TX.WTF guest of its own for this device (3.13): guest-in, or guest_error
 #   signed-out   someone posted /user/logout and dropped the credential: out
 #   expired      someone saw the site refuse the token: the credential dropped, out
 #   signout      this posts /user/logout and drops the credential itself: out
@@ -75,6 +82,9 @@ requires:
   - net.auth
   - json-parse
   - state-set-tree
+  # the site's own guest (guest-account, 3.13): libcvc 4.0.17's, on a host that runs a document
+  # (ari run, test, snapshot, arigl, arigl-web); not ari check, which joins nothing
+  - {name: device-sign-challenge, optional: true}
 
 import:
   - ../site.ari              # site-use, site-base, site-cred ...
@@ -117,6 +127,7 @@ functions: |
       (state-set "session.alerts.count" "")
       (ses-traffic-reset)
       (state-set "session.traffic.want" "")
+      (state-set "session.auth" "")
       (ses-state "out" reason)))
   ;; The site as its own sign-in page shows it (GET /social/site-info, no sign-in needed), or its
   ;; title alone (GET /site/title) where it has no site-info. The logo only where the host draws
@@ -155,9 +166,11 @@ functions: |
   ;; signed in here is switched.
   (defun ses-account () (ses-account-as "signed_in"))
   (defun ses-account-as (kind)
-    (let ((r (nic-get "session" "/user/")))
+    (let ((r (begin (state-set "session.auth" "") (nic-get "session" "/user/"))))
       (if (nic-ok? r)
         (begin
+          ;; a guest of the site's own, if any, is done with (3.13): an account replaces it
+          (ses-guest-forget)
           (state-set-tree "session.me" (nic-account-of "session" (nic-json r)))
           (if (!= (nic-sget "session.news.dm_primed") "1") (try (ses-dms) (catch (e) nil)))
           (ses-state "in" "")
@@ -188,7 +201,7 @@ functions: |
   ;; session.cred_had is what the last frame saw, "1" or "0".
   (defun ses-watch ()
     (let ((st (nic-sget "session.state")) (cred (nic-cred "session")) (site (nic-site "session")))
-      (if (and (!= cred "") (!= site "") (or (= st "in") (= st "out") (= st "guest")))
+      (if (and (!= cred "") (!= site "") (or (= st "in") (= st "out") (= st "guest") (= st "guest-in")))
         (let ((have (if (net-auth-has? cred site) "1" "0")) (had (nic-sget "session.cred_had")))
           (begin
             (if (!= have had) (state-set "session.cred_had" have))
@@ -214,10 +227,104 @@ functions: |
       (state-set "session.caps.save" (if (has? "save-url") "1" ""))
       (state-set "session.caps.asked" "1")))
   (defun ses-signout ()
+    (if (ses-guest?)
+      (begin
+        (http-request "POST" (str-concat (nic-site "session") "/user/logout") (dict "auth" (nic-auth "session")))
+        (ses-guest-forget)
+        (ses-out "signed-out"))
+      (begin
+        (http-request "POST" (str-concat (nic-site "session") "/user/logout") (dict "auth" (nic-cred "session")))
+        (net-auth-forget (nic-cred "session"))
+        (ses-out "signed-out"))))
+  ;; --- a TX.WTF guest of its own (docs/COMPONENTS.md 3.13) ----------------------------------
+  ;; session.cmd guest-account: the site's guest for this device. TX.WTF signs one in by a
+  ;; challenge its device key signs (POST /guest/challenge, then POST /guest/login): libcvc's
+  ;; (device-sign-challenge ISSUER CHALLENGE), 4.0.17, its key derived for the issuer, so a site
+  ;; keeps one guest whatever URL reached it. The token is kept under session.guest_cred, never
+  ;; session.cred: an app beside this one that shares the account's credential (a shell's
+  ;; nicotina) never sees a guest as signed in. In: state guest-in, session.auth names it (the
+  ;; views' calls carry it), me.is_guest 1, the event guest_in; signed in again a day on (TX.WTF's
+  ;; guest sessions last 24 h) or on a 401. It signs only:
+  ;;   - for an issuer (OIDC discovery's, the URL TX.WTF checks the signature with) whose host is
+  ;;     the site's own, or localhost for a loopback site: a discovery document never picks which
+  ;;     site's guest key is signed for;
+  ;;   - over https, or to a loopback site;
+  ;;   - on a host with the verb (has? "device-sign-challenge").
+  ;; Else session.guest_error says why, and nothing is signed.
+  (defun ses-guest? () (= (nic-sget "session.state") "guest-in"))
+  (defun ses-signed? () (or (= (nic-sget "session.state") "in") (ses-guest?)))
+  ;; A host as site-host gives it, without its port: 127.0.0.1:8086 is 127.0.0.1, [::1]:80 [::1].
+  (defun ses-host-name (h)
+    (if (string.starts-with h "[")
+      (str-concat (car (string.split h "]")) "]")
+      (car (string.split h ":"))))
+  (defun ses-loopback? (h)
+    (or (= h "127.0.0.1") (= h "[::1]") (= h "localhost")))
+  ;; The guest's token forgotten, and the calls back on the account's credential.
+  (defun ses-guest-forget ()
+    (let ((gc (nic-sget "session.guest_cred")))
+      (begin
+        (if (and (!= gc "") (net-auth-has? gc (nic-site "session"))) (net-auth-forget gc))
+        (state-set "session.auth" ""))))
+  ;; A guest not signed in: why, and the state as it was (gen counted on, so a view sees the line);
+  ;; a guest that was in, whose renewal failed, is out.
+  (defun ses-guest-fail (why)
     (begin
-      (http-request "POST" (str-concat (nic-site "session") "/user/logout") (dict "auth" (nic-cred "session")))
-      (net-auth-forget (nic-cred "session"))
-      (ses-out "signed-out")))
+      (state-set "session.guest_error" why)
+      (if (ses-guest?)
+        (begin (ses-guest-forget) (ses-out (str-concat "guest: " why)))
+        (ses-state (nic-sget "session.state") (nic-sget "session.reason")))
+      nil))
+  (defun ses-guest-account ()
+    (begin
+      (set site (nic-site "session"))
+      (set host (ses-host-name (site-host site)))
+      (state-set "session.guest_error" "")
+      (if (= (nic-sget "session.state") "in") (return nil))  ; an account is signed in
+      (if (not (has? "device-sign-challenge"))
+        (return (ses-guest-fail "this host can't sign in a guest (it has no device key)")))
+      (if (not (or (string.starts-with site "https://") (ses-loopback? host)))
+        (return (ses-guest-fail (str-concat (nic-sget "session.host") " isn't https, so no guest there"))))
+      (set d (http-get (str-concat site "/.well-known/openid-configuration")
+                       (dict "headers" (dict "Accept" "application/json"))))
+      (set issuer (if (nic-ok? d) (string.trim (nic-text (nic-opt (nic-json d) "issuer" ""))) ""))
+      (set ihost (if (= issuer "") "" (ses-host-name (site-host (site-base issuer)))))
+      (if (not (and (!= ihost "") (or (= ihost host) (and (ses-loopback? host) (= ihost "localhost")))))
+        (return (ses-guest-fail (str-concat (nic-sget "session.host") " names "
+                                            (if (= issuer "") "no issuer" issuer)
+                                            " as its issuer, so no guest there"))))
+      (set c (http-request "POST" (str-concat site "/guest/challenge")
+                           (dict "headers" (dict "Accept" "application/json"))))
+      (if (not (nic-ok? c))
+        (return (ses-guest-fail (str-concat "no guest challenge: HTTP " (str (nic-status c))))))
+      (set challenge (nic-text (nic-opt (nic-json c) "challenge" "")))
+      (set signed (try (device-sign-challenge issuer challenge) (catch (e) nil)))
+      (if (= (type-of signed) "nil") (return (ses-guest-fail "the device key couldn't sign")))
+      (set gc (nic-sget "session.guest_cred"))
+      (set r (http-request "POST" (str-concat site "/guest/login")
+               (dict "headers" (dict "Accept" "application/json" "Content-Type" "application/json")
+                     "body" (json-encode (dict "device_key" (get-attr signed "key")
+                                               "challenge" challenge
+                                               "signature" (get-attr signed "signature")))
+                     "capture_auth" (dict "name" gc "field" "token"))))
+      (if (not (and (nic-ok? r) (get-attr r "captured")))
+        (return (ses-guest-fail (str-concat "the site refused the guest: HTTP " (str (nic-status r))))))
+      (state-set "session.auth" gc)
+      (state-set "session.guest_renew" (+ (time-now) 82800))  ; 23 h: TX.WTF's guest session is 24
+      (set u (nic-get "session" "/user/"))
+      (if (not (nic-ok? u))
+        (begin
+          (ses-guest-forget)
+          (return (ses-guest-fail (str-concat "the guest couldn't be read: HTTP " (str (nic-status u)))))))
+      (set was (nic-sget "session.state"))
+      (set prev (nic-sget "session.me.username"))
+      (state-set-tree "session.me" (nic-account-of "session" (nic-json u)))
+      (if (!= (nic-sget "session.news.dm_primed") "1") (try (ses-dms) (catch (e) nil)))
+      (ses-state "guest-in" "")
+      ;; signed in again as the same guest (a renewal): no second event
+      (if (not (and (= was "guest-in") (= prev (nic-sget "session.me.username"))))
+        (ses-event "guest_in" (nic-sget "session.me.username")))
+      true))
   ;; --- live updates: txwtf's /ws/events (docs/COMPONENTS.md 3.9) --------------------------
   ;; While in, one WebSocket to the site for this account's notifications (a new DM is one too):
   ;; a single-use ticket (POST /ws/ticket) in the URL, never the session's token. session.live:
@@ -313,9 +420,11 @@ functions: |
               (ses-live-later (nic-text (nic-opt c "error" ""))))))
         (if (or (= (nic-status r) 404) (= (nic-status r) 405))
           (ses-live "none")
-          (if (or (= (nic-status r) 401) (= (nic-status r) 403))
-            (ses-forget-out "expired")
-            (ses-live-later (str-concat "HTTP " (str (nic-status r)))))))))
+          (if (and (ses-guest?) (= (nic-status r) 401))
+            (state-set "session.cmd" "guest-account")  ; the guest's session ended: in again
+            (if (and (not (ses-guest?)) (or (= (nic-status r) 401) (= (nic-status r) 403)))
+              (ses-forget-out "expired")
+              (ses-live-later (str-concat "HTTP " (str (nic-status r))))))))))
   ;; What has come in on the socket, 20 messages a frame at most; ws-poll never waits.
   (defun ses-live-drain ()
     (let ((h (nic-sget "session.ws")))
@@ -357,7 +466,7 @@ functions: |
             (if (= v "none") (str-concat h ": not live, asked every 30 s") ""))))))
   ;; Each frame: connect while in, drain while connected, close once out.
   (defun ses-live-step ()
-    (if (= (nic-sget "session.state") "in")
+    (if (ses-signed?)
       (if (not (has? "ws-open")) (ses-live "none")
         (if (!= (nic-sget "session.ws") "") (begin (ses-live-drain) (ses-traffic-step))
           (if (and (!= (nic-sget "session.live") "none")
@@ -466,11 +575,11 @@ functions: |
     (begin
       (state-set "session.news.seen_kick" (nic-sget "session.news.kick"))
       (state-set "session.news.next" (+ (time-now) 30))
-      (ses-alerts)
+      (if (not (ses-guest?)) (ses-alerts))  ; /notifications isn't a guest's (3.13)
       (ses-dms)))
   ;; Whether it's time to look: an event since the last look, while live; else every 30 s.
   (defun ses-news-due? ()
-    (and (= (nic-sget "session.state") "in")
+    (and (ses-signed?)
          (if (= (nic-sget "session.live") "on")
            (!= (nic-sget "session.news.kick") (nic-sget "session.news.seen_kick"))
            (>= (time-now) (float (if (= (nic-sget "session.news.next") "") 0 (nic-sget "session.news.next")))))))
@@ -493,8 +602,10 @@ functions: |
               (if (= cmd "credential") (if (!= (nic-sget "session.state") "in") (ses-account)))
               (if (= cmd "credential-gone") (if (= (nic-sget "session.state") "in") (ses-out "signed-out")))
               (if (= cmd "guest") (begin (state-set-tree "session.me" (dict)) (ses-state "guest" "")))
+              (if (= cmd "guest-account") (ses-guest-account))
               (if (= cmd "signed-out") (ses-out "signed-out"))
-              (if (= cmd "expired") (ses-forget-out "expired"))
+              ;; a guest's session ended: in again, as the same guest (3.13)
+              (if (= cmd "expired") (if (ses-guest?) (ses-guest-account) (ses-forget-out "expired")))
               (if (= cmd "signout") (ses-signout))
               ;; what's new, asked now (a view did something that changes it)
               (if (= cmd "news") (ses-news)))
@@ -520,6 +631,10 @@ init: |
 
 on_tick: |
   (if (!= (nic-sget "session.caps.asked") "1") (ses-caps))
+  ;; a guest's session, signed in again before TX.WTF's 24 h are up (3.13)
+  (if (and (ses-guest?) (= (nic-sget "session.cmd") "")
+           (>= (time-now) (float (if (= (nic-sget "session.guest_renew") "") 0 (nic-sget "session.guest_renew")))))
+    (state-set "session.cmd" "guest-account"))
   (ses-step)
   (if (and (!= (nic-sget "session.busy") "1") (= (nic-sget "session.cmd") "")) (ses-watch))
   (if (!= (nic-sget "session.busy") "1") (ses-live-step))
