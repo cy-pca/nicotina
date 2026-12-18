@@ -109,7 +109,8 @@ units:
                     color: [0.6, 0.6, 0.6]
           # The groups, and on the profile view the action bar at the end of the card: on your
           # own profile Refresh and Sign out, and Admin for an instance's administrator
-          # (ui/admin.ari); on another's Follow or Unfollow, then Message (a direct message).
+          # (ui/admin.ari); on another's Follow or Unfollow, Message (a direct message), then Block
+          # or Unblock.
           - type: group
             layout: {kind: horizontal}
             children:
@@ -133,6 +134,14 @@ units:
               - button: Message
                 on: (state-set "ui.cmd" "dm-with")
                 visible_when: (and (= "{actions}" "1") (!= (state-get "prof.self") "1"))
+              # Block: they can't call you, or start a conversation with you, and their posts
+              # leave your feeds (POST /social/block/{id}); Unblock undoes it.
+              - button: Block
+                on: (state-set "ui.cmd" "block")
+                visible_when: (and (= "{actions}" "1") (!= (state-get "prof.self") "1") (!= (state-get "prof.blocked") "1"))
+              - button: Unblock
+                on: (state-set "ui.cmd" "unblock")
+                visible_when: (and (= "{actions}" "1") (!= (state-get "prof.self") "1") (= (state-get "prof.blocked") "1"))
 
   profile_view:
     type: group
@@ -143,7 +152,7 @@ units:
       # label even when it is empty (a lone ":"), so it has one.
       - radio_row: Show
         bind: ui.tab
-        options: (if (= (state-get "prof.self") "1") (list "Posts" "Replies" "Balances" "Settings") (list "Posts" "Replies"))
+        options: (if (= (state-get "prof.self") "1") (list "Posts" "Replies" "Balances" "Settings" "Calls") (list "Posts" "Replies"))
         on: (state-set "ui.cmd" "tab")
       - separator
       # Posts and Replies, a page of them, newest first. In a window, cards (ui/card.ari), as the
@@ -253,6 +262,68 @@ units:
                 bind: set.email_note
                 color: [0.6, 0.6, 0.6]
                 visible_when: (!= (state-get "set.email_note") "")
+      # Calls: who can call you, and whom you've blocked (TX.WTF's GET/PUT /calls/policy,
+      # GET /social/blocks). Each choice is saved at once, as the content filter is; the
+      # countries with Save. A call your rules refuse only ever says "unavailable" to its caller.
+      - type: group
+        visible_when: (= (state-get "ui.tab") "Calls")
+        children:
+          - text: ""
+            bind: calls.head
+          - type: group
+            visible_when: (= (state-get "calls.v") "1")
+            children:
+              - combo: Who can call
+                bind: calls.from
+                options: ["everyone", "accounts, not guests", "your contacts"]
+                values: ["everyone", "accounts", "contacts"]
+                on: (state-set "ui.cmd" "calls-save")
+              - combo: Guests
+                bind: calls.anonymous
+                options: ["may call you", "may not call you"]
+                values: ["allow", "block"]
+                on: (state-set "ui.cmd" "calls-save")
+              - combo: Guests' DMs
+                bind: calls.dms_guests
+                options: ["may start one with you", "may not"]
+                values: ["allow", "block"]
+                on: (state-set "ui.cmd" "calls-save")
+              - combo: In a call
+                bind: calls.in_call
+                options: ["mutual follows see it", "shown as busy"]
+                values: ["mutuals", "busy"]
+                on: (state-set "ui.cmd" "calls-save")
+              - combo: Countries
+                bind: calls.countries_mode
+                options: ["any", "not from these", "only from these"]
+                values: ["off", "deny", "allow"]
+                on: (state-set "ui.cmd" "calls-save")
+              - type: group
+                layout: {kind: horizontal}
+                visible_when: (!= (state-get "calls.countries_mode") "off")
+                children:
+                  - input_text: Codes
+                    bind: calls.countries
+                  - button: Save
+                    on: (state-set "ui.cmd" "calls-save")
+                    tooltip: Two-letter codes, such as US, CA
+          - text: ""
+            bind: calls.note
+            color: [0.6, 0.6, 0.6]
+          - separator
+          - text: ""
+            bind: calls.blocked_head
+          - type: group
+            repeat: (state-get "calls.blocked")
+            children:
+              - type: group
+                layout: {kind: horizontal}
+                children:
+                  - text: ""
+                    bind: calls.blocked.{i}.line
+                  - text: "  "
+                  - button: Unblock
+                    on: (begin (state-set "calls.arg" (state-get "calls.blocked.{i}.id")) (state-set "ui.cmd" "calls-unblock"))
 
   details_window:
     window: Details
@@ -377,6 +448,73 @@ functions: |
                   (fail (str-concat "Couldn't load your content filter (HTTP "
                                     (str (status r)) ")."))))
               nil))))))
+  ;; The Calls tab: your call rules on this site (GET /calls/policy, TX.WTF's C1d: who may
+  ;; call you, guests, guests' DMs, who sees you in a call, countries), and whom you've blocked
+  ;; (GET /social/blocks). A site with no call rules (txwtf before 0.7.2) says so.
+  (defun calls-note ()
+    (if (= (sget "calls.from") "contacts")
+      "Contacts: people you follow who follow you back, and anyone who wrote to you in a DM."
+      "A call these rules refuse only ever says 'unavailable' to its caller."))
+  (defun load-calls ()
+    (let ((r (get-authed "/calls/policy")))
+      (begin
+        (if (ok? r)
+          (let ((p (reply-json r)))
+            (begin
+              (state-set "calls.from" (text (opt p "from" "everyone")))
+              (state-set "calls.anonymous" (text (opt p "anonymous" "allow")))
+              (state-set "calls.dms_guests" (text (opt (opt p "dms" (dict)) "guests" "allow")))
+              (state-set "calls.in_call" (text (opt p "in_call" "mutuals")))
+              (state-set "calls.countries_mode" (text (opt p "countries_mode" "off")))
+              (state-set "calls.countries" (string.join (opt p "countries" (list)) ", "))
+              (state-set "calls.v" "1")
+              (state-set "calls.head" "Who can call you here, and message you as a guest:")
+              (state-set "calls.note" (calls-note))))
+          (begin
+            (state-set "calls.v" "")
+            (state-set "calls.head" "")
+            (state-set "calls.note"
+              (if (or (= (status r) 404) (= (status r) 405)) "This site has no call settings."
+                "Couldn't load your call settings."))))
+        (let ((b (load-blocks)))
+          (if (or (ok? r) (= (status r) 404) (= (status r) 405)) b
+            (begin
+              (if (session-over? r) (session-over)
+                (if (= (status r) 0) (unreachable r)
+                  (fail (str-concat "Couldn't load your call settings (HTTP " (str (status r)) ")."))))
+              nil))))))
+  ;; Whom you've blocked: GET /social/blocks, a row each with Unblock. True when it loaded.
+  (defun load-blocks ()
+    (let ((r (get-authed "/social/blocks?limit=50")))
+      (if (ok? r)
+        (let ((rows (opt (reply-json r) "blocked_users" (list))))
+          (begin
+            (state-set-tree "calls.blocked"
+              (collections.map rows
+                (lambda (b)
+                  (dict "id" (text (opt b "blocked_id" ""))
+                        "line" (clip (str-concat "@" (text (opt b "blocked_username" ""))
+                                                 (if (is-string (opt b "blocked_name" nil))
+                                                   (str-concat "  " (opt b "blocked_name" "")) ""))
+                                     60)))))
+            (state-set "calls.blocked_head"
+              (if (= (length rows) 0) "You haven't blocked anyone."
+                (str-concat "Blocked (" (str (length rows)) "): they can't call you or start a DM with you.")))
+            true))
+        (begin
+          (state-set-tree "calls.blocked" (list))
+          (state-set "calls.blocked_head" "Couldn't load whom you've blocked.")
+          nil))))
+  ;; The Calls tab's choices as GET /calls/policy names them, for PUT; the countries from the
+  ;; text, split at commas and spaces.
+  (defun calls-body ()
+    (dict "from" (sget "calls.from") "anonymous" (sget "calls.anonymous")
+          "in_call" (sget "calls.in_call") "countries_mode" (sget "calls.countries_mode")
+          "countries" (collections.filter
+                        (collections.map (string.split (string.replace (sget "calls.countries") "," " ") " ")
+                                         (lambda (c) (string.upper (string.trim c))))
+                        (lambda (c) (!= c "")))
+          "dms" (dict "guests" (sget "calls.dms_guests"))))
   ;; Your email address on the Settings tab (session.me.email, session.me.email_verified: GET /user/), and
   ;; whether Send code and Verify are offered: only until it is verified, and never for a
   ;; brokered account's placeholder address ("-").
@@ -396,6 +534,8 @@ functions: |
         (begin (show-cards (list)) (state-set "tab.empty" "") true)
       (if (= tab "Settings")
         (begin (show-cards (list)) (state-set "tab.empty" "") (email-settings) (load-read-level))
+      (if (= tab "Calls")
+        (begin (show-cards (list)) (state-set "tab.empty" "") (load-calls))
         (let ((r (get-authed (str-concat "/social/timeline/user/" (text (state-get "prof.id"))
                                          (if (= tab "Posts")
                                            (str-concat "?include_replies=false&limit=" (text (PAGE)))
@@ -429,7 +569,7 @@ functions: |
                 (if (= (status r) 0) (unreachable r)
                   (fail (str-concat "Couldn't load the " (string.lower tab) " (HTTP "
                                     (str (status r)) ")."))))
-              nil)))))))
+              nil))))))))
 
   ;; Who is signed in: GET /user/. True when it came back. With own, the profile view shows
   ;; it too.
@@ -453,14 +593,17 @@ functions: |
   (defun load-user (id)
     (let ((r (get-authed (str-concat "/user/profile/" (text id)))))
       (if (ok? r)
-        (let ((d (profile-of (reply-json r) 23))
-              (f (get-authed (str-concat "/social/follow/check/" (text id)))))
+        (let ((d (profile-of (reply-json r) 34))
+              (f (get-authed (str-concat "/social/follow/check/" (text id))))
+              (b (get-authed (str-concat "/social/block/check/" (text id)))))
           (begin
             (state-set-tree "prof"
               (collections.dict-merge d (dict "self" ""
                                               "following" (if (and (ok? f) (opt (reply-json f) "is_following" nil)) "1" "")
+                                              "blocked" (if (and (ok? b) (opt (reply-json b) "is_blocked" nil)) "1" "")
                                               "bg_pic_shown" "")))
-            (if (or (= (state-get "ui.tab") "Balances") (= (state-get "ui.tab") "Settings"))
+            (if (or (= (state-get "ui.tab") "Balances") (= (state-get "ui.tab") "Settings")
+                    (= (state-get "ui.tab") "Calls"))
               (state-set "ui.tab" "Posts"))
             (state-set "tab.offset" 0)
             (load-tab)))
@@ -496,7 +639,8 @@ functions: |
       (begin (say "Loading the profile...") (load-user id))))
   ;; A profile's commands (nicotina's controller and the profile component run them): profile,
   ;; yours; user, user.want's; tab, older, newer; read-level; email-send, email-verify; follow,
-  ;; unfollow; dm-with, a conversation with the account shown.
+  ;; unfollow; dm-with, a conversation with the account shown; calls-save, calls-unblock (the
+  ;; Calls tab); block, unblock (the account shown).
   (defun profile-cmd (cmd)
     (begin
       ;; Your email address (the profile's Settings): Send code emails a code (POST
@@ -551,6 +695,35 @@ functions: |
                   (state-set "set.note" (read-level-note got))
                   (say (str-concat "Content filter: " (level-name got) "."))))
               (act-failed r "change your content filter")))))
+      ;; The Calls tab: PUT /calls/policy with every choice (a bad country is TX.WTF's 400,
+      ;; said as it says it), then what it kept.
+      (if (= cmd "calls-save")
+        (let ((r (send-authed "PUT" "/calls/policy" (calls-body))))
+          (if (ok? r)
+            (let ((p (reply-json r)))
+              (begin
+                (state-set "calls.countries" (string.join (opt p "countries" (list)) ", "))
+                (state-set "calls.note" (calls-note))
+                (say "Call settings saved.")))
+            (if (= (status r) 400)
+              (let ((d (detail-of r)))
+                (begin
+                  (state-set "calls.note" (clip (if (= d "") "That wasn't saved." d) (WIDE)))
+                  (fail (clip (str-concat "Not saved: " (if (= d "") "check the countries." d)) 70))))
+              (act-failed r "save your call settings")))))
+      ;; Unblock, from the Calls tab's list (calls.arg) or another's profile (prof.id); Block,
+      ;; from the profile.
+      (if (or (= cmd "calls-unblock") (= cmd "block") (= cmd "unblock"))
+        (let ((id (text (if (= cmd "calls-unblock") (state-get "calls.arg") (state-get "prof.id")))))
+          (let ((r (send-authed (if (= cmd "block") "POST" "DELETE") (str-concat "/social/block/" id) nil)))
+            (if (ok? r)
+              (begin
+                (if (= cmd "calls-unblock") (load-blocks)
+                  (state-set "prof.blocked" (if (= cmd "block") "1" "")))
+                (say (if (= cmd "block")
+                       (str-concat "Blocked " (state-get "prof.handle") ": no calls or new DMs from them.")
+                       "Unblocked.")))
+              (act-failed r (if (= cmd "block") "block them" "unblock them"))))))
       (if (or (= cmd "follow") (= cmd "unfollow"))
         (let ((id (text (state-get "prof.id"))))
           (let ((r (if (= cmd "follow")

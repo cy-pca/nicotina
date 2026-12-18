@@ -146,15 +146,16 @@ functions: |
                                 (str-concat (state-get "session.origin") h)
                                 h))))))))
   ;; Where --start (or a host's goto, docs/COMPONENTS.md 3.4) opens, for every view but Mail's
-  ;; (ui/app.ari's start-entry adds those): its view's entry (go's). profile, settings, tags,
+  ;; (ui/app.ari's start-entry adds those): its view's entry (go's). profile, settings, calls, tags,
   ;; alerts, search, compose, dms, stats, post:ID, tag:NAME, user:ID, dm:ID, view:ID[:N], search:TEXT;
   ;; for an administrator admin[:PART], auser:ID, agroup:ID, agperm:ID, tpolicy, tpublic, aemail,
   ;; afed. Anything
   ;; else is the feed.
   (defun view-start-entry (start)
     (if (= start "profile") (str-concat "profile|" (text (state-get "session.me.id")))
-    (if (= start "settings")
-      (begin (state-set "ui.tab" "Settings") (str-concat "profile|" (text (state-get "session.me.id"))))
+    (if (or (= start "settings") (= start "calls"))
+      (begin (state-set "ui.tab" (if (= start "calls") "Calls" "Settings"))
+             (str-concat "profile|" (text (state-get "session.me.id"))))
       (if (string.starts-with start "user:") (str-concat "profile|" (string.substring start 5 (string.length start)))
         (if (or (string.starts-with start "post:") (string.starts-with start "tag:")
                 (= start "tags") (= start "alerts") (= start "search") (= start "compose")

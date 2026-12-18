@@ -77,7 +77,7 @@ Each component is one file, addressed as `cvc://components/nicotina/<name>.ari` 
 |---|---|---|
 | `session` | No widgets. One site's session: which site, whether it's signed in, who you are, the poll for notifications and new DMs, the posts to the host's bell, and sign-out. Every other component reads it. | `nicotina.ari`'s `init:`, `use-site`, `resume`, `poll`, `signout` |
 | `signin` | The sign-in form (username, password, the emailed code, Advanced options, the Site combo with the site's logo and tagline), a new account's form, and in a terminal a **pairing code** (3.5) | `ui/signin.ari` and its commands |
-| `profile` | Anyone's profile: the banner, the card, Posts, Replies and Balances, Follow, Message, and your own Settings | `ui/home.ari`, the `profile`/`user`/`tab`/`follow` commands |
+| `profile` | Anyone's profile: the banner, the card, Posts, Replies and Balances, Follow, Message, Block, and your own Settings and Calls (your call rules, `GET/PUT /calls/policy`, and whom you've blocked) | `ui/home.ari`, the `profile`/`user`/`tab`/`follow`/`block`/`calls-save` commands |
 | `feed` | The feed (Following, Everyone, Friends) and a hashtag's, the post cards, a post opened whole with its replies and reply box, Like, Dislike, Repost, Delete, a new post with attachments, and the viewer | `ui/feed.ari`, `ui/card.ari`, `ui/social.ari`'s compose and viewer |
 | `dm` | Your conversations and one conversation, plaintext and end-to-end encrypted (the `e2ee-*` verbs), and the key controls (Back up, Restore, New keys) | `ui/dm.ari` and the `dm-*` commands |
 | `window` | The whole TX.WTF window as today: the bar, Back and Forward, and every view, including tags, alerts, search, mail and admin. It mounts the four above. | `ui/app.ari`, `nicotina.ari`'s windows |
@@ -170,7 +170,7 @@ root:                        # what's drawn where the load: stands
     loaders `feed-entry` (`ui/feed.ari`) and `profile-entry` (`ui/home.ari`) shared.
   - The views' commands, out of `ui/controller.ari`'s `nic-tick` into their libraries: `feed-cmd`
     (the feed, a post, a card's Like, Dislike and Repost, Delete, Reply), `profile-cmd` (the tabs,
-    Follow, Message, the content filter, the email code), `social-cmd` (a new post, Attach, the
+    Follow, Message, Block, the content filter, the email code, the call rules), `social-cmd` (a new post, Attach, the
     viewer) and `nav-cmd` (a link, Copy link). `nic-tick` calls them as it calls `signin-cmd`.
   - `admin?` to `ui/api.ari`, and `profile-of` (an account as a profile and a person's card show
     it) to `ui/card.ari`.
