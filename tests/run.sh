@@ -1206,8 +1206,15 @@ curl -s -o /dev/null -X PUT -H "Authorization: Bearer $(token ada)" -H 'Content-
 view calls-countries calls
 check "ari snapshot: Calls: the countries refused, to edit" "$out/snap-view-calls-countries.txt" \
   "Countries: < not from these >" "DE, FR" "[ Save ]" "You haven't blocked anyone."
+# Contacts, as TX.WTF counts them: a mutual follow, or someone you've written to in a 1:1.
 curl -s -o /dev/null -X PUT -H "Authorization: Bearer $(token ada)" -H 'Content-Type: application/json' \
-  -d '{"countries_mode": "off", "countries": []}' "$base/calls/policy"
+  -d '{"countries_mode": "off", "countries": [], "from": "contacts"}' "$base/calls/policy"
+view calls-contacts calls
+check "ari snapshot: Calls: your contacts, said as TX.WTF counts them" "$out/snap-view-calls-contacts.txt" \
+  "Who can call: < your contacts >" "Contacts: people you follow who follow you back, and anyone" \
+  "you've written to in a one-to-one DM."
+curl -s -o /dev/null -X PUT -H "Authorization: Bearer $(token ada)" -H 'Content-Type: application/json' \
+  -d '{"from": "everyone"}' "$base/calls/policy"
 # Another's profile: Block, or Unblock once blocked (GET /social/block/check/{id}).
 view user-grace user:2
 check "ari snapshot: another's profile: Block" "$out/snap-view-user-grace.txt" "[ Message ][ Block ]"

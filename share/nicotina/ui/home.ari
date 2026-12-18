@@ -310,6 +310,10 @@ units:
           - text: ""
             bind: calls.note
             color: [0.6, 0.6, 0.6]
+          - text: ""
+            bind: calls.note2
+            color: [0.6, 0.6, 0.6]
+            visible_when: (!= (state-get "calls.note2") "")
           - separator
           - text: ""
             bind: calls.blocked_head
@@ -451,10 +455,15 @@ functions: |
   ;; The Calls tab: your call rules on this site (GET /calls/policy, TX.WTF's C1d: who may
   ;; call you, guests, guests' DMs, who sees you in a call, countries), and whom you've blocked
   ;; (GET /social/blocks). A site with no call rules (txwtf before 0.7.2) says so.
+  ;; TX.WTF's contacts (core/calls.py's _contacts): a mutual follow, or someone you have written
+  ;; to in a one-to-one conversation. Two lines, to fit a terminal's 74 columns.
   (defun calls-note ()
-    (if (= (sget "calls.from") "contacts")
-      "Contacts: people you follow who follow you back, and anyone who wrote to you in a DM."
-      "A call these rules refuse only ever says 'unavailable' to its caller."))
+    (begin
+      (state-set "calls.note2"
+        (if (= (sget "calls.from") "contacts") "you've written to in a one-to-one DM." ""))
+      (if (= (sget "calls.from") "contacts")
+        "Contacts: people you follow who follow you back, and anyone"
+        "A call these rules refuse only ever says 'unavailable' to its caller.")))
   (defun load-calls ()
     (let ((r (get-authed "/calls/policy")))
       (begin
@@ -473,6 +482,7 @@ functions: |
           (begin
             (state-set "calls.v" "")
             (state-set "calls.head" "")
+            (state-set "calls.note2" "")
             (state-set "calls.note"
               (if (or (= (status r) 404) (= (status r) 405)) "This site has no call settings."
                 "Couldn't load your call settings."))))
@@ -709,6 +719,7 @@ functions: |
               (let ((d (detail-of r)))
                 (begin
                   (state-set "calls.note" (clip (if (= d "") "That wasn't saved." d) (WIDE)))
+                  (state-set "calls.note2" "")
                   (fail (clip (str-concat "Not saved: " (if (= d "") "check the countries." d)) 70))))
               (act-failed r "save your call settings")))))
       ;; Unblock, from the Calls tab's list (calls.arg) or another's profile (prof.id); Block,
