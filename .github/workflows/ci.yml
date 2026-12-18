@@ -120,8 +120,8 @@ jobs:
           retention-days: 7
 
   # The documents' coverage over both unit runs (libcvc's reusable workflow, transfix/libcvc ACV-9):
-  # the report, its pages (artifact ari-coverage-html), the job summary and Codecov flag
-  # ariadne-dsl. Report-only (no `min:`) for now.
+  # the per-file text report (ari-coverage.txt, in the log), the lcov and genhtml's pages (artifact
+  # ari-coverage-html) and the job summary. Report-only (no `min:`) for now.
   ari-coverage:
     needs: [plan, unit]
     if: ${{ !cancelled() && needs.plan.outputs.tests == 'true' }}
@@ -130,7 +130,6 @@ jobs:
       code-base: ci/ari_coverage/code_base.txt
       title: nicotina document coverage
       libcvc-ref: ci/acv9-ari-coverage-workflow
-    secrets: inherit
 
   packages:
     needs: plan
