@@ -2946,14 +2946,10 @@ else
       step "$t: the form for mary" "Username: [mary"
       form_focus; keys Tab; type_text "correct horse"; keys Tab; keys Enter
       if wait_for "$t: the spinner" "Signing in..." 5; then
-        g1=$(spinner_glyph "$out/tmux-$(slug "$t: the spinner").txt" "Signing in...")
-        sleep 0.5
-        pane >"$out/tmux-$(slug "$t: the spinner, later").txt"
-        g2=$(spinner_glyph "$out/tmux-$(slug "$t: the spinner, later").txt" "Signing in...")
-        if [ -n "$g1" ] && [ -n "$g2" ] && [ "$g1" != "$g2" ]; then
-          pass "$t: a spinner turns beside 'Signing in...' while the request is out ($g1 then $g2)"
+        if seen=$(spinner_turns "$t: the spinner, later" "Signing in..."); then
+          pass "$t: a spinner turns beside 'Signing in...' while the request is out ($seen)"
         else
-          fail "$t: no turning spinner beside 'Signing in...' ('$g1' then '$g2')" \
+          fail "$t: no turning spinner beside 'Signing in...' ($seen)" \
             "$out/tmux-$(slug "$t: the spinner, later").txt"
         fi
       else
