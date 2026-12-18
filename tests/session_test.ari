@@ -5,7 +5,8 @@
 #
 # The tests run in order and share the state: a resume with no session kept, a guest, a session
 # the host makes itself and hands over (adopt), no token anywhere in the state, the live
-# connection (on, an event pushed through it, connected again after the stub drops it), the
+# connection (on, an event pushed through it as TX.WTF frames them, kept; one on events.user.<id>
+# kept and no look at what's new; connected again after the stub drops it), the
 # traffic.live channel on it (subscribed while wanted, its pushes, subscribed again on a new
 # socket, unsubscribed, taken away once the permission goes), and a sign-out, which closes it.
 # Then the site's own guest (3.13), on a host that signs its challenge (libcvc 4.0.17): an issuer on
@@ -85,10 +86,40 @@ tests:
     (assert (until "sessions.stub.live" "on") (nic-sget "sessions.stub.live_words"))
     (assert (string.ends-with (nic-sget "sessions.stub.live_words") ": live"))
   an_event_comes_through_the_socket: |
+    ;; TX.WTF's frame: its TxEvent, event_type and no "type" key
     (set k (int (if (= (nic-sget "sessions.stub.news.kick") "") 0 (nic-sget "sessions.stub.news.kick"))))
+    (set e (int (if (= (nic-sget "sessions.stub.live_events.seq") "") 0 (nic-sget "sessions.stub.live_events.seq"))))
     (set r (stub "/stub/push" (dict "type" "direct_message" "from" "grace" "conversation_id" 900 "text" "Live?")))
     (assert (= (get-attr (nic-json r) "sockets") 1) "the stub had one socket to push to")
     (assert (until "sessions.stub.news.kick" (str (+ k 1))) (nic-sget "sessions.stub.news.kick"))
+    ;; kept, as it came
+    (assert (= (nic-sget "sessions.stub.live_events.seq") (str (+ e 1))) (nic-sget "sessions.stub.live_events.seq"))
+    (set slot (str-concat "sessions.stub.live_events." (str (% (+ e 1) 16))))
+    (assert (= (nic-sget (str-concat slot ".type")) "stream.message") (nic-sget (str-concat slot ".type")))
+    (assert (= (nic-sget (str-concat slot ".channel")) "notifications.user.1"))
+    (assert (= (nic-sget (str-concat slot ".data.notification_type")) "direct_message"))
+  a_typed_frame_counts_too: |
+    ;; as this stub's frames were before: type "event" as well
+    (set k (int (nic-sget "sessions.stub.news.kick")))
+    (stub "/stub/push" (dict "type" "direct_message" "from" "grace" "conversation_id" 900 "text" "Typed" "typed" #t))
+    (assert (until "sessions.stub.news.kick" (str (+ k 1))) (nic-sget "sessions.stub.news.kick"))
+  an_event_for_this_user_alone_is_kept_not_looked_into: |
+    ;; events.user.<id> is held too (the stub sends there only to sockets holding it); what comes
+    ;; there is kept for whoever reads it (C3's calls), and isn't a look at what's new
+    (set k (int (nic-sget "sessions.stub.news.kick")))
+    (set e (int (nic-sget "sessions.stub.live_events.seq")))
+    (set r (stub "/stub/event" (dict "event_type" "call.ringing" "category" "call"
+                                     "data" (dict "call" 77 "conversation" 900 "video" #f
+                                                  "from" (dict "id" 3 "name" "Grace Hopper" "guest" #f)))))
+    (assert (= (get-attr (nic-json r) "sockets") 1) "no socket holds events.user.1")
+    (assert (until "sessions.stub.live_events.seq" (str (+ e 1))) (nic-sget "sessions.stub.live_events.seq"))
+    (set slot (str-concat "sessions.stub.live_events." (str (% (+ e 1) 16))))
+    (assert (= (nic-sget (str-concat slot ".type")) "call.ringing"))
+    (assert (= (nic-sget (str-concat slot ".channel")) "events.user.1"))
+    (assert (= (nic-sget (str-concat slot ".data.call")) "77") (nic-sget (str-concat slot ".data.call")))
+    (assert (= (nic-sget (str-concat slot ".data.from.name")) "Grace Hopper"))
+    (sleep 0.5)
+    (assert (= (nic-sget "sessions.stub.news.kick") (str k)) "a call event looked at what's new")
   dropped_it_connects_again: |
     (stub "/stub/drop" (dict))
     (assert (until "sessions.stub.live" "down") (nic-sget "sessions.stub.live"))
@@ -132,6 +163,9 @@ tests:
     (assert (not (net-auth-has? (nic-cred "sessions.stub") (nic-site "sessions.stub"))) "the credential is gone")
     (assert (= (nic-sget "sessions.stub.me.username") "") "no account")
     (assert (until "sessions.stub.live" "") "the socket closed with the session")
+    ;; the account's live events go with it; their seq goes on
+    (assert (!= (nic-sget "sessions.stub.live_events.seq") "") "the seq kept")
+    (assert (not (state-exists "sessions.stub.live_events.1")) "an event kept past the sign-out")
   # --- the site's own guest (docs/COMPONENTS.md 3.13): device-key sign-in, its own credential ---
   a_guest_for_another_hosts_issuer_is_refused: |
     ;; discovery names an issuer on another host: nothing signed, no guest, why said

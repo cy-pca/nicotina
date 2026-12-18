@@ -101,9 +101,12 @@ notification feed (transfix/libcvc#1241).
 Live updates, as txwtf's /ws routes (txwtf/api/websocket.py):
 
   POST /ws/ticket                    Bearer -> {ticket: "wst_...", expires_in: 30}, single use
-  GET  /ws/events?channels=&ticket=  a WebSocket: {"type": "connected", channels, user_id}, then
-                                     {"type": "event", channel, data} for each notification of the
-                                     ticket's user (notifications.user.<id>), "pong" to a ping; a
+  GET  /ws/events?channels=&ticket=  a WebSocket: {"type": "connected", channels, user_id}, the
+                                     channels asked for that are the user's own
+                                     (notifications.user.<id>, events.user.<id>), then each event as
+                                     txwtf sends it, TxEvent.to_dict(): {event_type, category,
+                                     channel, data, user_id, target_user_ids, metadata, ...}, with
+                                     no "type" key; "pong" to a ping; a
                                      refused ticket closes with 4001. {"type": "subscribe",
                                      "channel": "traffic.live"} from an account that held
                                      StatsTrafficView at connect (ada, mary): "subscribed", then
@@ -112,9 +115,13 @@ Live updates, as txwtf's /ws routes (txwtf/api/websocket.py):
                                      {"type": "unsubscribed", channel, "reason": "permission"} and
                                      no more. From anyone else, {"type": "error", "message":
                                      "Channel not allowed: traffic.live"}. "unsubscribe" stops it
-  POST /stub/push {type, from, conversation_id, text}   (tests only) a notification for ada now,
-                                     pushed to her sockets: type direct_message also puts the text
-                                     in the conversation, from that user
+  POST /stub/push {type, from, conversation_id, text, typed}   (tests only) a notification for
+                                     ada now, pushed to her sockets on notifications.user.1: type
+                                     direct_message also puts the text in the conversation, from
+                                     that user; typed true adds "type": "event", as this stub's
+                                     frames had before
+  POST /stub/event {event_type, category, data}   (tests only) any event for ada now, on her
+                                     events.user.1, to her sockets that hold that channel
   POST /stub/drop                    (tests only) every socket closed (1001), as a restart would
   POST /stub/traffic {pause, deny, push, fail_series}   (tests only) traffic.live: pause true
                                      holds the pushes (false lets them go); deny, a username
@@ -1342,6 +1349,15 @@ def names_to_id(username):
     return (USERS.get(username) or AUTHORS[username])["id"]
 
 
+def tx_event(event_type, category, channel, user_id, data, metadata=None):
+    """An event as txwtf's /ws/events sends it: TxEvent.to_dict() (txwtf/core/events.py), which
+    has event_type and no "type" key."""
+    return {"event_id": uuid.uuid4().hex, "event_type": event_type, "category": category,
+            "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime()), "data": data,
+            "user_id": user_id, "target_user_ids": [user_id], "channel": channel,
+            "permissions_required": [], "metadata": metadata or {}}
+
+
 def public_profile(user_id):
     """GET /user/profile/{id}: an account's profile, or an author's who has no account here."""
     for n, u in USERS.items():
@@ -1554,6 +1570,8 @@ def make_handler(state):
                 return self.guest_login(), None
             if method == "POST" and path == "/stub/push":
                 return self.push(self.json_body() or {}), None
+            if method == "POST" and path == "/stub/event":
+                return self.push_event(self.json_body() or {}), None
             if method == "GET" and path == "/stats/public":
                 # public, as txwtf's (no login; Cache-Control says how long it holds); the log
                 # names who asked, when a session came with it
@@ -1592,13 +1610,13 @@ def make_handler(state):
                     if "fail_series" in body and ADMIN:
                         ADMIN.traffic_fail = int(body["fail_series"])
                     if body.get("push"):
-                        for _, q in state.sockets:
+                        for _, q, *_ in state.sockets:
                             q.put("traffic")
                 state.log({"stub_traffic": body})
                 return self.reply(200, {"paused": state.traffic_paused}), None
             if method == "POST" and path == "/stub/drop":
                 with state.lock:
-                    for _, q in state.sockets:
+                    for _, q, *_ in state.sockets:
                         q.put(None)
                 return self.reply(200, {"dropped": len(state.sockets)}), None
             if method == "POST" and path == "/user/login/2fa":
@@ -2326,18 +2344,37 @@ def make_handler(state):
                         "related_id": related, "related_type": related_type,
                         "created_at": time.strftime("%Y-%m-%dT%H:%M:%S"), "viewed": False}
                 NOTIFICATIONS.insert(0, note)
-                event = {"type": "event", "channel": "notifications.user.1",
-                         "event_type": "stream.message", "category": "user",
-                         "data": {"notification_id": nid, "notification_type": kind,
+                event = tx_event("stream.message", "user", "notifications.user.1", 1,
+                                 {"notification_id": nid, "notification_type": kind,
                                   "message": message, "related_id": related,
-                                  "related_type": related_type, "created_at": note["created_at"]}}
-                sent = 0
-                for who, q in state.sockets:
-                    if who == "ada":
-                        q.put(event)
-                        sent += 1
+                                  "related_type": related_type, "created_at": note["created_at"]},
+                                 {"event_subtype": "notification.created"})
+                if body.get("typed"):
+                    event["type"] = "event"  # as this stub sent them before: nicotina takes both
+                sent = self.to_sockets("ada", event, channel="notifications.user.1")
             state.log({"pushed": kind, "to_sockets": sent})
             return self.reply(200, {"notification_id": nid, "sockets": sent})
+
+        def push_event(self, body):
+            """Any event for ada, now, on her events.user.<id> as TX.WTF sends it (POST /stub/event):
+            only to her sockets that hold that channel."""
+            uid = names_to_id("ada")
+            event = tx_event(body.get("event_type", "call.ringing"), body.get("category", "call"),
+                             f"events.user.{uid}", uid, body.get("data") or {})
+            with state.lock:
+                sent = self.to_sockets("ada", event, channel=f"events.user.{uid}")
+            state.log({"event": event["event_type"], "to_sockets": sent})
+            return self.reply(200, {"sockets": sent})
+
+        def to_sockets(self, user, event, channel=None):
+            """Queue EVENT on USER's sockets (those holding CHANNEL, when one is named); how many.
+            The caller holds state.lock."""
+            sent = 0
+            for who, q, *held in state.sockets:
+                if who == user and (channel is None or channel in (held[0] if held else ())):
+                    q.put(event)
+                    sent += 1
+            return sent
 
         def ws_send(self, data, opcode=0x1):
             """One frame, unmasked, as a server sends it."""
@@ -2387,16 +2424,21 @@ def make_handler(state):
                 self.ws_send(struct.pack("!H", 4001) + b"Invalid or expired ticket", 0x8)
                 return
             q = queue.Queue()
-            with state.lock:
-                state.sockets.append((user, q))
             uid = names_to_id(user)
+            # the channels asked for, as txwtf's filter_channels keeps them: this user's own
+            # notifications.user.<id> and events.user.<id>
+            asked = [c for c in (query.get("channels") or [""])[0].split(",") if c]
+            held = [c for c in asked if c in (f"notifications.user.{uid}", f"events.user.{uid}")]
+            with state.lock:
+                state.sockets.append((user, q, held))
+            state.log({"ws_channels": asked, "held": held, "user": user})
             # traffic.live (txwtf/api/websocket.py): allowed by the permission at connect; while
             # held, pushed at once and every 10 s, the permission read again each time
             allowed = bool(ADMIN and ADMIN.traffic_viewer(user))
             traffic_next = None  # when the next push is due, while subscribed
             try:
                 self.ws_send(json.dumps({"type": "connected", "user_id": uid,
-                                         "channels": [f"notifications.user.{uid}"]}).encode())
+                                         "channels": held}).encode())
                 while True:
                     try:
                         item = q.get(timeout=0.2)

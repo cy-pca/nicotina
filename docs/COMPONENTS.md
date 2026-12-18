@@ -514,15 +514,26 @@ for all of them. It hands nicotina's components the TX.WTF part, so they never a
 What's new comes over a WebSocket, not by asking every 30 s (Joe, 2026-11-28: "don't poll if you
 don't have to. Lean on websocket updates").
 
-- **One socket a session.** While `session.state` is `in`, `session` opens txwtf's `/ws/events`
-  for this account's notifications channel, `notifications.user.<id>`. txwtf sends a new DM there
-  too, as a `direct_message` notification, plaintext or encrypted. The handshake carries a
-  single-use ticket from `POST /ws/ticket` (30 s, txwtf's T6), never the session's token: libcvc
-  refuses a credential in a URL, and a ticket is what a browser can send.
-- **What an event does.** Each counts on `session.news.kick`. nicotina looks at what's new once
-  per kick, with the same requests the 30 s poll made: the unread count, the new notifications
-  into the host's bell, the conversations with a new message. Connecting, or connecting again
-  after a drop, counts once too, for what came meanwhile.
+- **One socket a session.** While `session.state` is `in` or `guest-in`, `session` opens txwtf's
+  `/ws/events` for two of this user's channels:
+  - `notifications.user.<id>`, for what's new. txwtf sends a new DM there too, as a
+    `direct_message` notification, plaintext or encrypted;
+  - `events.user.<id>`, for what txwtf sends this user alone: its call events (`call.ringing`,
+    `call.updated`, ...), among others.
+  The handshake carries a single-use ticket from `POST /ws/ticket` (30 s, txwtf's T6), never the
+  session's token: libcvc refuses a credential in a URL, and a ticket is what a browser can send.
+- **An event** is a frame with an `event_type`. That's txwtf's `TxEvent.to_dict()`, which has no
+  `type` key; a frame with `type` `"event"`, as tests/stub_txwtf.py's were before, counts too.
+  Before this, only `type` counted, so no event from a real txwtf ever did.
+- **Every event is kept,** the newest 16, in `session.live_events`. `live_events.<seq mod 16>` is
+  `{seq, type, channel, data}`, where `type` is txwtf's `event_type`, and `live_events.seq` counts
+  them. A view (C3's calls) reads those past the last seq it took. A sign-out clears them; the seq
+  goes on.
+- **What an event does.** One on the notifications channel counts on `session.news.kick`. nicotina
+  looks at what's new once per kick, with the same requests the 30 s poll made: the unread count,
+  the new notifications into the host's bell, the conversations with a new message. One on
+  `events.user.<id>` doesn't. Connecting, or connecting again after a drop, counts once too, for
+  what came meanwhile.
 - **When it can't.** `session.live` says how it is: `connecting`, `on`, `down` (lost; tried again
   after a wait that doubles, 2 s to 60 s, on a new ticket) or `none`. `none` means the host has no
   `ws-open`, or the site has no `/ws/ticket`, as txwtf 0.4.0's sites don't. Only then does
