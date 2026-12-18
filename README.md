@@ -304,9 +304,11 @@ cards (the window scrolls to keep the focused one in view), a card's Open shows 
 and Load more, at the end, adds the next page. A post opened whole has Like, Dislike, Repost and
 Author (and Delete on your own), and under it its replies, each a card as in the feed (a post
 looks the same wherever it is shown). Profile opens the profile: Tab reaches its tabs (Posts, Replies,
-Balances, Settings) and Left or Right picks one; Older and Newer page through the posts; Settings
+Balances, Settings, Calls) and Left or Right picks one; Older and Newer page through the posts; Settings
 is your content filter, Hide below, the score (likes less dislikes) under which the instance
-leaves posts out of your feeds. Feed goes back. F10 opens the Sites menu (Sign in to another
+leaves posts out of your feeds. Calls is who may call you there (everyone, accounts or your
+contacts; guests; guests' DMs; who sees you in a call; countries), each saved as you pick it,
+and whom you've blocked, with Unblock. Another's profile has Block and Unblock. Feed goes back. F10 opens the Sites menu (Sign in to another
 site, Sign out of every site, Quit), and Right the site's (Home, Profile, Refresh, Sign out...);
 Ctrl-C quits.
 
@@ -535,7 +537,9 @@ The client uses only an instance's public API:
   (`POST /social/files/resumable`, a `PATCH` per chunk at its `Upload-Offset`, then
   `POST .../complete`), and the post names them in `attachment_ids`. Dislike is
   `POST`/`DELETE /social/posts/{id}/dislike`, and the content filter
-  `GET`/`PUT /social/settings/read-level`. For an administrator, the
+  `GET`/`PUT /social/settings/read-level`. The Calls tab is `GET`/`PUT /calls/policy` and
+  `GET /social/blocks`, and Block and Unblock are `POST`/`DELETE /social/block/{id}`, with
+  `GET /social/block/check/{id}` on another's profile. For an administrator, the
   Admin view uses `GET /user/list`, `PUT /user/update`, `PUT /group/user/sysadmin`, `/group/...`,
   `/perms/...`, `/invite/...`, `/site/...`, `GET /logs/`, `GET`/`PUT /email/settings`,
   `GET`/`PUT /admin/federation/settings` and the traffic admin API:

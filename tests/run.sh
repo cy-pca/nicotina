@@ -10,10 +10,12 @@
 #     gives no warning.
 #  3. ari snapshot, FTXUI and tvision: the sign-in form; a stored session, resumed (the TX.WTF
 #     window: its bar, the feed; the profile, laid out as the web app's: the banner and avatar
-#     slots, the card, the Posts tab; the Settings tab, your content filter); a stored session the
+#     slots, the card, the Posts tab; the Settings tab, your content filter; the Calls tab, your
+#     call rules); a stored session the
 #     server no longer knows (back to the form, and the host forgets it). Then each view --start
 #     opens: a post with its replies, a hashtag's posts (and one left out below a content filter of
-#     -1), the hashtags, the notifications, search, a new post, another's profile, the
+#     -1), the hashtags, the notifications, search, a new post, another's profile (Block, then
+#     Unblock once blocked), the Calls tab's blocked list and countries, the
 #     viewer; and for ada, the stub's administrator, the Admin view's parts (the accounts, the
 #     groups, the invite codes, the site's settings, the system log, the traffic), an account and
 #     a group, the country policy and what the public figures show, none of which someone who
@@ -26,8 +28,8 @@
 #  4. arigl snapshot, if arigl is here: the resumed session as text (--terminal) and in a window
 #     (a PNG; checked only for being drawn, since nothing here reads pixels).
 #  5. bin/nicotina --terminal in a tmux pane, FTXUI and tvision, typed at the way a person types:
-#     sign in, see the profile, the Replies, Balances and Settings tabs (Hide below changed and
-#     back) and an older page of posts, open a post and go Back, like a post and take it back,
+#     sign in, see the profile, the Replies, Balances, Settings and Calls tabs (Hide below
+#     changed and back; Who can call changed and back) and an older page of posts, open a post and go Back, like a post and take it back,
 #     dislike one (a like and a dislike each taking the other off), delete someone else's post as
 #     the administrator (it asks first), write a post and a reply, attach a picture
 #     and a big file to a post where the host picks and uploads files (the Open file window, then
@@ -87,6 +89,10 @@ for name, token in list(s.TOKENS.items()) + [('stale', s.STALE_TOKEN)] + made: p
   "$here" >"$work/token-names"
 awk '{ print $2 }' "$work/token-names" >"$work/tokens" # for the scan at the end
 token() { awk -v n="$1" '$1 == n { print $2 }' "$work/token-names"; } # never echoed
+block_user() { # block_user AS ID POST|DELETE: a block made or undone through the stub's API
+  curl -s -o /dev/null -w '%{http_code}' -X "$3" -H "Authorization: Bearer $(token "$1")" \
+    "$base/social/block/$2"
+}
 
 # Its mail has the routes Mail proposes to txwtf too (stub_mail.py's --mail-api next); the second
 # site's (below) is txwtf 0.4.0's, as the fleet's sites are.
@@ -974,6 +980,23 @@ sys.exit(0 if bar.count("✉") == 1 and bar.count("\U0001F514") == 1 else 1)' \
   else
     fail "ari snapshot ($backend): the Settings tab runs past 80x24" "$out/snap-$backend-settings.txt"
   fi
+  # Your call rules, the profile's Calls tab (GET /calls/policy): the stub's defaults, as
+  # txwtf's, each a choice saved as it's picked.
+  snap "snap-$backend-calls" "$backend" "$store" --start calls
+  check "ari snapshot ($backend): --start calls: your call rules" \
+    "$out/snap-$backend-calls.txt" "( ) Settings  (*) Calls" \
+    "Who can call you here, and message you as a guest:" "Who can call: < everyone >" \
+    "Guests: < may call you >" "Guests' DMs: < may start one with you >" \
+    "In a call: < mutual follows see it >" "Countries: < any >" \
+    "A call these rules refuse only ever says 'unavailable' to its caller."
+  check_not "ari snapshot ($backend): ... no countries to type while any are let in" \
+    "$out/snap-$backend-calls.txt" "Codes"
+  grep -v '^ari: ' "$out/snap-$backend-calls.txt" >"$work/frame.txt"
+  if [ "$(wc -l <"$work/frame.txt")" -le 24 ] && [ "$(wc -L <"$work/frame.txt")" -le 80 ]; then
+    pass "ari snapshot ($backend): the Calls tab fits 80x24"
+  else
+    fail "ari snapshot ($backend): the Calls tab runs past 80x24" "$out/snap-$backend-calls.txt"
+  fi
 
   seed_store "$store" stale
   snap "snap-$backend-expired" "$backend" "$store"
@@ -1168,6 +1191,38 @@ check "ari snapshot: --start signup: a new account's form" "$out/snap-signup.txt
   "Create an account at $hostport" "At TX.WTF ($hostport)" "Username: [" "Name: [" "Email: [" \
   "Password: [" "Password again: [" "Invite code: [" "An invite code, if you have one (optional)." \
   "[ Create account ][ Back ]"
+# Calls, in a tall frame: whom you've blocked (grace, blocked here through the API), with
+# Unblock; countries asked for once they're limited (PUT /calls/policy through the API).
+if [ "$(block_user ada 2 POST)" = 200 ]; then
+  view calls calls
+  check "ari snapshot: Calls: whom you've blocked, with Unblock" "$out/snap-view-calls.txt" \
+    "Blocked (1): they can't call you or start a DM with you." "@grace  Grace Hopper" "[ Unblock ]"
+else
+  fail "the stub took no block for ada"
+fi
+block_user ada 2 DELETE >/dev/null
+curl -s -o /dev/null -X PUT -H "Authorization: Bearer $(token ada)" -H 'Content-Type: application/json' \
+  -d '{"countries_mode": "deny", "countries": ["fr", "DE"]}' "$base/calls/policy"
+view calls-countries calls
+check "ari snapshot: Calls: the countries refused, to edit" "$out/snap-view-calls-countries.txt" \
+  "Countries: < not from these >" "DE, FR" "[ Save ]" "You haven't blocked anyone."
+# Contacts, as TX.WTF counts them: a mutual follow, or someone you've written to in a 1:1.
+curl -s -o /dev/null -X PUT -H "Authorization: Bearer $(token ada)" -H 'Content-Type: application/json' \
+  -d '{"countries_mode": "off", "countries": [], "from": "contacts"}' "$base/calls/policy"
+view calls-contacts calls
+check "ari snapshot: Calls: your contacts, said as TX.WTF counts them" "$out/snap-view-calls-contacts.txt" \
+  "Who can call: < your contacts >" "Contacts: people you follow who follow you back, and anyone" \
+  "you've written to in a one-to-one DM."
+curl -s -o /dev/null -X PUT -H "Authorization: Bearer $(token ada)" -H 'Content-Type: application/json' \
+  -d '{"from": "everyone"}' "$base/calls/policy"
+# Another's profile: Block, or Unblock once blocked (GET /social/block/check/{id}).
+view user-grace user:2
+check "ari snapshot: another's profile: Block" "$out/snap-view-user-grace.txt" "[ Message ][ Block ]"
+block_user ada 2 POST >/dev/null
+view user-grace-blocked user:2
+check "ari snapshot: ... Unblock once blocked" "$out/snap-view-user-grace-blocked.txt" \
+  "[ Message ][ Unblock ]"
+block_user ada 2 DELETE >/dev/null
 # Settings: your email address, and until it is verified, Send code and Verify (mary's isn't).
 view settings settings
 check "ari snapshot: Settings: ada's email address, verified" "$out/snap-view-settings.txt" \
@@ -1941,6 +1996,21 @@ else
       pass "$t: ... each saved on the server"
     else
       fail "$t: ... no PUT /social/settings/read-level in the stub's log" "$out/stub.log"
+    fi
+    # Calls: who can call you. Tab to Who can call; Right is the next choice, saved at once
+    # (PUT /calls/policy); Left goes back to everyone. BTab is the tabs.
+    keys BTab
+    keys Right
+    step "$t: the Calls tab: your call rules" "(*) Calls" "Who can call: < everyone >"
+    keys Tab; keys Right
+    step "$t: Who can call: accounts, saved" "Who can call: < accounts, not guests >" \
+      "Call settings saved."
+    keys Left
+    step "$t: Who can call: everyone again" "Who can call: < everyone >"
+    if grep -F '"path": "/calls/policy"' "$out/stub.log" | grep -qF '"method": "PUT"'; then
+      pass "$t: ... each saved on the server"
+    else
+      fail "$t: ... no PUT /calls/policy in the stub's log" "$out/stub.log"
     fi
     keys BTab
     keys Right # round to Posts again, then past the five rows' Open (and Newer, off on the

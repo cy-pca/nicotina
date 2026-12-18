@@ -37,6 +37,14 @@ and with the errors tx.wtf answers that the schema doesn't list:
   DELETE /social/posts/{id}  Bearer: the author's own post, or for an administrator anyone's
                              (as txwtf does from atx-crypto-club/txwtf#324); else 403
                              "... (PostAccessDenied)"
+  GET/PUT /calls/policy      Bearer: the user's own call and DM rules, as txwtf's
+                             (txwtf/core/call_policy.py): {from, anonymous, countries_mode,
+                             countries, in_call, dms: {guests}}; a PUT names any of them, a bad
+                             value is a 400 with txwtf's words
+  GET  /social/blocks        Bearer: {blocked_users: [{id, blocked_id, blocked_username,
+                             blocked_name, blocked_avatar_url, reason, created_at}], ...}
+  POST/DELETE /social/block/{id}  Bearer: block or unblock that user (txwtf's answers);
+                             GET /social/block/check/{id} -> {is_blocked}
   GET/PUT /social/settings/read-level  Bearer, {read_level} -> {read_level, ...}: the user's
                              content filter (default -3, clamped to -100..100). The timelines
                              leave out posts scored (likes less dislikes) below it, but never
@@ -1134,6 +1142,8 @@ class State:
         self.likes = set()  # (username, post id): a heart from that user
         self.dislikes = set()  # (username, post id): a thumbs-down; never with a heart
         self.read_level = {}  # username -> their content filter, where they set one
+        self.call_policy = {}  # username -> their call rules (GET/PUT /calls/policy), once set
+        self.blocks = {}  # username -> {blocked user id: when}, as POST /social/block/{id} made
         self.follows = {u: set(f) for u, f in FOLLOWS.items()}
         self.made = []  # posts made here, newest first
         self.deleted = set()
@@ -1356,6 +1366,60 @@ def tx_event(event_type, category, channel, user_id, data, metadata=None):
             "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime()), "data": data,
             "user_id": user_id, "target_user_ids": [user_id], "channel": channel,
             "permissions_required": [], "metadata": metadata or {}}
+
+
+CALL_POLICY_DEFAULT = {"from": "everyone", "anonymous": "allow", "countries_mode": "off",
+                       "countries": [], "in_call": "mutuals", "dms": {"guests": "allow"}}
+CALL_POLICY_CHOICES = {"from": ("everyone", "accounts", "contacts"), "anonymous": ("allow", "block"),
+                       "countries_mode": ("off", "deny", "allow"), "in_call": ("mutuals", "busy")}
+
+
+def call_policy_apply(policy, changes):
+    """txwtf/core/call_policy.py's _apply: each field named, checked; the error's text, or None.
+    Countries: two letters, as assigned ones are here (ZZ and XX aren't)."""
+    if not isinstance(changes, dict):
+        return "a JSON object"
+    new = json.loads(json.dumps(policy))
+    for name, choices in CALL_POLICY_CHOICES.items():
+        if name in changes:
+            if changes[name] not in choices:
+                return "{} must be one of: {}".format(name, ", ".join(choices))
+            new[name] = changes[name]
+    if "countries" in changes:
+        raw = changes["countries"] or []
+        if not isinstance(raw, list):
+            return "countries must be a list"
+        codes = set()
+        for c in raw:
+            code = str(c).strip().upper()
+            if not re.fullmatch(r"[A-Z]{2}", code) or code in ("ZZ", "XX"):
+                return "not an assigned ISO 3166-1 country code: {!r}".format(c)
+            codes.add(code)
+        if len(codes) > 250:
+            return "at most 250 countries"
+        new["countries"] = sorted(codes)
+    dms = changes.get("dms")
+    if dms is not None:
+        if not isinstance(dms, dict):
+            return "dms must be an object"
+        if "guests" in dms:
+            if dms["guests"] not in ("allow", "block"):
+                return "dms.guests must be one of: allow, block"
+            new["dms"] = {"guests": dms["guests"]}
+    policy.clear()
+    policy.update(new)
+    return None
+
+
+def user_by_id(user_id):
+    """The username of an account or an author here with this id, or None."""
+    for n, u in USERS.items():
+        if u["id"] == user_id:
+            return n
+    for n, a in AUTHORS.items():
+        if a["id"] == user_id:
+            return n
+    return None
 
 
 def public_profile(user_id):
@@ -1802,6 +1866,57 @@ def make_handler(state):
                      "owner_user_id": 1, "owner_group_id": None,
                      "created_at": "2026-10-01T10:00:00"}],
                     "total": 1, "limit": 50, "offset": 0}), user
+            if path == "/calls/policy" and method in ("GET", "PUT"):
+                # txwtf/api/call_policy.py: the user's own call and DM rules; a bad value 400
+                with state.lock:
+                    policy = state.call_policy.setdefault(
+                        user, json.loads(json.dumps(CALL_POLICY_DEFAULT)))
+                    if method == "PUT":
+                        why = call_policy_apply(policy, self.json_body())
+                        if why:
+                            return self.reply(400, {"detail": why}), user
+                    view = json.loads(json.dumps(policy))
+                return self.reply(200, view), user
+            if method == "GET" and path == "/social/blocks":
+                # txwtf's get_blocked_users: those the user blocked, newest first
+                with state.lock:
+                    mine = sorted(state.blocks.get(user, {}).items(), key=lambda kv: kv[1],
+                                  reverse=True)
+                rows = []
+                for bid, when in mine:
+                    name = user_by_id(bid) or f"user{bid}"
+                    who = USERS.get(name) or AUTHORS.get(name) or {}
+                    rows.append({"id": len(rows) + 1, "blocked_id": bid, "blocked_username": name,
+                                 "blocked_name": who.get("name"),
+                                 "blocked_avatar_url": who.get("avatar_url"), "reason": None,
+                                 "created_at": when})
+                return self.reply(200, {"blocked_users": rows, "limit": 50, "offset": 0}), user
+            m = re.fullmatch(r"/social/block/check/(\d+)", path)
+            if m and method == "GET":
+                with state.lock:
+                    blocked = int(m.group(1)) in state.blocks.get(user, {})
+                return self.reply(200, {"is_blocked": blocked}), user
+            m = re.fullmatch(r"/social/block/(\d+)", path)
+            if m and method in ("POST", "DELETE"):
+                bid = int(m.group(1))
+                name = user_by_id(bid)
+                if name is None:
+                    return self.reply(404, {"detail": "User not found (UserNotFound)"}), user
+                if name == user:
+                    return self.reply(400, {"detail": "Cannot block yourself (InvalidInput)"}), user
+                with state.lock:
+                    mine = state.blocks.setdefault(user, {})
+                    was = bid in mine
+                    if method == "POST":
+                        mine.setdefault(bid, time.strftime("%Y-%m-%dT%H:%M:%S"))
+                    else:
+                        mine.pop(bid, None)
+                if method == "POST":
+                    return self.reply(200, {"status": "blocked", "blocked_id": bid,
+                                            "blocked_username": name,
+                                            "already_blocked": was}), user
+                return self.reply(200, {"status": "unblocked" if was else "not_blocked",
+                                        "unblocked": was, "was_blocked": was}), user
             if path == "/social/settings/read-level" and method in ("GET", "PUT"):
                 if method == "PUT":
                     body = self.json_body()

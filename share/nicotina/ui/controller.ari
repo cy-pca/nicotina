@@ -37,11 +37,17 @@
 # And in a view:
 #   refresh  the view again (on your profile, GET /user/ too)
 #   more     the feed's next page, added below; more-replies, more-tags the same
-#   tab      the profile's tab ui.tab names: its first page, nothing to load (Balances), or
-#            your content filter (Settings: GET /social/settings/read-level); older and newer,
-#            its next page and the one before
+#   tab      the profile's tab ui.tab names: its first page, nothing to load (Balances), your
+#            content filter (Settings: GET /social/settings/read-level), or your call rules and
+#            blocks (Calls: GET /calls/policy, GET /social/blocks); older and newer, its next page
+#            and the one before
 #   read-level  set.level as your content filter (PUT /social/settings/read-level): the feeds
 #            hide posts whose score (likes less dislikes) is below it
+#   calls-save  the Calls tab's choices as your call rules (PUT /calls/policy): who may call
+#            you, guests, guests' DMs, who sees you in a call, countries; calls-unblock, the
+#            Calls tab's blocked account calls.arg (DELETE /social/block/{id})
+#   block, unblock  the account shown (POST or DELETE /social/block/{id}): no calls or new DMs
+#            from them
 #   like, dislike, repost  on card act.i's post: a heart (POST or DELETE .../reactions), a
 #            thumbs-down (POST or DELETE .../dislike; txwtf keeps one of the two), a repost
 #            (POST /social/posts with repost_id, or DELETE your repost); post-like,
