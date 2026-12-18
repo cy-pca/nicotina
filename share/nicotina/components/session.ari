@@ -33,7 +33,9 @@
 #   caps.*    what the host can do, asked once (term, pics, media, rich, runs, notify, ...)
 #   busy      "1" while a command is out
 #   live      the live connection to the site (3.9): connecting, on, down, none, or "" signed out;
-#             news.kick counts the events it brought; live_words says it in words
+#             news.kick counts the notification events it brought; live_words says it in words
+#   live_events.*  the events it brought, the newest 16: live_events.<seq mod 16> is {seq, type
+#             (TX.WTF's event_type), channel, data}, and live_events.seq counts them
 #
 # Its functions (ses-...) do the work; a document that imports this file (nicotina.ari does) may
 # call them inside its own programs instead of asking.
@@ -125,6 +127,9 @@ functions: |
       (state-set "session.dm.unread" "")
       (state-set "session.dm.count" "")
       (state-set "session.alerts.count" "")
+      ;; the live events were the account's too (their seq goes on, so a reader's last stays behind)
+      (state-set-tree "session.live_events"
+                      (dict "seq" (int (if (= (nic-sget "session.live_events.seq") "") 0 (nic-sget "session.live_events.seq")))))
       (ses-traffic-reset)
       (state-set "session.traffic.want" "")
       (state-set "session.auth" "")
@@ -411,8 +416,11 @@ functions: |
         (let ((tk (nic-text (nic-opt (nic-json r) "ticket" ""))))
           ;; A socket the host or the browser refuses (a page's CSP, say) may throw rather than
           ;; fail: either way it is down, and what's new is asked every 30 s instead.
+          ;; notifications.user.<id> for what's new, and events.user.<id> for what TX.WTF sends
+          ;; this user alone (its call events, say)
           (let ((c (try (ws-open (ses-ws-url)
-                                 (dict "query" (dict "channels" (str-concat "notifications.user." (nic-sget "session.me.id"))
+                                 (dict "query" (dict "channels" (str-concat "notifications.user." (nic-sget "session.me.id")
+                                                                            ",events.user." (nic-sget "session.me.id"))
                                                      "ticket" tk)))
                         (catch (e) (dict "ok" nil "error" (str-concat "ws-open: " (str e)))))))
             (if (nic-opt c "ok" nil)
@@ -425,6 +433,20 @@ functions: |
             (if (and (not (ses-guest?)) (or (= (nic-status r) 401) (= (nic-status r) 403)))
               (ses-forget-out "expired")
               (ses-live-later (str-concat "HTTP " (str (nic-status r))))))))))
+  ;; One event off the socket: kept in session.live_events (the newest 16, at seq mod 16, with
+  ;; live_events.seq counting them), and, unless it came on this user's events.user.<id>, one look
+  ;; at what's new (a notification, a DM).
+  (defun ses-live-event (d)
+    (let ((es (+ (int (if (= (nic-sget "session.live_events.seq") "") 0 (nic-sget "session.live_events.seq"))) 1))
+          (ch (nic-text (nic-opt d "channel" ""))))
+      (begin
+        (state-set-tree (str-concat "session.live_events." (str (% es 16)))
+                        (dict "seq" es "type" (nic-text (nic-opt d "event_type" "")) "channel" ch
+                              "data" (nic-opt d "data" (dict))))
+        (state-set "session.live_events.seq" es)
+        (if (not (string.starts-with ch "events."))
+          (state-set "session.news.kick"
+                     (+ (int (if (= (nic-sget "session.news.kick") "") 0 (nic-sget "session.news.kick"))) 1))))))
   ;; What has come in on the socket, 20 messages a frame at most; ws-poll never waits.
   (defun ses-live-drain ()
     (let ((h (nic-sget "session.ws")))
@@ -446,9 +468,10 @@ functions: |
                       (state-set "session.live_why" "")
                       (state-set "session.news.kick"
                                  (+ (int (if (= (nic-sget "session.news.kick") "") 0 (nic-sget "session.news.kick"))) 1))))
-                  (if (= (nic-opt d "type" "") "event")
-                    (state-set "session.news.kick"
-                               (+ (int (if (= (nic-sget "session.news.kick") "") 0 (nic-sget "session.news.kick"))) 1)))
+                  ;; an event: TX.WTF's frame is its TxEvent (event_type, channel, data, ...) with
+                  ;; no type; older stubs sent type "event"
+                  (if (or (!= (nic-text (nic-opt d "event_type" "")) "") (= (nic-opt d "type" "") "event"))
+                    (ses-live-event d))
                   (ses-traffic-message d))))
             (if (or (= kind "close") (= kind "error"))
               (ses-live-later (str-concat kind " " (nic-text (nic-opt m "code" "")))))
