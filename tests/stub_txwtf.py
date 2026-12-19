@@ -54,7 +54,12 @@ and with the errors tx.wtf answers that the schema doesn't list:
                              409 CallEnded. /decline and /leave -> the call; /token -> a new
                              token as accept's, or (POST /stub/calls {token_refuse: 409}) 409
                              CallEnded. A guest may call (TX.WTF's guest routes list /calls)
-  POST /stub/calls {enabled, relay_url, refuse, token_refuse}   (tests only) how calls answer
+  POST /stub/calls {enabled, relay_url, refuse, token_refuse, answer_relay_url, relay_drop,
+                    accept_refuse}   (tests only) how calls answer: answer_relay_url, the relay
+                             accept and /token name (else relay_url); relay_drop, /stub/relay
+                             closing each link at once; accept_refuse "device", "other" or
+                             "bare", accept's 409 CallBusy with TX.WTF's "You're in this call on
+                             another device", "Leave your other call first", or no words
   POST /stub/group {name, owner, members}  (tests only) a group conversation of those usernames
   GET  /stub/relay           a WebSocket taken and never answered: a relay_url where a call
                              stays connecting
@@ -1189,7 +1194,8 @@ class State:
         self.next_call = 1
         # relay_url: the stub's own GET /stub/relay once it listens (main), where a call stays
         # connecting
-        self.call_cfg = {"enabled": True, "relay_url": "", "refuse": 0, "token_refuse": 0}
+        self.call_cfg = {"enabled": True, "relay_url": "", "refuse": 0, "token_refuse": 0,
+                         "answer_relay_url": "", "relay_drop": False, "accept_refuse": ""}
         self.ring_on_connect = None  # --ring: (username, conversation id)
         self.next_conv = 950
         self.next_dm = 90000
@@ -1858,7 +1864,8 @@ def make_handler(state):
             if method == "POST" and path == "/stub/calls":  # (tests only) how calls answer
                 body = self.json_body() or {}
                 with state.lock:
-                    for k in ("enabled", "relay_url", "refuse", "token_refuse"):
+                    for k in ("enabled", "relay_url", "refuse", "token_refuse", "answer_relay_url",
+                              "relay_drop", "accept_refuse"):
                         if k in body:
                             state.call_cfg[k] = body[k]
                 state.log({"stub_calls": body})
@@ -2300,7 +2307,7 @@ def make_handler(state):
                 media = "audio"  # an audio call's token is audio whatever is asked
             u = USERS.get(user, {})
             subject = f"guest:{user}" if u.get("is_guest") else u.get("id")
-            relay = state.call_cfg["relay_url"]
+            relay = state.call_cfg["answer_relay_url"] or state.call_cfg["relay_url"]
             return ({"call": call["id"],
                      "token": call_token(call["id"], subject, u.get("name") or user,
                                          u.get("is_guest"), body["device_key"], media, relay),
@@ -2345,7 +2352,12 @@ def make_handler(state):
                     return self.reply(422, {"detail": "device_key: 43 characters of base64url"})
             with state.lock:
                 if act == "accept":
-                    if call["state"] == "ended":
+                    busy = {"device": "You're in this call on another device (CallBusy)",
+                            "other": "Leave your other call first (CallBusy)",
+                            "bare": "(CallBusy)"}.get(cfg["accept_refuse"])
+                    if busy:
+                        out = (409, {"detail": busy})
+                    elif call["state"] == "ended":
                         out = (409, {"detail": "This call has ended (CallEnded)"})
                     else:
                         call["members"][user] = "accepted"
@@ -2893,6 +2905,10 @@ def make_handler(state):
             self.wfile.flush()
             self.close_connection = True
             state.log({"method": "GET", "path": "/stub/relay", "status": 101})
+            if state.call_cfg["relay_drop"]:  # the link lost at once
+                self.ws_send(struct.pack("!H", 1011) + b"relay restarting", 0x8)
+                state.log({"relay_dropped": True})
+                return
             while True:
                 frame = self.ws_read()
                 if frame is None or frame[0] == 0x8:

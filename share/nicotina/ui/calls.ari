@@ -136,11 +136,10 @@ functions: |
         (state-set "callin.open" "1")
         ;; who calls, where the brief has no name; the group's name; your blocks, for the warning
         (calls-want "call-check"))))
-  ;; What survives a new call in calls.*: the site's config, issuer, blocks and the queue.
+  ;; What survives a new call in callctl.*: the site's config, its issuer and the queue.
   (defun calls-keep ()
     (dict "config_site" (sget "callctl.config_site") "relay_url" (sget "callctl.relay_url")
           "on" (sget "callctl.on") "issuer_site" (sget "callctl.issuer_site") "issuer" (sget "callctl.issuer")
-          "blocks" (sget "callctl.blocks") "blocks_site" (sget "callctl.blocks_site")
           "seq" (sget "callctl.seq") "todo" (sget "callctl.todo")))
   ;; The members as an event lists them: calls.members, ";"-joined ids of those ringing or in it.
   (defun calls-members (d)
@@ -157,7 +156,8 @@ functions: |
           (set i (+ i 1))))
       (state-set "callctl.members" (string.join ids ";"))))
   ;; Someone you blocked in the call: TX.WTF's blocked_present, and your blocks (GET
-  ;; /social/blocks, once a site) against the members, which also covers who joins later.
+  ;; /social/blocks, asked again for each call) against the members, which also covers who
+  ;; joins later.
   (defun calls-blocked-in? ()
     (begin
       (set mine (id-list "callctl.blocks"))
@@ -267,6 +267,7 @@ functions: |
                                             (sget "dm.conv.callee"))
                         "video" (if video "1" "")
                         "group" (sget "dm.conv.group") "pending" "")))
+              (calls-want "call-check")
               (calls-join (sget "callctl.id") (if video "video" "audio") "start")))
           (calls-refused r)))))
   ;; A start refused: TX.WTF never says why a call is refused (403 CallUnavailable).
@@ -276,6 +277,16 @@ functions: |
         (if (and (= (nic-status r) 409) (string.contains d "CallBusy")) (fail "You're in another call.")
           (if (= (nic-status r) 429) (fail "Too many calls: wait a minute, then try again.")
             (act-failed r "start the call"))))))
+  ;; TX.WTF's detail as a sentence: "Leave your other call first (CallBusy)" is "Leave your other
+  ;; call first."; dflt where it has no words before the code.
+  (defun calls-words (d dflt)
+    (let ((w (string.trim (if (and (string.ends-with d ")") (string.contains d "("))
+                            (let ((parts (string.split d "(")))
+                              (string.join (slice parts 0 (- (length parts) 1)) "("))
+                            d))))
+      (if (= w "") dflt
+        (if (or (string.ends-with w ".") (string.ends-with w "!") (string.ends-with w "?")) w
+          (str-concat w ".")))))
   ;; Join the call: accept on this device (a fresh token for one already in it), then the link.
   (defun calls-join (id media why)
     (if (not (calls-config))
@@ -289,13 +300,26 @@ functions: |
               (state-set "callctl.pending" "")
               (if (string.contains (detail-of r) "CallFull") (fail "That call is full.")
                 (if (string.contains (detail-of r) "CallEnded") (fail "That call has ended.")
-                  (if (string.contains (detail-of r) "CallBusy") (fail "You're in that call on another device.")
+                  ;; CallBusy means two things at accept (txwtf/core/calls.py's accept): "You're
+                  ;; in this call on another device" and "Leave your other call first". Its
+                  ;; words, written for people; this line only where it sends none.
+                  (if (string.contains (detail-of r) "CallBusy")
+                    (fail (calls-words (detail-of r) "You're in that call on another device."))
                     (act-failed r "join the call")))))
             (calls-link id (nic-json r) media))))))
-  ;; The link, with a token: the call key set, the issuer, then call-join; the window shows.
+  ;; The link, with a token: the call key set, the issuer, then call-join at callctl.relay_url,
+  ;; the URL this device's key was made for (a relay refuses a key made for another); the window
+  ;; shows. A token for another relay is never joined: the call is left.
   (defun calls-link (id a media)
-    (let ((keys (nic-get-public "session" "/calls/keys")) (issuer (calls-issuer)))
+    (let ((keys (nic-get-public "session" "/calls/keys")) (issuer (calls-issuer))
+          (named (text (opt a "relay_url" ""))))
       (begin
+        (if (and (!= named "") (!= named (sget "callctl.relay_url")))
+          (begin
+            (state-set "callctl.role" "")
+            (state-set "callctl.pending" "")
+            (nic-send "session" "POST" (str-concat "/calls/" id "/leave") nil)
+            (fail "The call's relay isn't this site's; try again."))
         (if (or (not (nic-ok? keys)) (= issuer ""))
           (begin
             (state-set "callctl.role" "")
@@ -308,14 +332,14 @@ functions: |
                                          (str-concat "Call with " (sget "callin.from")))))
             (state-set "callctl.role" "active")
             (state-set "callctl.warned" "")
-            (call-join "callon" (text (opt a "relay_url" (sget "callctl.relay_url"))) (text (opt a "token" ""))
+            (call-join "callon" (sget "callctl.relay_url") (text (opt a "token" ""))
                        ;; the key set as JSON text: a reply's body is bytes, which call.ari
                        ;; would pass on as b"..."
                        (dict "media" media "keys" (json-encode (nic-json keys)) "issuer" issuer))
             (state-set "tree.callon_window.open" "1")
             (say (str-concat (sget "callctl.title") ": connecting..."))
             ;; then the warning, if someone ada blocked is in it: the line's last word
-            (calls-warn-line))))))
+            (calls-warn-line)))))))
   ;; The link dropped: joined again once, on a new token from this device's session; then lost.
   (defun calls-rejoin ()
     (if (= (sget "callctl.reconnected") "1")
@@ -331,8 +355,9 @@ functions: |
       (state-set "callctl.role" "")
       (nic-send "session" "POST" (str-concat "/calls/" (sget "callctl.id") "/leave") nil)
       (fail (str-concat (string.upper (string.substring why 0 1)) (string.substring why 1 (string.length why)) "."))))
-  ;; After a ring: who calls (a lookup by id where the brief named no one: /user/profile, an
-  ;; account's route, so a guest gets "Someone"), the group's name, and your blocks once a site.
+  ;; After a ring, or a call started here: who calls (a lookup by id where the brief named no
+  ;; one: /user/profile, an account's route, so a guest gets "Someone"), the group's name, and
+  ;; your blocks as they are now (one GET a call, so someone blocked a minute ago is warned of).
   (defun calls-check ()
     (begin
       (if (and (= (sget "callctl.from") "") (!= (sget "callctl.from_id") ""))
@@ -347,13 +372,10 @@ functions: |
             (for c (let ((l (nic-json r))) (if (= (type-of l) "list") l (list)))
               (if (= (text (opt c "id" "")) (sget "callctl.conv"))
                 (state-set "callin.group" (one-line (text (opt c "name" "a group")))))))))
-      (if (!= (sget "callctl.blocks_site") (sget "session.site"))
-        (let ((r (nic-get-query "session" "/social/blocks" (dict "limit" "100"))))
-          (if (nic-ok? r)
-            (begin
-              (state-set "callctl.blocks_site" (sget "session.site"))
-              (state-set "callctl.blocks"
-                (string.join (collections.map (opt (nic-json r) "blocked_users" (list))
-                                              (lambda (b) (text (opt b "blocked_id" ""))))
-                             ";"))))))
+      (let ((r (nic-get-query "session" "/social/blocks" (dict "limit" "100"))))
+        (if (nic-ok? r)
+          (state-set "callctl.blocks"
+            (string.join (collections.map (opt (nic-json r) "blocked_users" (list))
+                                          (lambda (b) (text (opt b "blocked_id" ""))))
+                         ";"))))
       (calls-warn-line)))

@@ -254,14 +254,15 @@ components the link, its end-to-end encryption, the media and the tiles.
 - **Rung.** A `call.ringing` on the session's live socket opens the incoming-call dialog: who
   calls (their display name, else their username, else looked up once by id, else "Someone"), a
   guest badge, the group's name, and a warning when someone you've blocked is in the call (TX.WTF's
-  `blocked_present`, and your blocks against the members). Accept with audio, Accept with video
+  `blocked_present`, and your blocks, asked for on each call, against the members). Accept with audio, Accept with video
   (on a video call) or Decline (`POST /calls/{id}/decline`). Answered or declined on another of
   your devices, the dialog closes and says so. A ring you never answer leaves "Missed call from X"
   in the conversation, until you sign out.
 - **Joining.** The relay URL (from `/calls/config`), this device's key for it, `POST
   /calls/{id}/accept`, the call key set (`GET /calls/keys`) and the site's issuer (OIDC discovery,
-  its host the site's, never read from the token), then the call window. A call is only joined
-  end-to-end encrypted. A link that drops is joined again once, on a new token (`POST
+  its host the site's, never read from the token), then the call window. The link opens at that
+  relay URL, the one the device key was made for: an accept that names another relay is left,
+  not joined. A call is only joined end-to-end encrypted. A link that drops is joined again once, on a new token (`POST
   /calls/{id}/token`); then the call is lost. Hang up leaves (`POST /calls/{id}/leave`).
 - **A guest** (the site's own, signed in by its device key) calls and is called with its own
   credential.

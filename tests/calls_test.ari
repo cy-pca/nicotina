@@ -15,8 +15,10 @@
 #   guest badge; answered and declined on another device; accepted here (its own echo not taken
 #   for another device's), then ended by the other side; declined here (POST decline); missed
 #   (the ring timed out): "Missed call from" in the conversation; a group's call, named, warning
-#   of someone ada blocked (her blocks against the members) and of TX.WTF's blocked_present; a
-#   link lost and joined again once on a new token, then lost; a token refused, ended. Then,
+#   of someone ada blocked (her blocks against the members) and of TX.WTF's blocked_present;
+#   someone blocked since the last call (the blocks asked for on every ring); accept's CallBusy
+#   in TX.WTF's words, either meaning; an accept naming a relay the site didn't is never joined;
+#   a link lost and joined again once on a new token, then lost; a token refused, ended. Then,
 #   signed out and in as the site's own guest (where the host signs a guest's challenge), a call
 #   rung to the guest and accepted with the guest's credential.
 #
@@ -261,11 +263,75 @@ tests:
     (assert (idle))
     (assert (until "callin.open" "0"))
 
+  someone_blocked_since_the_last_call_is_warned_of: |
+    ;; the blocks are asked for on every ring: grace, blocked on her profile a moment ago (#92's
+    ;; Block), is warned of on her next call
+    (go "user:2")
+    (assert (string.starts-with (ask "block") "Blocked") (msg))
+    (set c (ring 900 #f #f))
+    (assert (until "callin.open" "1"))
+    (assert (until "callin.warn" "Someone you've blocked is in this call.") (nic "callin.warn"))
+    (choose "decline")
+    (assert (idle))
+    (assert (= (ask "unblock") "Unblocked.") (msg))
+    ;; ... and unblocked, not
+    (set c (ring 900 #f #f))
+    (assert (until "callin.open" "1"))
+    (sleep 1)
+    (assert (= (nic "callin.warn") "") (nic "callin.warn"))
+    (choose "decline")
+    (assert (idle))
+    (go "dm:900")
+
+  # --- accept refused, the relay ----------------------------------------------------------------
+  accept_busy_says_txwtfs_words: |
+    ;; CallBusy at accept means two things (txwtf/core/calls.py's accept): its words say which
+    (stub "/stub/calls" (dict "accept_refuse" "device"))
+    (set c (ring 900 #f #f))
+    (assert (until "callin.open" "1"))
+    (choose "audio")
+    (assert (until-fn (lambda () (= (msg) "You're in this call on another device."))) (msg))
+    (assert (idle))
+    (assert (= (nic "callctl.pending") ""))
+    (other "leave" c "grace")
+    (stub "/stub/calls" (dict "accept_refuse" ""))
+
+  accept_busy_the_other_meaning: |
+    (stub "/stub/calls" (dict "accept_refuse" "other"))
+    (set c (ring 900 #f #f))
+    (assert (until "callin.open" "1"))
+    (choose "audio")
+    (assert (until-fn (lambda () (= (msg) "Leave your other call first."))) (msg))
+    (assert (idle))
+    (other "leave" c "grace")
+    (stub "/stub/calls" (dict "accept_refuse" ""))
+
+  accept_busy_with_no_words_says_its_own: |
+    (stub "/stub/calls" (dict "accept_refuse" "bare"))
+    (set c (ring 900 #f #f))
+    (assert (until "callin.open" "1"))
+    (choose "audio")
+    (assert (until-fn (lambda () (= (msg) "You're in that call on another device."))) (msg))
+    (assert (idle))
+    (other "leave" c "grace")
+    (stub "/stub/calls" (dict "accept_refuse" ""))
+    (assert (= (nic "tree.callon_window.open") "0"))
+
+  a_relay_the_site_didnt_name_is_never_joined: |
+    ;; the device key is made for the relay /calls/config named; an accept naming another one
+    ;; is left, and said
+    (stub "/stub/calls" (dict "answer_relay_url" "ws://relay.elsewhere.example/call"))
+    (ask "call-start")
+    (assert (until-fn (lambda () (= (msg) "The call's relay isn't this site's; try again."))) (msg))
+    (assert (= (nic "callctl.role") ""))
+    (assert (= (nic "tree.callon_window.open") "0"))
+    (assert (!= (nic "callon.state") "connecting") (nic "callon.state"))
+    (stub "/stub/calls" (dict "answer_relay_url" ""))
+
   # --- the link lost ----------------------------------------------------------------------------
   a_lost_link_is_joined_again_once_then_lost: |
-    ;; the accept's relay_url, a port nothing listens on: the link fails, a new token (POST
-    ;; /token), it fails again: lost
-    (stub "/stub/calls" (dict "relay_url" "ws://127.0.0.1:9/relay"))
+    ;; the relay drops each link at once: a new token (POST /token), dropped again: lost
+    (stub "/stub/calls" (dict "relay_drop" #t))
     (ask "call-start")
     (assert (until-fn (lambda () (= (msg) "The call was lost."))) (msg))
     (assert (= (nic "callctl.reconnected") "1"))
@@ -278,7 +344,7 @@ tests:
     (assert (until-fn (lambda () (= (msg) "The call ended."))) (msg))
     (assert (= (nic "callctl.reconnected") ""))
     (assert (idle))
-    (stub "/stub/calls" (dict "token_refuse" 0 "relay_url" (str-concat (ws-base) "/stub/relay")))
+    (stub "/stub/calls" (dict "token_refuse" 0 "relay_drop" #f))
 
   # --- a guest (the site's own, 3.13) ----------------------------------------------------------
   a_guest_is_rung_and_accepts: |

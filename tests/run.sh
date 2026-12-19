@@ -1247,7 +1247,7 @@ if grep -q '"call": "accept"' "$out/stub-ring.log" &&
 else
   fail "ari snapshot: ... an accept with no device key, or none" "$out/stub-ring.log"
 fi
-check "ari snapshot: ... the call joined at the relay the accept named (the stub's)" \
+check "ari snapshot: ... the call joined at the site's relay (GET /calls/config's, the stub's)" \
   "$out/stub-ring.log" '"path": "/stub/relay", "status": 101'
 stop_stub_ring
 
