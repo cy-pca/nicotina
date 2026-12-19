@@ -40,7 +40,8 @@ nicotina's rules hold for the components as for the app:
   defined again each time a command runs, then about 120 `(if (= cmd ...))` branches over one
   `ui.cmd`, with one `ui.busy`. Its `functions:` block holds one function (`use-site`). The state
   it keeps is at the module's root: `ui.*`, `app.*`, `me.*`, `prof.*`, `feed.*`, `post.*`, `dm.*`,
-  `cache.*`, `news.*`, and so on.
+  `cache.*`, `news.*`, and so on. Calls (`ui/calls.ari`) keep `callctl.*` (the signalling),
+  `callin.*` and `callon.*` (libcvc's call components' dialog and window) and `dm.missed.*`.
 - **The session is the host's.** Sign-in posts `/user/login` with `capture_auth`. The host keeps
   the token as the credential `txwtf.<host>` (`site.ari`'s `site-cred`), bound to the site's
   origin, and every request names it (`auth:`). The document never holds the token. With
@@ -79,7 +80,7 @@ Each component is one file, addressed as `cvc://components/nicotina/<name>.ari` 
 | `signin` | The sign-in form (username, password, the emailed code, Advanced options, the Site combo with the site's logo and tagline), a new account's form, and in a terminal a **pairing code** (3.5) | `ui/signin.ari` and its commands |
 | `profile` | Anyone's profile: the banner, the card, Posts, Replies and Balances, Follow, Message, Block, and your own Settings and Calls (your call rules, `GET/PUT /calls/policy`, and whom you've blocked) | `ui/home.ari`, the `profile`/`user`/`tab`/`follow`/`block`/`calls-save` commands |
 | `feed` | The feed (Following, Everyone, Friends) and a hashtag's, the post cards, a post opened whole with its replies and reply box, Like, Dislike, Repost, Delete, a new post with attachments, and the viewer | `ui/feed.ari`, `ui/card.ari`, `ui/social.ari`'s compose and viewer |
-| `dm` | Your conversations and one conversation, plaintext and end-to-end encrypted (the `e2ee-*` verbs), and the key controls (Back up, Restore, New keys) | `ui/dm.ari` and the `dm-*` commands |
+| `dm` | Your conversations and one conversation, plaintext and end-to-end encrypted (the `e2ee-*` verbs), and the key controls (Back up, Restore, New keys). Call and Video call show in nicotina alone, whose controller does the calls (`ui/calls.ari`); the component never shows them | `ui/dm.ari` and the `dm-*` commands |
 | `window` | The whole TX.WTF window as today: the bar, Back and Forward, and every view, including tags, alerts, search, mail and admin. It mounts the four above. | `ui/app.ari`, `nicotina.ari`'s windows |
 | `api` | No widgets: the functions that call TX.WTF with a session (3.2). A host may import it. | the request helpers in `on_tick:` |
 

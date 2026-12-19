@@ -122,6 +122,9 @@ functions: |
       (if (not (state-exists "fleet.labels")) (state-set "fleet.labels" (site-label base)))
       ;; What the sign-in form shows of the site (components/session.ari asks), nothing until it answers.
       (state-set-tree "session.site_info" (dict "name" "" "tagline" "" "version" "" "logo" ""))
+      ;; Calls (ui/calls.ari): no call yet, so the call window is closed until one is joined.
+      (state-set "tree.callon_window.open" "0")
+      (state-set "callctl.role" "")
       ;; The banner placeholder's row: the profile window's inner width (76 columns, less its frame).
       (set row "")
       (while (< (string.length row) 74) (set row (str-concat row "█")))
@@ -170,7 +173,8 @@ functions: |
       (state-set-tree "viewer" (dict "url" "" "kind" "" "where" "" "row" "" "i" 0))
       (state-set-tree "dm" (dict "rows" (list) "head" "" "e2ee" "" "keys_line" "" "keys_note" ""
                                  "pass" "" "want" "" "lines" (list) "draft" "" "send" ""
-                                 "conv" (dict "id" "" "title" "" "sub" "" "note" "" "can_send" ""
+                                 "conv" (dict "id" "" "title" "" "group" "" "callee" ""
+                                              "sub" "" "note" "" "can_send" ""
                                               "can_encrypt" "" "encrypted" "")
                                  ;; unread: the conversations with a message not read here, as
                                  ;; "12;30"; seen.<id>, the last_message_at each was last seen at;
@@ -281,6 +285,11 @@ functions: |
   ;; One frame: the session's changes, the titles, the poll, then the command on ui.cmd, if any.
   (defun nic-tick ()
     (begin
+      ;; calls (ui/calls.ari): the session's call events, the dialog's and the window's steps; what
+      ;; they ask for waits on calls.todo until ui.cmd is free
+      (calls-tick)
+      (if (and (= (state-get "ui.cmd") "") (!= (state-get "ui.busy") "1") (!= (sget "callctl.todo") ""))
+        (state-set "ui.cmd" (calls-next)))
       ;; the session (components/session.ari) changed state: the views follow (session-changed)
       (if (and (= (state-get "ui.cmd") "") (!= (state-get "ui.busy") "1") (!= (sget "session.busy") "1")
                (!= (sget "session.gen") (sget "ui.session_gen")))
@@ -315,7 +324,7 @@ functions: |
           (state-set "ui.cmd" "")
           ;; the poll is quiet: the buttons stay as they are, and no spinner turns
           (if (and (!= cmd "news-take") (!= cmd "traffic-live") (!= cmd "traffic-push")
-                   (!= cmd "stats-tick"))
+                   (!= cmd "stats-tick") (!= cmd "call-check"))
             (state-set "ui.busy" "1"))
 
           (try
@@ -352,6 +361,8 @@ functions: |
               (feed-cmd cmd)
               (profile-cmd cmd)
               (social-cmd cmd)
+              ;; calls (ui/calls.ari): Call, Video call, and what the call's events and windows asked
+              (calls-cmd cmd)
               ;; Back: on the code screen, to the sign-in form; signed in, to the view before, and
               ;; Forward returns to where Back left.
               (if (= cmd "back")

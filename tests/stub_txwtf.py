@@ -41,6 +41,23 @@ and with the errors tx.wtf answers that the schema doesn't list:
                              (txwtf/core/call_policy.py): {from, anonymous, countries_mode,
                              countries, in_call, dms: {guests}}; a PUT names any of them, a bad
                              value is a 400 with txwtf's words
+  GET  /calls/config, /calls/keys  no login: {enabled, allow_anonymous, relay_url, max_members}
+                             (what POST /stub/calls set), and the call key set, a JWK Set
+  POST /calls                Bearer, {conversation_id, video} -> the call (txwtf/core/calls.py's
+                             view: id, conversation_id, group, creator_id, video, state,
+                             members [{id, name, username, guest, state}], ...) and created: a
+                             live call in the conversation is that one, created false. Refused
+                             as POST /stub/calls {refuse} says: 403 CallUnavailable, 409
+                             CallBusy or 429
+  POST /calls/{id}/accept    Bearer, {device_key, media} -> {call, token, relay_url, expires};
+                             a key not 43 characters of base64url is a 422, an ended call a
+                             409 CallEnded. /decline and /leave -> the call; /token -> a new
+                             token as accept's, or (POST /stub/calls {token_refuse: 409}) 409
+                             CallEnded. A guest may call (TX.WTF's guest routes list /calls)
+  POST /stub/calls {enabled, relay_url, refuse, token_refuse}   (tests only) how calls answer
+  POST /stub/group {name, owner, members}  (tests only) a group conversation of those usernames
+  GET  /stub/relay           a WebSocket taken and never answered: a relay_url where a call
+                             stays connecting
   GET  /social/blocks        Bearer: {blocked_users: [{id, blocked_id, blocked_username,
                              blocked_name, blocked_avatar_url, reason, created_at}], ...}
   POST/DELETE /social/block/{id}  Bearer: block or unblock that user (txwtf's answers);
@@ -128,8 +145,10 @@ Live updates, as txwtf's /ws routes (txwtf/api/websocket.py):
                                      direct_message also puts the text in the conversation, from
                                      that user; typed true adds "type": "event", as this stub's
                                      frames had before
-  POST /stub/event {event_type, category, data}   (tests only) any event for ada now, on her
-                                     events.user.1, to her sockets that hold that channel
+  POST /stub/event {event_type, category, data, user}   (tests only) any event for ada (or
+                                     user) now, on her events.user.<id>, to her sockets that
+                                     hold that channel: the call events too, data as
+                                     txwtf/core/calls.py's
   POST /stub/drop                    (tests only) every socket closed (1001), as a restart would
   POST /stub/traffic {pause, deny, push, fail_series}   (tests only) traffic.live: pause true
                                      holds the pushes (false lets them go); deny, a username
@@ -1165,6 +1184,13 @@ class State:
                                 if m["wrapped_key"] else {})
                            for m in (SEALED_ELSEWHERE if c["id"] == 901 else [])],
             }
+        # calls (txwtf's C1, POST /stub/calls sets how they answer): call id -> the call
+        self.calls = {}
+        self.next_call = 1
+        # relay_url: the stub's own GET /stub/relay once it listens (main), where a call stays
+        # connecting
+        self.call_cfg = {"enabled": True, "relay_url": "", "refuse": 0, "token_refuse": 0}
+        self.ring_on_connect = None  # --ring: (username, conversation id)
         self.next_conv = 950
         self.next_dm = 90000
         self.tickets = {}  # a /ws/ticket's ticket -> its user, until redeemed
@@ -1198,7 +1224,7 @@ GUEST_SIGNED = b"txwtf-guest-v1\0"
 # What a guest may call (TX.WTF's GUEST_ROUTES, the ones nicotina reaches); else a 403.
 GUEST_ROUTES = (("GET", "/user/"), ("POST", "/user/logout"), ("POST", "/ws/ticket"),
                 ("GET", "/social/dm/conversations"), ("POST", "/social/dm/conversations"))
-GUEST_ROUTE_PREFIXES = ("/social/dm/conversations/", "/user/by-username/")
+GUEST_ROUTE_PREFIXES = ("/social/dm/conversations/", "/user/by-username/", "/calls")
 
 _P = 2**255 - 19
 _L = 2**252 + 27742317777372353535851937790883648493
@@ -1265,6 +1291,34 @@ def ed25519_verify(public, message, signature):
 
 def b64url_decode(s):
     return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+
+
+def b64url(b):
+    return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+
+
+def _ed_encode(pt):
+    zi = pow(pt[2], _P - 2, _P)
+    x, y = pt[0] * zi % _P, pt[1] * zi % _P
+    return (y | ((x & 1) << 255)).to_bytes(32, "little")
+
+
+def ed25519_keys(seed):
+    """(the scalar, the prefix, the public key) of a 32-byte seed (RFC 8032 5.1.5)."""
+    h = hashlib.sha512(seed).digest()
+    a = int.from_bytes(h[:32], "little")
+    a &= (1 << 254) - 8
+    a |= 1 << 254
+    return a, h[32:], _ed_encode(_ed_mul(a, _G))
+
+
+def ed25519_sign(seed, message):
+    """seed's Ed25519 signature of message (RFC 8032 5.1.6)."""
+    a, prefix, public = ed25519_keys(seed)
+    r = int.from_bytes(hashlib.sha512(prefix + message).digest(), "little") % _L
+    big_r = _ed_encode(_ed_mul(r, _G))
+    k = int.from_bytes(hashlib.sha512(big_r + public + message).digest(), "little") % _L
+    return big_r + ((r + k * a) % _L).to_bytes(32, "little")
 
 
 def guest_route(method, path):
@@ -1353,6 +1407,43 @@ def profile_response(username):
 
 def names_by_id():
     return {v["id"]: n for n, v in list(USERS.items()) + list(AUTHORS.items())}
+
+
+# The stub's call-signing key (a fixed seed: these are tests) and its key set (GET /calls/keys),
+# a JWK Set as txwtf/core/call_tokens.py publishes it.
+CALL_SEED = hashlib.sha256(b"nicotina stub call key").digest()
+CALL_KID = "stub-call-1"
+CALL_KEYS = {"keys": [{"kty": "OKP", "crv": "Ed25519", "x": b64url(ed25519_keys(CALL_SEED)[2]),
+                       "kid": CALL_KID, "use": "sig", "alg": "EdDSA"}]}
+
+
+def call_token(call_id, subject, name, guest, device_key, media, audience):
+    """A call token as txwtf/core/call_tokens.py mints one: an EdDSA JWT, typ cvc-call+jwt, its
+    claims in its order. The issuer is the stub's (ISSUER), as discovery names it."""
+    now = int(time.time())
+    header = {"alg": "EdDSA", "kid": CALL_KID, "typ": "cvc-call+jwt"}
+    claims = {"iss": ISSUER[0], "aud": audience, "call": call_id, "sub": str(subject),
+              "name": name, "guest": bool(guest), "dk": device_key, "max": 8, "media": media,
+              "iat": now, "exp": now + 120, "jti": b64url(secrets.token_bytes(16))}
+    signing = (b64url(json.dumps(header, separators=(",", ":")).encode()) + "." +
+               b64url(json.dumps(claims, separators=(",", ":")).encode()))
+    return signing + "." + b64url(ed25519_sign(CALL_SEED, signing.encode()))
+
+
+# A call's own routes after its id: POST /calls/{id}/accept, /decline, /leave, /token.
+CALL_ACT = re.compile(r"/calls/([^/]+)/(accept|decline|leave|token)")
+
+
+def call_brief(name):
+    """A member as core/calls.py's _brief names them: {id, name, username, guest}."""
+    u = USERS.get(name) or AUTHORS.get(name) or {}
+    return {"id": u.get("id"), "name": u.get("name"), "username": name,
+            "guest": bool(u.get("is_guest"))}
+
+
+def conv_member(c, user):
+    """Whether user is in conversation c: its two people, or a group's members."""
+    return user in (c.get("members") or (c["a"], c["b"]))
 
 
 def names_to_id(username):
@@ -1757,6 +1848,37 @@ def make_handler(state):
                 done = MAIL.attachment(self, path)
                 if done is not None:
                     return done, None
+            if method == "GET" and path == "/calls/config":  # txwtf/api/calls.py: no login
+                cfg = state.call_cfg
+                return self.reply(200, {"enabled": bool(cfg["enabled"]), "allow_anonymous": True,
+                                        "relay_url": cfg["relay_url"] if cfg["enabled"] else None,
+                                        "max_members": 8}), None
+            if method == "GET" and path == "/calls/keys":  # the call key set, a JWK Set
+                return self.reply(200, CALL_KEYS), None
+            if method == "POST" and path == "/stub/calls":  # (tests only) how calls answer
+                body = self.json_body() or {}
+                with state.lock:
+                    for k in ("enabled", "relay_url", "refuse", "token_refuse"):
+                        if k in body:
+                            state.call_cfg[k] = body[k]
+                state.log({"stub_calls": body})
+                return self.reply(200, dict(state.call_cfg)), None
+            if method == "POST" and path == "/stub/call":  # (tests only) another member's doing
+                body = self.json_body() or {}
+                out = self.stub_call(body)
+                state.log({"stub_call": body.get("do"), "call": body.get("call"), "status": out[0]})
+                return self.call_logged(out), None
+            if method == "POST" and path == "/stub/group":  # (tests only) a group conversation
+                body = self.json_body() or {}
+                with state.lock:
+                    cid = state.next_conv
+                    state.next_conv += 1
+                    state.convs[cid] = {"id": cid, "a": body.get("owner", "ada"), "b": None,
+                                        "group": True, "name": body.get("name", "Engines"),
+                                        "members": body.get("members", ["ada", "grace", "mary"]),
+                                        "encrypted": False, "created_at": "2026-12-01T09:00:00",
+                                        "plain": [], "sealed": []}
+                return self.reply(200, {"id": cid}), None
             user, refused = self.bearer_user()
             if refused:
                 return self.reply(401, {"detail": refused}), None
@@ -1767,6 +1889,11 @@ def make_handler(state):
                 done = ADMIN.handle(self, method, unquote(path), query, user)
                 if done:
                     return done[0], user
+            # the call routes alone (it reads the body: /calls/policy is the Calls tab's, below)
+            if (method == "POST" and path == "/calls") or CALL_ACT.fullmatch(path):
+                done = self.calls_route(method, path, user)
+                if done is not None:
+                    return done, user
             if method == "GET" and path == "/user/":
                 time.sleep(USERS[user].get("profile_delay", 0))  # a slow instance, for the spinner
                 return self.reply(200, profile_response(user)), user
@@ -2098,11 +2225,245 @@ def make_handler(state):
                 return self.reply(200, made)
             return self.reply(404, {"detail": "Not Found"})
 
+        # --- calls (txwtf/api/calls.py and core/calls.py, its C1), as ui/calls.ari uses them --
+        # A call: {id, conv, group, creator, video, state (ringing, active, ended), end_reason,
+        # members {username: ringing|accepted|declined|missed|left}}. Its events go as
+        # core/calls.py sends them, each to a member's own events.user.<id>.
+        def call_view(self, call):
+            return {"id": call["id"], "conversation_id": call["conv"], "group": call["group"],
+                    "creator_id": names_to_id(call["creator"]), "video": call["video"],
+                    "state": call["state"], "end_reason": call.get("end_reason"),
+                    "created_at": "2026-12-19T12:00:00", "answered_at": None, "ended_at": None,
+                    "members": [dict(call_brief(n), state=st) for n, st in call["members"].items()]}
+
+        def call_emit(self, event_type, names, data):
+            """One call event to each of names' sockets on their events.user.<id>. The caller
+            holds state.lock, so the log's line waits in self.emitted (call_logged)."""
+            for name in names:
+                uid = names_to_id(name)
+                self.to_sockets(name, tx_event(event_type, "call", f"events.user.{uid}", uid, data),
+                                channel=f"events.user.{uid}")
+            self.emitted = getattr(self, "emitted", []) + [{"call_event": event_type,
+                                                            "to": sorted(names)}]
+
+        def call_logged(self, out):
+            """The events call_emit sent, logged once state.lock is let go; then out (status,
+            body), answered."""
+            for entry in getattr(self, "emitted", []):
+                state.log(entry)
+            self.emitted = []
+            return self.reply(*out)
+
+        def call_ring(self, call, blocked_present=False):
+            """call.ringing to each member rung, as core/calls.py's _ring."""
+            present = [n for n, st in call["members"].items() if st in ("accepted", "ringing")]
+            for name, st in call["members"].items():
+                if st == "ringing":
+                    self.call_emit("call.ringing", [name], {
+                        "call": call["id"], "conversation": call["conv"],
+                        "from": call_brief(call["creator"]), "video": call["video"],
+                        "group": call["group"], "members": [call_brief(n) for n in present],
+                        "expires_in": 30, "blocked_present": bool(blocked_present)})
+
+        def call_updated(self, call, extra=None):
+            self.call_emit("call.updated", list(call["members"]),
+                           dict({"call": call["id"], "state": call["state"],
+                                 "members": self.call_view(call)["members"]}, **(extra or {})))
+
+        def call_settle(self, call, leaver=None):
+            """core/calls.py's _settle and _announce: the call ended when it should be (and
+            call.ended to its members), else call.updated."""
+            ms = call["members"]
+            accepted = [n for n, st in ms.items() if st == "accepted"]
+            ringing = [n for n, st in ms.items() if st == "ringing"]
+            reason = None
+            if call["state"] == "active":
+                if not accepted or (len(accepted) < 2 and not ringing):
+                    reason = "hangup"
+            elif leaver == call["creator"] or not accepted:
+                reason = "hangup"
+            elif not ringing:
+                rung = [st for n, st in ms.items() if n != call["creator"] and st in ("declined", "missed")]
+                reason = "declined" if rung and all(st == "declined" for st in rung) else "no_answer"
+            if reason is None:
+                self.call_updated(call)
+                return
+            call["state"], call["end_reason"] = "ended", reason
+            for n, st in ms.items():
+                ms[n] = {"ringing": "missed", "accepted": "left"}.get(st, st)
+            self.call_emit("call.ended", list(ms), {"call": call["id"], "reason": reason})
+
+        def call_token(self, call, user, body):
+            """accept's and /token's answer: {call, token, relay_url, expires}."""
+            media = (body or {}).get("media") or ("video" if call["video"] else "audio")
+            if not call["video"]:
+                media = "audio"  # an audio call's token is audio whatever is asked
+            u = USERS.get(user, {})
+            subject = f"guest:{user}" if u.get("is_guest") else u.get("id")
+            relay = state.call_cfg["relay_url"]
+            return ({"call": call["id"],
+                     "token": call_token(call["id"], subject, u.get("name") or user,
+                                         u.get("is_guest"), body["device_key"], media, relay),
+                     "relay_url": relay,
+                     "expires": int(time.time()) + 120})
+
+        def calls_route(self, method, path, user):
+            """POST /calls; .../accept, /decline, /leave, /token: TX.WTF's answers and events,
+            with what /stub/calls sets (refuse: 403 CallUnavailable, 409 CallBusy or 429 for a
+            start; token_refuse: 409 CallEnded for /token)."""
+            body = self.json_body() if method in ("POST", "PUT") else None
+            cfg = state.call_cfg
+            if method == "POST" and path == "/calls":
+                if cfg["refuse"] == 403:
+                    return self.reply(403, {"detail": "This call is unavailable (CallUnavailable)"})
+                if cfg["refuse"] == 409:
+                    return self.reply(409, {"detail": "You're in another call (CallBusy)"})
+                if cfg["refuse"] == 429:
+                    return self.reply(429, {"detail": "Too many calls started; try again shortly"})
+                with state.lock:
+                    call, created = self.call_start(user, int((body or {}).get("conversation_id") or 0),
+                                                    bool((body or {}).get("video")))
+                    out = (403, {"detail": "This call is unavailable (CallUnavailable)"}) if call is None \
+                        else (200, dict(self.call_view(call), created=created))
+                if call is not None:
+                    state.log({"call_start": call["id"], "by": user, "video": call["video"],
+                               "created": created})
+                return self.call_logged(out)
+            m = CALL_ACT.fullmatch(path)
+            if not m or method != "POST":
+                return self.reply(405, {"detail": "Method Not Allowed"})
+            call = state.calls.get(m.group(1))
+            if call is None or user not in call["members"]:
+                return self.reply(404, {"detail": "No such call (CallNotFound)"})
+            act = m.group(2)
+            state.log({"call": act, "id": call["id"], "by": user,
+                       "device_key": len(str((body or {}).get("device_key", ""))),
+                       "media": (body or {}).get("media")})
+            if act in ("accept", "token"):
+                dk = str((body or {}).get("device_key", ""))
+                if not re.fullmatch(r"[A-Za-z0-9_-]{43}", dk):
+                    return self.reply(422, {"detail": "device_key: 43 characters of base64url"})
+            with state.lock:
+                if act == "accept":
+                    if call["state"] == "ended":
+                        out = (409, {"detail": "This call has ended (CallEnded)"})
+                    else:
+                        call["members"][user] = "accepted"
+                        if len([s for s in call["members"].values() if s == "accepted"]) >= 2:
+                            call["state"] = "active"
+                        self.call_emit("call.answered_elsewhere", [user],
+                                       {"call": call["id"], "state": "accepted", "session": "stub-session"})
+                        self.call_updated(call)
+                        out = (200, self.call_token(call, user, body))
+                elif act == "token":
+                    if cfg["token_refuse"] == 409 or call["state"] == "ended" or \
+                            call["members"][user] != "accepted":
+                        out = (409, {"detail": "You aren't in this call (CallEnded)"})
+                    else:
+                        out = (200, self.call_token(call, user, body))
+                else:
+                    out = None
+                if out is None and call["state"] != "ended":
+                    was = call["members"][user]
+                    if act == "decline" or was == "ringing":
+                        call["members"][user] = "declined"
+                        self.call_emit("call.answered_elsewhere", [user],
+                                       {"call": call["id"], "state": "declined", "session": "stub-session"})
+                        self.call_settle(call)
+                    elif was == "accepted":
+                        call["members"][user] = "left"
+                        self.call_settle(call, leaver=user)
+                if out is None:
+                    out = (200, self.call_view(call))
+            return self.call_logged(out)
+
+        def call_start(self, user, conv_id, video, blocked_present=False):
+            """core/calls.py's start_call: the conversation's live call (created False), or a new
+            one, its creator accepted and the others rung. The caller holds state.lock."""
+            conv = state.convs.get(conv_id)
+            if conv is None or not conv_member(conv, user):
+                return None, False
+            live = [c for c in state.calls.values() if c["conv"] == conv_id and c["state"] != "ended"]
+            if live:
+                return live[0], False
+            cid = f"stubcall{state.next_call:014d}"  # 22 characters, as txwtf's
+            state.next_call += 1
+            names = conv.get("members") or [conv["a"], conv["b"]]
+            call = {"id": cid, "conv": conv_id, "group": bool(conv.get("group")), "creator": user,
+                    "video": video, "state": "ringing", "end_reason": None,
+                    "members": {n: ("accepted" if n == user else "ringing") for n in names}}
+            state.calls[cid] = call
+            self.call_ring(call, blocked_present)
+            return call, True
+
+        def stub_call(self, body):
+            """POST /stub/call (tests only): what another member does, with TX.WTF's events.
+            {do: "ring", from, conversation, video, blocked_present} a call from them (ringing
+            the others), -> {call}; {do: "accept"|"decline"|"leave", call, user} that member's;
+            {do: "join", call, user, blocked_present} a late join, accepted at once, each member
+            told with blocked_present (as core/calls.py's added updates); {do: "sweep", call}
+            the ring timing out: the ringing missed, and the call ended no_answer where no one
+            but its creator is in it."""
+            do = body.get("do")
+            who = body.get("user", "grace")
+            with state.lock:
+                if do == "ring":
+                    call, created = self.call_start(body.get("from", "grace"),
+                                                    int(body.get("conversation", 900)),
+                                                    bool(body.get("video")),
+                                                    bool(body.get("blocked_present")))
+                    out = (404, {"detail": "no such conversation"}) if call is None \
+                        else (200, {"call": call["id"], "created": created})
+                    return out
+                call = state.calls.get(body.get("call", ""))
+                if call is None:
+                    return 404, {"detail": "no such call"}
+                if do == "accept":
+                    call["members"][who] = "accepted"
+                    call["state"] = "active"
+                    self.call_emit("call.answered_elsewhere", [who],
+                                   {"call": call["id"], "state": "accepted", "session": "other"})
+                    self.call_updated(call)
+                elif do == "decline":
+                    call["members"][who] = "declined"
+                    self.call_settle(call)
+                elif do == "leave":
+                    call["members"][who] = "left"
+                    self.call_settle(call, leaver=who)
+                elif do == "join":
+                    call["members"][who] = "accepted"
+                    for name in list(call["members"]):
+                        self.call_emit("call.updated", [name], {
+                            "call": call["id"], "state": call["state"],
+                            "members": self.call_view(call)["members"],
+                            "blocked_present": bool(body.get("blocked_present")) and name == "ada"})
+                elif do == "sweep":
+                    ms = call["members"]
+                    for n, st in ms.items():
+                        if st == "ringing":
+                            ms[n] = "missed"
+                    if len([s for s in ms.values() if s == "accepted"]) < 2 and call["state"] != "active":
+                        call["state"], call["end_reason"] = "ended", "no_answer"
+                        for n, st in ms.items():
+                            ms[n] = {"accepted": "left"}.get(st, st)
+                        self.call_emit("call.ended", list(ms), {"call": call["id"], "reason": "no_answer"})
+                    else:
+                        self.call_updated(call)
+                else:
+                    return 400, {"detail": "do: ring, accept, decline, leave, join or sweep"}
+                return 200, self.call_view(call)
+
         # --- direct messages and the E2EE key directory -------------------------------------
 
         def conv_response(self, c, user):
             ids = {n: USERS.get(n, AUTHORS.get(n, {})).get("id") for n in (c["a"], c["b"])}
             msgs = [m["at"] for m in c["plain"]] + [m["at"] for m in c["sealed"]]
+            if c.get("group"):
+                return {"id": c["id"], "name": c["name"], "is_group": True,
+                        "participant_1_id": None, "participant_2_id": None,
+                        "creator_id": ids[c["a"]], "last_message_at": None,
+                        "created_at": c["created_at"], "default_message_ttl": None,
+                        "is_encrypted": c["encrypted"]}
             return {"id": c["id"], "name": None, "is_group": False,
                     "participant_1_id": ids[c["a"]], "participant_2_id": ids[c["b"]],
                     "creator_id": ids[c["a"]], "last_message_at": max(msgs) if msgs else None,
@@ -2152,7 +2513,7 @@ def make_handler(state):
                 # conversations
                 if parts == ["social", "dm", "conversations"]:
                     if method == "GET":
-                        mine = [c for c in state.convs.values() if user in (c["a"], c["b"])]
+                        mine = [c for c in state.convs.values() if conv_member(c, user)]
                         out = [self.conv_response(c, user) for c in mine]
                         out.sort(key=lambda c: c["last_message_at"] or c["created_at"], reverse=True)
                         if user == "ivy" and not state.arrived:
@@ -2177,7 +2538,7 @@ def make_handler(state):
                     return self.reply(200, self.conv_response(c, user))
                 cid = int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else None
                 c = state.convs.get(cid)
-                if c is None or user not in (c["a"], c["b"]):
+                if c is None or not conv_member(c, user):
                     return self.reply(403 if c else 404, {"detail": "Conversation not found"})
                 other = c["b"] if user == c["a"] else c["a"]
                 rest = parts[4:]
@@ -2471,13 +2832,15 @@ def make_handler(state):
             return self.reply(200, {"notification_id": nid, "sockets": sent})
 
         def push_event(self, body):
-            """Any event for ada, now, on her events.user.<id> as TX.WTF sends it (POST /stub/event):
-            only to her sockets that hold that channel."""
-            uid = names_to_id("ada")
+            """Any event for a user (ada unless "user" names another), now, on their
+            events.user.<id> as TX.WTF sends it (POST /stub/event): only to their sockets that
+            hold that channel."""
+            who = body.get("user", "ada")
+            uid = names_to_id(who)
             event = tx_event(body.get("event_type", "call.ringing"), body.get("category", "call"),
                              f"events.user.{uid}", uid, body.get("data") or {})
             with state.lock:
-                sent = self.to_sockets("ada", event, channel=f"events.user.{uid}")
+                sent = self.to_sockets(who, event, channel=f"events.user.{uid}")
             state.log({"event": event["event_type"], "to_sockets": sent})
             return self.reply(200, {"sockets": sent})
 
@@ -2518,6 +2881,24 @@ def make_handler(state):
             data = bytes(b ^ mask[i % 4] for i, b in enumerate(self.rfile.read(n)))
             return opcode, data
 
+        def silent_relay(self):
+            """GET /stub/relay (a call's relay_url, set by POST /stub/calls): a WebSocket that is
+            taken and never answered, so a call joined there stays connecting until it is left."""
+            key = self.headers.get("Sec-WebSocket-Key", "")
+            accept = base64.b64encode(hashlib.sha1(
+                (key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
+            self.wfile.write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
+                              "Connection: Upgrade\r\nSec-WebSocket-Accept: " + accept +
+                              "\r\n\r\n").encode())
+            self.wfile.flush()
+            self.close_connection = True
+            state.log({"method": "GET", "path": "/stub/relay", "status": 101})
+            while True:
+                frame = self.ws_read()
+                if frame is None or frame[0] == 0x8:
+                    break
+            state.log({"relay_closed": True})
+
         def websocket(self):
             """GET /ws/events: a ticket's user's notifications, as they come."""
             query = parse_qs(self.path.partition("?")[2])
@@ -2546,7 +2927,22 @@ def make_handler(state):
             held = [c for c in asked if c in (f"notifications.user.{uid}", f"events.user.{uid}")]
             with state.lock:
                 state.sockets.append((user, q, held))
+                # --ring USER:CONV: the conversation's other member calls, each time a socket of
+                # USER's holds their events.user.<id> (sent after "connected", from the queue);
+                # the last run's call there, left live, ended first
+                ring = state.ring_on_connect
+                if ring and ring[0] == user and f"events.user.{uid}" in held:
+                    conv = state.convs.get(ring[1])
+                    if conv:
+                        for c in state.calls.values():
+                            if c["conv"] == ring[1]:
+                                c["state"], c["end_reason"] = "ended", "hangup"
+                        caller = [n for n in (conv.get("members") or [conv["a"], conv["b"]]) if n != user][0]
+                        self.call_start(caller, ring[1], False)
             state.log({"ws_channels": asked, "held": held, "user": user})
+            for entry in getattr(self, "emitted", []):
+                state.log(entry)
+            self.emitted = []
             # traffic.live (txwtf/api/websocket.py): allowed by the permission at connect; while
             # held, pushed at once and every 10 s, the permission read again each time
             allowed = bool(ADMIN and ADMIN.traffic_viewer(user))
@@ -2633,6 +3029,9 @@ def make_handler(state):
             if method == "GET" and path.endswith("/ws/events") and \
                     self.headers.get("Upgrade", "").lower() == "websocket":
                 return self.websocket()
+            if method == "GET" and path == "/stub/relay" and \
+                    self.headers.get("Upgrade", "").lower() == "websocket":
+                return self.silent_relay()
             status, user = self.handle_one(method)
             state.log(
                 {
@@ -2714,6 +3113,10 @@ def main():
                     help="serve DIR's tree at GET /web/PATH (a browser page at the site's origin)")
     ap.add_argument("--media-feed", metavar="DIR",
                     help="DIR/feed.json's posts, with DIR's pictures, at the top of the home feed")
+    ap.add_argument("--ring", metavar="USER:CONV",
+                    help="each time a live socket of USER's holds their events.user.<id>, the "
+                         "other member of conversation CONV calls them (call.ringing): the "
+                         "incoming-call dialog's snapshots")
     ap.add_argument("--title", metavar="TITLE",
                     help="the site's title (/site/title, /social/site-info), as its admin set it; "
                     "{host} stands for the stub's own host and port")
@@ -2761,8 +3164,12 @@ def main():
         public_config=PUBLIC_CONFIG)
     for user in args.signed_in:
         state.live[TOKENS[user]] = user
+    if args.ring:
+        who, _, conv = args.ring.partition(":")
+        state.ring_on_connect = (who, int(conv))
     server = ThreadingHTTPServer((args.host, args.port), make_handler(state))
     port = server.server_address[1]
+    state.call_cfg["relay_url"] = f"ws://{args.host}:{port}/stub/relay"
     if args.title is not None:
         ADMIN.site["title"] = args.title.replace("{host}", f"{args.host}:{port}")
     if args.port_file:
