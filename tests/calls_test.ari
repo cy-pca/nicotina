@@ -1,0 +1,304 @@
+# tests/calls_test.ari — calls in nicotina (ui/calls.ari; libcvc 4.0.21's call components, CR4)
+# against tests/stub_txwtf.py, nicotina.ari loaded whole as a host loads it, signed in as ada from
+# the credential store. tests/run.sh runs it with arigl, which has every verb the call window
+# calls (ari has no stream-* verbs, and ari test fails a document whose load warns):
+#
+#   arigl test --timeout 240 --net-allow BASE --credential-store STORE --set nargs.instance=BASE \
+#     tests/calls_test.ari
+#
+# The tests run in order and share the state, and the stub's events come on the live socket as
+# TX.WTF sends them (its call routes make them, as txwtf/core/calls.py does):
+#   the DM's calls on (GET /calls/config); a start refused, 403, 409 CallBusy and 429, in words;
+#   a call made (POST /calls, then accept with this device's key, the call key set, the issuer),
+#   its window, and Hang up (POST leave); a call rung (call.ringing): the dialog, its name as the
+#   brief gives it (display name, else username, else looked up by id, else "Someone"), the
+#   guest badge; answered and declined on another device; accepted here (its own echo not taken
+#   for another device's), then ended by the other side; declined here (POST decline); missed
+#   (the ring timed out): "Missed call from" in the conversation; a group's call, named, warning
+#   of someone ada blocked (her blocks against the members) and of TX.WTF's blocked_present; a
+#   link lost and joined again once on a new token, then lost; a token refused, ended. Then,
+#   signed out and in as the site's own guest (where the host signs a guest's challenge), a call
+#   rung to the guest and accepted with the guest's credential.
+#
+# tests/run.sh blocks mary (id 4) as ada before it runs, and checks the stub's log after: each
+# accept sent a 43-character device key, and no token went in the log.
+
+meta:
+  name: nicotina calls test
+  min_libcvc: 4.0.21
+
+requires: [net, net.auth, json-parse]
+
+import:
+  - ../share/nicotina/components/api.ari     # nic-sget
+
+functions: |
+  (defun base () (nic-sget "nargs.instance"))
+  (defun ws-base () (str-concat "ws://" (string.substring (base) 7 (string.length (base)))))
+  ;; nicotina's own state (the module's, at includes.nic), read and written as a person's
+  ;; clicks would leave it
+  (defun nic (k) (nic-sget (str-concat "includes.nic." k)))
+  (defun put (k v) (state-set (str-concat "includes.nic." k) v))
+  (defun stub (path body)
+    (http-request "POST" (str-concat (base) path)
+      (dict "headers" (dict "Content-Type" "application/json") "body" (json-encode body))))
+  (defun stub-json (path body) (json-parse (get-attr (stub path body) "body")))
+  ;; Wait until test holds, 10 s at most; whether it came to. A look every 0.2 s: a test's
+  ;; program has a step cap (libcvc's ariadne.limits.action_max_steps, 5000), and a wait that
+  ;; looks more often runs it out before it can say what it waited for.
+  (defun until-fn (test)
+    (begin
+      (set n 0)
+      (while (and (< n 50) (not (test))) (begin (sleep 0.2) (set n (+ n 1))))
+      (test)))
+  (defun until (k v) (until-fn (lambda () (= (nic k) v))))
+  (defun until-has (k part) (until-fn (lambda () (string.contains (nic k) part))))
+  ;; ui.cmd, then wait until the controller took it and is done (ui.busy), 10 s at most; ui.msg.
+  (defun ask (cmd)
+    (begin
+      (state-set "nui.cmd" cmd)
+      (until-fn (lambda () (= (nic-sget "nui.cmd") "")))
+      (until-fn (lambda () (!= (nic-sget "nui.busy") "1")))
+      (nic-sget "nui.msg")))
+  (defun msg () (nic-sget "nui.msg"))
+  (defun go (where) (begin (state-set "nui.goto" where) (ask "goto")))
+  ;; The dialog's choice, as its buttons leave it (call.ari's call-incoming-choose).
+  (defun choose (c) (begin (put "callin.choice" c) (put "callin.open" "0")))
+  ;; A ring from grace in conversation conv (the stub's call), its id.
+  (defun ring (conv video bp)
+    (get-attr (stub-json "/stub/call" (dict "do" "ring" "from" "grace" "conversation" conv
+                                            "video" video "blocked_present" bp))
+              "call"))
+  (defun other (do call who) (stub "/stub/call" (dict "do" do "call" call "user" who)))
+  ;; An event for ada as TX.WTF sends it, with what data says.
+  (defun event (type data) (stub "/stub/event" (dict "event_type" type "category" "call" "data" data)))
+  ;; The last line of the conversation shown.
+  (defun last-line ()
+    (let ((n (int (nic "dm.lines"))))
+      (if (= n 0) "" (nic (str-concat "dm.lines." (str (- n 1)) ".text")))))
+  (defun count-lines (txt)
+    (length (collections.filter (collect (range (int (nic "dm.lines"))))
+                                (lambda (i) (= (nic (str-concat "dm.lines." (str i) ".text")) txt)))))
+  (defun idle () (until "callctl.role" ""))
+
+init: |
+  (state-set "nui.cmd" "")
+  (state-set "sess.slot" 0)
+
+windows:
+  - load: ../share/nicotina/nicotina.ari
+    as: nic
+    link:
+      args: {to: nargs, mode: ro}
+      ui: {to: nui, mode: rw}
+      session: {to: sess, mode: rw}
+
+tests:
+  # --- calls on, and a call made ---------------------------------------------------------------
+  the_dm_has_calls: |
+    ;; the relay a call made here stays connecting at (the stub takes the socket, never answers)
+    (stub "/stub/calls" (dict "relay_url" (str-concat (ws-base) "/stub/relay")))
+    (assert (until-fn (lambda () (= (nic-sget "sess.state") "in"))) (nic-sget "sess.state"))
+    (assert (until-fn (lambda () (= (nic-sget "sess.live") "on"))) (nic-sget "sess.live"))
+    (go "dm:900")
+    (assert (until-fn (lambda () (= (nic-sget "nui.screen") "dm"))) (nic-sget "nui.screen"))
+    (assert (until "callctl.on" "1") (nic "callctl.on"))
+    (assert (= (nic "callctl.relay_url") (str-concat (ws-base) "/stub/relay")) (nic "callctl.relay_url"))
+    (assert (= (nic "callctl.role") ""))
+    (assert (= (nic "tree.callon_window.open") "0"))
+
+  a_refused_start_says_why_in_words: |
+    (stub "/stub/calls" (dict "refuse" 403))
+    (assert (= (ask "call-start") "That call is unavailable.") (msg))
+    (assert (= (nic-sget "nui.err") "1"))
+    (stub "/stub/calls" (dict "refuse" 409))
+    (assert (= (ask "call-start") "You're in another call.") (msg))
+    (stub "/stub/calls" (dict "refuse" 429))
+    (assert (= (ask "call-start-video") "Too many calls: wait a minute, then try again.") (msg))
+    (stub "/stub/calls" (dict "refuse" 0))
+    (assert (= (nic "callctl.role") ""))
+    (assert (= (nic "tree.callon_window.open") "0"))
+
+  a_call_made_joins_and_hang_up_leaves: |
+    (ask "call-start")
+    (assert (until "callctl.role" "active") (str-concat (nic "callctl.role") " " (msg)))
+    (assert (= (nic "callctl.title") "Call with Grace Hopper") (nic "callctl.title"))
+    (assert (= (msg) "Call with Grace Hopper: connecting...") (msg))
+    (assert (= (nic "callctl.media") "audio"))
+    (assert (= (nic "callon.state") "connecting") (nic "callon.status"))
+    (assert (= (nic "tree.callon_window.open") "1"))
+    ;; ada's own accept comes back as answered_elsewhere: not another device's
+    (sleep 0.5)
+    (assert (not (string.contains (msg) "another of your devices")) (msg))
+    ;; Hang up: call.ari's call-leave leaves state ended, reason left
+    (put "callon.state" "ended")
+    (put "callon.reason" "left")
+    (assert (until "tree.callon_window.open" "0"))
+    (assert (idle))
+    (assert (until-fn (lambda () (= (msg) "You left the call."))) (msg))
+
+  # --- rung --------------------------------------------------------------------------------------
+  a_ring_opens_the_dialog: |
+    (set c (ring 900 #t #f))
+    (assert (until "callin.open" "1"))
+    (assert (= (nic "callctl.role") "ringing"))
+    (assert (= (nic "callin.from") "Grace Hopper") (nic "callin.from"))
+    (assert (= (nic "callin.video") "1"))
+    (assert (= (nic "callin.group") ""))
+    (assert (= (nic "callin.guest") ""))
+    (assert (= (nic "callin.warn") ""))
+    (assert (until "callin.line" "Grace Hopper is calling") (nic "callin.line"))
+    (state-set "t.call" c)
+
+  answered_on_another_device_closes_it: |
+    (other "accept" (nic-sget "t.call") "ada")
+    (assert (until "callin.open" "0"))
+    (assert (idle))
+    (assert (until-fn (lambda () (= (msg) "Answered on another of your devices."))) (msg))
+    (other "leave" (nic-sget "t.call") "grace")
+    (sleep 0.5)
+    (assert (= (nic "tree.callon_window.open") "0"))
+
+  the_name_is_the_briefs_else_looked_up_else_someone: |
+    ;; no display name: the username
+    (event "call.ringing" (dict "call" "evt-name-1" "conversation" 903 "video" #f "group" #f
+                                "from" (dict "id" 2 "name" nil "username" "grace" "guest" #f)
+                                "members" (list) "expires_in" 30 "blocked_present" #f))
+    (assert (until "callin.from" "grace") (nic "callin.from"))
+    (event "call.answered_elsewhere" (dict "call" "evt-name-1" "state" "declined" "session" "x"))
+    (assert (until "callin.open" "0"))
+    (assert (until-fn (lambda () (= (msg) "Declined on another of your devices."))) (msg))
+    ;; neither: looked up by id (GET /user/profile/2)
+    (event "call.ringing" (dict "call" "evt-name-2" "conversation" 903 "video" #f "group" #f
+                                "from" (dict "id" 2 "name" nil "username" nil "guest" #f)
+                                "members" (list) "expires_in" 30 "blocked_present" #f))
+    (assert (until "callin.open" "1"))
+    (assert (until "callin.from" "Grace Hopper") (nic "callin.from"))
+    (event "call.answered_elsewhere" (dict "call" "evt-name-2" "state" "declined" "session" "x"))
+    (assert (until "callin.open" "0"))
+    ;; no one by that id: Someone, a guest
+    (event "call.ringing" (dict "call" "evt-name-3" "conversation" 903 "video" #f "group" #f
+                                "from" (dict "id" 99999 "name" nil "username" nil "guest" #t)
+                                "members" (list) "expires_in" 30 "blocked_present" #f))
+    (assert (until "callin.open" "1"))
+    (assert (= (nic "callin.from") "Someone") (nic "callin.from"))
+    (assert (= (nic "callin.guest") "1"))
+    (sleep 1)
+    (assert (= (nic "callin.from") "Someone") (nic "callin.from"))
+    (event "call.answered_elsewhere" (dict "call" "evt-name-3" "state" "declined" "session" "x"))
+    (assert (until "callin.open" "0"))
+    (assert (idle))
+
+  accepted_here_with_video_then_ended_by_the_other: |
+    (set c (ring 900 #t #f))
+    (assert (until "callin.open" "1"))
+    (choose "video")
+    (assert (until "callctl.role" "active") (str-concat (nic "callctl.role") " " (msg)))
+    (assert (= (nic "callctl.media") "video"))
+    (assert (= (nic "callon.media") "video"))
+    (assert (= (nic "callctl.title") "Call with Grace Hopper") (nic "callctl.title"))
+    (assert (= (nic "tree.callon_window.open") "1"))
+    (assert (= (nic "callon.state") "connecting"))
+    (sleep 0.5)
+    (assert (= (nic "callctl.pending") "") "the accept's own echo is taken")
+    (assert (not (string.contains (msg) "another of your devices")) (msg))
+    (other "leave" c "grace")
+    (assert (until "tree.callon_window.open" "0"))
+    (assert (idle))
+    (assert (until-fn (lambda () (= (msg) "The call ended."))) (msg))
+    (assert (= (nic "callon.state") "ended"))
+
+  declined_here: |
+    (set c (ring 900 #f #f))
+    (assert (until "callin.open" "1"))
+    (choose "decline")
+    (assert (until-fn (lambda () (= (msg) "Call declined."))) (msg))
+    (assert (idle))
+    (sleep 0.5)
+    (assert (= (msg) "Call declined.") (msg))
+    (assert (= (nic "callin.open") "0"))
+
+  a_missed_call_is_left_in_the_conversation: |
+    (set c (ring 900 #f #f))
+    (assert (until "callin.open" "1"))
+    (stub "/stub/call" (dict "do" "sweep" "call" c))
+    (assert (until "callin.open" "0"))
+    (assert (idle))
+    (assert (until-fn (lambda () (= (last-line) "Missed call from Grace Hopper"))) (last-line))
+    (assert (= (msg) "Missed call from Grace Hopper") (msg))
+    ;; opened again, it's there once
+    (go "dm:900")
+    (assert (= (last-line) "Missed call from Grace Hopper") (last-line))
+    (assert (= (count-lines "Missed call from Grace Hopper") 1))
+
+  # --- a group, and blocks ---------------------------------------------------------------------
+  a_group_call_names_the_group_and_warns_of_a_block: |
+    ;; mary (4) is blocked by ada (tests/run.sh): in the call, ada is warned before accepting
+    (set g (get-attr (stub-json "/stub/group" (dict "name" "Engines" "owner" "grace"
+                                                    "members" (list "ada" "grace" "mary"))) "id"))
+    (set c (ring g #f #f))
+    (assert (until "callin.open" "1"))
+    (assert (= (nic "callctl.group") "1"))
+    (assert (until "callin.group" "Engines") (nic "callin.group"))
+    (assert (until "callin.line" "Grace Hopper is calling, in Engines") (nic "callin.line"))
+    (assert (until "callin.warn" "Someone you've blocked is in this call.") (nic "callin.warn"))
+    (choose "audio")
+    (assert (until "callctl.role" "active") (msg))
+    (assert (= (nic "callctl.title") "Group call: Engines") (nic "callctl.title"))
+    ;; in the call, the status line says it once
+    (assert (until-fn (lambda () (= (msg) "Someone you've blocked is in this call."))) (msg))
+    (put "callon.state" "ended")
+    (put "callon.reason" "left")
+    (assert (idle))
+    (state-set "t.group" (str g))
+
+  blocked_present_warns_too: |
+    ;; TX.WTF says so (it knows whom ada blocked), though no member here is in her blocks
+    (set c (ring 900 #f #t))
+    (assert (until "callin.open" "1"))
+    (assert (until "callin.warn" "Someone you've blocked is in this call.") (nic "callin.warn"))
+    (choose "decline")
+    (assert (idle))
+    (assert (until "callin.open" "0"))
+
+  # --- the link lost ----------------------------------------------------------------------------
+  a_lost_link_is_joined_again_once_then_lost: |
+    ;; the accept's relay_url, a port nothing listens on: the link fails, a new token (POST
+    ;; /token), it fails again: lost
+    (stub "/stub/calls" (dict "relay_url" "ws://127.0.0.1:9/relay"))
+    (ask "call-start")
+    (assert (until-fn (lambda () (= (msg) "The call was lost."))) (msg))
+    (assert (= (nic "callctl.reconnected") "1"))
+    (assert (idle))
+    (assert (= (nic "tree.callon_window.open") "0"))
+
+  a_refused_token_ends_it: |
+    (stub "/stub/calls" (dict "token_refuse" 409))
+    (ask "call-start")
+    (assert (until-fn (lambda () (= (msg) "The call ended."))) (msg))
+    (assert (= (nic "callctl.reconnected") ""))
+    (assert (idle))
+    (stub "/stub/calls" (dict "token_refuse" 0 "relay_url" (str-concat (ws-base) "/stub/relay")))
+
+  # --- a guest (the site's own, 3.13) ----------------------------------------------------------
+  a_guest_is_rung_and_accepts: |
+    (if (not (has? "device-sign-challenge"))
+      (print "skip: this host signs no guest challenge (device-sign-challenge)")
+      (begin
+        (ask "signout")
+        (assert (until-fn (lambda () (= (nic-sget "sess.state") "out"))) (nic-sget "sess.state"))
+        (state-set "sess.cmd" "guest-account")
+        (assert (until-fn (lambda () (= (nic-sget "sess.state") "guest-in"))) (nic-sget "sess.guest_error"))
+        (assert (until-fn (lambda () (= (nic-sget "sess.live") "on"))) (nic-sget "sess.live"))
+        (set me (nic-sget "sess.me.username"))
+        (set g (get-attr (stub-json "/stub/group" (dict "name" "Visitors" "owner" "grace"
+                                                        "members" (list me "grace"))) "id"))
+        (set c (ring g #f #f))
+        (assert (until "callin.open" "1"))
+        (assert (= (nic "callin.from") "Grace Hopper") (nic "callin.from"))
+        (choose "audio")
+        (assert (until "callctl.role" "active") (msg))
+        (assert (= (nic "callon.state") "connecting"))
+        (other "leave" c "grace")
+        (assert (idle))
+        (assert (until-fn (lambda () (= (msg) "The call ended."))) (msg))))

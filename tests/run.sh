@@ -61,6 +61,12 @@
 # answers it, its attachments with no URL. In 5: open a message, Reply and Send; Write, Save draft
 # and Send; and on the second site Save to files, which shows the picture.
 #
+# Calls too (ui/calls.ari, libcvc 4.0.21's call components): in 3, a conversation's Call and Video
+# call, and, from a stub whose grace calls ada as her live socket connects, the incoming-call
+# dialog and (Accept with audio clicked) the call window, each in an 80x24 frame in both backends;
+# in 4, tests/calls_test.ari under arigl test: a call made, rung, accepted, declined, missed,
+# answered elsewhere, a group's, warned of blocks, lost and joined again, and a guest's.
+
 # And a new account: the sign-in form's Create an account, the form (--start signup), open and
 # invite-only, and the Settings tab's email address, verified (ada) or not yet (mary). In 5: an
 # account made with an invite code where sign-up is invite-only, signed in at Settings, then its
@@ -295,7 +301,7 @@ docs=("$root"/share/nicotina/*.ari "$root"/share/nicotina/ui/*.ari "$root"/share
       "$root"/tests/host.ari "$root"/tests/host_two.ari "$root"/tests/host_signin.ari "$root"/tests/events_test.ari
       "$root"/tests/host_two_dm.ari "$root"/tests/host_dm.ari "$root"/tests/host_feed.ari
       "$root"/tests/host_profile.ari
-      "$root"/tests/peer_events_test.ari "$root"/tests/main_window_test.ari)
+      "$root"/tests/peer_events_test.ari "$root"/tests/main_window_test.ari "$root"/tests/calls_test.ari)
 if ! "$ARI" schema >/dev/null 2>&1; then
   skip "ari validate (this ari has none: libcvc 4.0.7, transfix/libcvc#1464)"
 else
@@ -309,8 +315,17 @@ else
       "$out/validate-structure.txt" "exit 0"
     "$ARI" validate --strict --net-allow "$base" "$main" >"$out/validate-load.txt" 2>&1
     echo "exit $?" >>"$out/validate-load.txt"
-    check "ari validate --strict: main.ari's load reaches every part, with no warning" \
-      "$out/validate-load.txt" "exit 0"
+    # libcvc 4.0.21's validate host registers no stream_view, the call window's camera tile (call.ari,
+    # ui/calls.ari), which ari and arigl themselves draw (ari check doesn't warn of it): --strict
+    # fails on that warning alone, so it is the one let by, and any other still fails the check.
+    grep -v -e "widget type 'stream_view' has no registered handler" -e '^exit ' \
+      "$out/validate-load.txt" >"$out/validate-load-other.txt"
+    if grep -qx "exit 0" "$out/validate-load.txt" ||
+       { grep -qx "exit 2" "$out/validate-load.txt" && [ ! -s "$out/validate-load-other.txt" ]; }; then
+      pass "ari validate --strict: main.ari's load reaches every part, with no warning (but stream_view's)"
+    else
+      fail "ari validate --strict: main.ari's load warned or failed" "$out/validate-load.txt"
+    fi
   fi
 fi
 
@@ -1172,6 +1187,10 @@ check "ari snapshot: a conversation: its messages, oldest first, and a box to wr
   "  I did. The carry mechanism is lovely." \
   "  Lunch on Thursday? I'll bring the compiler notes, all three binders of" \
   "  them, and the bugs we found." "Message: [Write a message (Enter sends it)"
+# ... and Call, Video call (ui/calls.ari): the stub has calls on (GET /calls/config), and ari opens
+# relay links and derives a device key for one
+check "ari snapshot: ... Call and Video call, under its header" "$out/snap-view-dm-plain.txt" \
+  "[ Call ][ Video call ]"
 view dm-locked dm:901
 check "ari snapshot: an encrypted conversation where the host keeps no keys: locked, saying why" \
   "$out/snap-view-dm-locked.txt" "@charles@$hostport  Charles Babbage" \
@@ -1179,6 +1198,58 @@ check "ari snapshot: an encrypted conversation where the host keeps no keys: loc
   "These messages are end-to-end encrypted, and stay locked here:"
 check_not "ari snapshot: ... no box to write in, and no ciphertext" "$out/snap-view-dm-locked.txt" \
   "Message: [" "c3RhbmQtaW4"
+
+# Calls (ui/calls.ari; libcvc 4.0.21's call components): a stub of their own, whose grace calls ada
+# each time ada's live socket holds her events.user.<id> (--ring), so the dialog shows over the
+# conversation; then Accept with audio clicked: the call window, connecting at the stub's relay,
+# which takes the socket and never answers. Both in an 80x24 frame, in both backends.
+python3 -I -B "$here/stub_txwtf.py" --port 0 --port-file "$work/port-ring" --log "$out/stub-ring.log" \
+  --signed-in ada --ring ada:900 2>"$out/stub-ring.stderr" &
+stub_ring_pid=$!
+stop_stub_ring() { kill "$stub_ring_pid" 2>/dev/null; }
+on_exit stop_stub_ring
+for _ in $(seq 100); do [ -s "$work/port-ring" ] && break; sleep 0.05; done
+base_ring="http://127.0.0.1:$(cat "$work/port-ring" 2>/dev/null)"
+ring_store=$work/snap-calls/credentials
+seed_store "$ring_store" ada "$base_ring"
+fits() { # fits FILE WHAT: the frame (less ari's own lines) within 80x24
+  grep -v '^ari: ' "$1" >"$work/frame.txt"
+  if [ "$(wc -l <"$work/frame.txt")" -le 24 ] && [ "$(wc -L <"$work/frame.txt")" -le 80 ]; then
+    pass "ari snapshot: $2 fits 80x24"
+  else
+    fail "ari snapshot: $2 runs past 80x24" "$1"
+  fi
+}
+for backend in ftxui tvision; do
+  "$ARI" snapshot --backend "$backend" --width 80 --height 24 --net --net-allow "$base_ring" \
+    --credential-store "$ring_store" "$main" --instance "$base_ring" --start dm:900 \
+    >"$out/snap-$backend-call-incoming.txt" 2>&1
+  check "ari snapshot ($backend): a call rung: the dialog over the conversation, who calls, Accept, Decline" \
+    "$out/snap-$backend-call-incoming.txt" "Incoming call" "Grace Hopper is calling" \
+    "[ Accept with audio ][ Decline ]" "@grace@${base_ring#http://}  Grace Hopper"
+  check_not "ari snapshot ($backend): ... an audio call: no Accept with video, no Call while it rings" \
+    "$out/snap-$backend-call-incoming.txt" "Accept with video" "[ Call ]"
+  fits "$out/snap-$backend-call-incoming.txt" "($backend) the incoming-call dialog"
+  "$ARI" snapshot --backend "$backend" --width 80 --height 24 --net --net-allow "$base_ring" \
+    --credential-store "$ring_store" --click "Accept with audio" "$main" --instance "$base_ring" \
+    --start dm:900 >"$out/snap-$backend-call-window.txt" 2>&1
+  check "ari snapshot ($backend): ... accepted: the call window, connecting, your tile, Hang up" \
+    "$out/snap-$backend-call-window.txt" "Call [" "connecting..." "You" \
+    "this device sends no audio or video" "[ Safety code ][ Hang up ]"
+  check_not "ari snapshot ($backend): ... the dialog gone" "$out/snap-$backend-call-window.txt" \
+    "Grace Hopper is calling" "Accept with audio"
+  fits "$out/snap-$backend-call-window.txt" "($backend) the call window"
+done
+# each accept with this host's device key for the relay (43 characters of base64url)
+if grep -q '"call": "accept"' "$out/stub-ring.log" &&
+   ! grep '"call": "accept"' "$out/stub-ring.log" | grep -qv '"device_key": 43'; then
+  pass "ari snapshot: ... the accepts sent a device key for the relay"
+else
+  fail "ari snapshot: ... an accept with no device key, or none" "$out/stub-ring.log"
+fi
+check "ari snapshot: ... the call joined at the relay the accept named (the stub's)" \
+  "$out/stub-ring.log" '"path": "/stub/relay", "status": 101'
+stop_stub_ring
 
 # A new account's form (--start signup, with no session kept): who, the password twice, and an
 # invite code, optional while sign-up is open (invite-only: after the Admin log's snapshot).
@@ -1902,6 +1973,51 @@ if [ -n "$ARIGL" ] && [ -x "$ARIGL" ]; then
   fi
 else
   skip "arigl snapshot: no arigl (put it on PATH, or set ARIGL=/path/to/arigl)"
+fi
+
+# arigl test: calls (tests/calls_test.ari; ui/calls.ari, libcvc 4.0.21's call components), with
+# nicotina.ari loaded whole against a stub of its own whose call routes send TX.WTF's events: a
+# start refused (403, 409 CallBusy, 429) in words; a call made, its window, Hang up; rung (the
+# dialog, the caller's name as the brief has it or looked up, a guest); answered and declined on
+# another device, the accept's own echo not taken for one; accepted with video and ended by the
+# other side; declined; missed, in the conversation; a group's, warning of a member ada blocked
+# (mary, blocked below) and of TX.WTF's blocked_present; a lost link joined again once, then
+# lost; a token refused; and the site's own guest rung and accepting with its credential. arigl,
+# since ari has no stream-* verbs and a test's load may not warn; it needs a display.
+if [ -n "$ARIGL" ] && [ -x "$ARIGL" ] && { [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || [ -n "${NICOTINA_TEST_PNG:-}" ]; }; then
+  python3 -I -B "$here/stub_txwtf.py" --port 0 --port-file "$work/port-calls" --log "$out/stub-calls.log" \
+    --signed-in ada --signed-in grace --signed-in mary 2>"$out/stub-calls.stderr" &
+  stub_calls_pid=$!
+  for _ in $(seq 100); do [ -s "$work/port-calls" ] && break; sleep 0.05; done
+  base_calls="http://127.0.0.1:$(cat "$work/port-calls" 2>/dev/null)"
+  curl -s -o /dev/null -X POST -H "Authorization: Bearer $(token ada)" "$base_calls/social/block/4"
+  calls_store=$work/calls/credentials
+  seed_store "$calls_store" ada "$base_calls"
+  mkdir -p "$work/calls/keys" && chmod 700 "$work/calls/keys"
+  (cd "$work/calls" && CVC_DEVICE_KEY_FILE="$work/calls/device-key" "$ARIGL" test --timeout 240 \
+     --net-allow "$base_calls" --credential-store "$calls_store" --e2ee-store "$work/calls/keys/e2ee" \
+     --set "nargs.instance=$base_calls" --set nargs.start= --set nargs.user= \
+     "$root/tests/calls_test.ari") >"$out/calls-test.txt" 2>&1
+  echo "exit $?" >>"$out/calls-test.txt"
+  kill "$stub_calls_pid" 2>/dev/null
+  check "arigl test: calls (start refused, made, rung, elsewhere, accepted, declined, missed, a group, blocks, lost, a guest)" \
+    "$out/calls-test.txt" "ok   " "exit 0"
+  if grep -q '"call": "accept"' "$out/stub-calls.log" &&
+     ! grep '"call": "accept"' "$out/stub-calls.log" | grep -qv '"device_key": 43'; then
+    pass "arigl test: ... every accept sent this device's key for the relay"
+  else
+    fail "arigl test: ... an accept with no device key, or none" "$out/stub-calls.log"
+  fi
+  if grep -q '"skip: ' "$out/calls-test.txt"; then
+    skip "arigl test: ... the site's own guest (this arigl signs no guest challenge)"
+  elif grep -qE '"path": "/calls/[A-Za-z0-9_-]+/accept", "status": 200, "authorization": "valid", "user": "guest-' \
+       "$out/stub-calls.log"; then
+    pass "arigl test: ... the guest accepted with its own credential"
+  else
+    fail "arigl test: ... no accept with the guest's credential" "$out/stub-calls.log"
+  fi
+else
+  skip "arigl test: calls (no arigl, or no display: put arigl on PATH and give it DISPLAY)"
 fi
 
 # --- 5. bin/nicotina in tmux ------------------------------------------------------------------

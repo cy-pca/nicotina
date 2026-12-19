@@ -44,7 +44,7 @@ meta:
   name: nicotina
   description: A TX.WTF client
   version: 0.0.1
-  min_libcvc: 4.0.17
+  min_libcvc: 4.0.21
 
 # Without --net (or --net-allow) the host has no http-request and keeps no credentials, and the
 # load fails here, naming what is missing.
@@ -95,6 +95,21 @@ requires:
   - json-parse
   - state-set-tree
   - {name: device-sign-challenge, optional: true}  # session.ari's guest-account (3.13); ari check has none
+  # Calls (ui/calls.ari, libcvc 4.0.21's call components): a call's link, its device key and roster;
+  # the media verbs and the ring optional, as call.ari lists them (ari in a terminal joins a call
+  # without sending media). Without relay-open and relay-device-key, no Call buttons.
+  - {name: relay-open, optional: true}
+  - {name: relay-close, optional: true}
+  - {name: relay-device-key, optional: true}
+  - {name: room-roster, optional: true}
+  - {name: stream-open, optional: true}
+  - {name: stream-close, optional: true}
+  - {name: stream-capture-audio, optional: true}
+  - {name: stream-capture-camera, optional: true}
+  - {name: stream-set-muted, optional: true}
+  - {name: stream_view, optional: true}
+  - {name: audio-tone, optional: true}
+  - {name: audio-tone-stop, optional: true}
 
 import:
   - ui/controller.ari        # nic-init, nic-tick: the controller
@@ -114,6 +129,8 @@ import:
   - ui/admin.ari
   - ui/tz.ari                # the time zones the Site part offers
   - ui/stats.ari
+  - ui/calls.ari             # calls: the signalling, and the call components' state (calls-tick)
+  - cvc://components/call.ari  # libcvc 4.0.21's call_incoming, call_window, call-join ...
   - site.ari                 # site-base, site-host, site-label, site-cred ...
 
 init: (nic-init)
@@ -236,3 +253,10 @@ windows:
   - include: twofactor_window
   - include: app_window
   - include: details_window
+  # A call (ui/calls.ari): the incoming-call dialog, shown while one rings (callin.open), and the
+  # call window, open while in a call (tree.callon_window.open).
+  - include: call_incoming
+    args: {id: callin, title: Incoming call}
+    size: [auto, auto]          # as big as what it says: a line or two, and its buttons
+  - include: call_window
+    args: {id: callon, title: Call}
