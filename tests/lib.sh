@@ -181,6 +181,30 @@ form_focus() {
   [ -n "${autofocus:-}" ] || keys Tab
 }
 
+# spinner_turns NAME LABEL: whether the spinner beside LABEL turns. The pane is read every 0.2 s,
+# 1.8 s at most (into $out/tmux-NAME.txt), until two reads show different glyphs; it says the
+# first glyph and the other. libcvc's spinner goes round in about a second, so two reads a fixed
+# half second apart could land a whole turn apart on a busy machine and match (one time in a
+# dozen); a spinner that has stopped still never shows two.
+spinner_turns() {
+  local file first="" g="" _
+  file=$out/tmux-$(slug "$1").txt
+  for _ in $(seq 10); do
+    pane >"$file"
+    g=$(spinner_glyph "$file" "$2")
+    if [ -n "$g" ]; then
+      if [ -z "$first" ]; then
+        first=$g
+      elif [ "$g" != "$first" ]; then
+        printf '%s then %s' "$first" "$g"
+        return 0
+      fi
+    fi
+    sleep 0.2
+  done
+  printf '%s then %s' "${first:-none}" "${g:-none}"
+  return 1
+}
 # spinner_glyph FILE LABEL: the spinner glyph drawn just before LABEL in FILE, if there is one
 # (libcvc's spinner: braille dots, or | / - \ on a terminal without them).
 spinner_glyph() {
