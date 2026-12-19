@@ -86,6 +86,19 @@ units:
       - text: ""
         bind: dm.conv.sub
         color: [0.6, 0.6, 0.6]
+      # Call, Video call: nicotina's (ui/calls.ari), where the site has calls and this host
+      # opens relay links; not while a call rings here or is on.
+      - type: group
+        layout: {kind: horizontal}
+        visible_when: (and (= (state-get "callctl.on") "1") (has? "relay-open") (has? "relay-device-key")
+                           (or (not (state-exists "callctl.role")) (= (state-get "callctl.role") "")))
+        children:
+          - button: Call
+            on: (state-set "ui.cmd" "call-start")
+            tooltip: An audio call, end-to-end encrypted
+          - button: Video call
+            on: (state-set "ui.cmd" "call-start-video")
+            tooltip: A video call, end-to-end encrypted
       - separator
       # A message's words carry its emoji (emoji:, where the host draws them: text.emoji), a
       # standard one's character and a custom one's picture, as a post's do.
@@ -250,14 +263,22 @@ functions: |
         (set rows (append rows (dict "text" (str-concat "  " l) "dim" dim "emoji" emo))))
       rows))
   (defun dm-note (txt dim) (list (dict "text" txt "dim" dim "emoji" (dict))))
+  ;; A conversation: one with a person (its title theirs), or a group (its name; no one peer).
   (defun load-dm (id)
     (let ((c (dm-conversation id)))
       (if (= (type-of c) "nil") nil
-        (let ((peer (dm-peer c)) (enc (opt c "is_encrypted" nil)))
-          (let ((w (dm-who peer)))
+        (let ((group (opt c "is_group" nil)) (enc (opt c "is_encrypted" nil)))
+          (let ((peer (if group "" (dm-peer c))))
+            (let ((w (if group (dict "username" "" "handle" (str-concat "Group: " (one-line (text (opt c "name" "")))) "name" "")
+                       (dm-who peer))))
             (begin
               (state-set-tree "dm.conv"
                 (dict "id" (text id) "peer" peer "username" (get-attr w "username")
+                      "group" (if group "1" "")
+                      ;; whom a call here calls (ui/calls.ari): the group's name, or the person's
+                      ;; display name, else their handle
+                      "callee" (if group (one-line (text (opt c "name" "")))
+                                 (if (!= (get-attr w "name") "") (get-attr w "name") (get-attr w "handle")))
                       "title" (header (get-attr w "handle") (get-attr w "name"))
                       "sub" (if enc "End-to-end encrypted: the server sees ciphertext only."
                               "Not encrypted: the server can read these messages.")
@@ -265,10 +286,14 @@ functions: |
               (set rows (if enc (load-dm-sealed id) (load-dm-plain id)))
               (if (= (type-of rows) "nil") nil
                 (begin
+                  ;; the calls missed in it (dm.missed.<id>: ui/calls.ari's, nicotina's), last
+                  (if (!= (sget (str-concat "dm.missed." (text id))) "")
+                    (for l (string.split (sget (str-concat "dm.missed." (text id))) "\n")
+                      (set rows (append rows (dict "text" l "dim" "1" "emoji" (dict))))))
                   (state-set-tree "dm.lines" rows)
                   (send-authed "POST" (str-concat "/social/dm/conversations/" (text id) "/read") (dict))
                   (dm-read (text id) (text (opt c "last_message_at" "")))
-                  true))))))))
+                  true)))))))))
   (defun dm-unread? (id)
     (> (length (collections.filter (id-list "session.dm.unread") (lambda (x) (= x id)))) 0))
   ;; The tray's mail icon: how many conversations are unread, "" for none.

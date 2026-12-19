@@ -241,6 +241,32 @@ The keys are this device's:
   holds shows its messages as "encrypted on another device", and nicotina won't write in it: a
   new session there would break the other person's copy.
 
+### Calls
+
+A conversation, with one person or a group, has **Call** and **Video call** where the site has
+calls on (`GET /calls/config`) and the host opens relay links (libcvc 4.0.21's `relay-open` and
+`relay-device-key`). The windows are libcvc's call components (`cvc://components/call.ari`):
+nicotina does the signalling with TX.WTF ([ui/calls.ari](share/nicotina/ui/calls.ari)), and the
+components the link, its end-to-end encryption, the media and the tiles.
+- **Calling.** `POST /calls` starts the call (or finds the one live in the conversation), and this
+  device accepts it at once. A call TX.WTF refuses says only "That call is unavailable." (403),
+  "You're in another call." (409) or "Too many calls: wait a minute, then try again." (429).
+- **Rung.** A `call.ringing` on the session's live socket opens the incoming-call dialog: who
+  calls (their display name, else their username, else looked up once by id, else "Someone"), a
+  guest badge, the group's name, and a warning when someone you've blocked is in the call (TX.WTF's
+  `blocked_present`, and your blocks, asked for on each call, against the members). Accept with audio, Accept with video
+  (on a video call) or Decline (`POST /calls/{id}/decline`). Answered or declined on another of
+  your devices, the dialog closes and says so. A ring you never answer leaves "Missed call from X"
+  in the conversation, until you sign out.
+- **Joining.** The relay URL (from `/calls/config`), this device's key for it, `POST
+  /calls/{id}/accept`, the call key set (`GET /calls/keys`) and the site's issuer (OIDC discovery,
+  its host the site's, never read from the token), then the call window. The link opens at that
+  relay URL, the one the device key was made for: an accept that names another relay is left,
+  not joined. A call is only joined end-to-end encrypted. A link that drops is joined again once, on a new token (`POST
+  /calls/{id}/token`); then the call is lost. Hang up leaves (`POST /calls/{id}/leave`).
+- **A guest** (the site's own, signed in by its device key) calls and is called with its own
+  credential.
+
 ### Mail
 
 The site's webmail, as the web app's Mail is: your mailboxes at the site (Mail-in-a-Box, through
@@ -539,7 +565,10 @@ The client uses only an instance's public API:
   `POST`/`DELETE /social/posts/{id}/dislike`, and the content filter
   `GET`/`PUT /social/settings/read-level`. The Calls tab is `GET`/`PUT /calls/policy` and
   `GET /social/blocks`, and Block and Unblock are `POST`/`DELETE /social/block/{id}`, with
-  `GET /social/block/check/{id}` on another's profile. For an administrator, the
+  `GET /social/block/check/{id}` on another's profile. A call is `GET /calls/config`,
+  `GET /calls/keys`, `POST /calls`, `POST /calls/{id}/accept`, `/decline`, `/leave` and `/token`,
+  with TX.WTF's call events (`call.ringing`, `call.updated`, `call.answered_elsewhere`,
+  `call.ended`) on the live socket's `events.user.<id>`. For an administrator, the
   Admin view uses `GET /user/list`, `PUT /user/update`, `PUT /group/user/sysadmin`, `/group/...`,
   `/perms/...`, `/invite/...`, `/site/...`, `GET /logs/`, `GET`/`PUT /email/settings`,
   `GET`/`PUT /admin/federation/settings` and the traffic admin API:
@@ -555,6 +584,11 @@ The client uses only an instance's public API:
   support public PKCE clients and loopback redirects).
 
 ## Known gaps
+
+- The call window's title is "Call", not the person's or group's name: libcvc 4.0.21's
+  `call_window` takes its title as a fixed argument, and an include can't bind one. Who you are
+  calling is on the status line ("Call with Grace Hopper: connecting..."), and each member's tile
+  names them once they are in.
 
 - The password field is masked (`password: true`, transfix/libcvc#906), but
   what you type still passes through the document's state until it is sent; the document
