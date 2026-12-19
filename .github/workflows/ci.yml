@@ -6,7 +6,9 @@ name: ci
 #                The launcher, ari check, ari snapshot in both terminal backends, arigl snapshot
 #                (text, and a PNG under Xvfb), and bin/nicotina typed at in tmux. Once with the
 #                plain ari and once with ari-media, the ari with a player, which is the one that
-#                runs the cards' video and audio checks.
+#                runs the cards' video and audio checks. With CVC_ARI_COVERAGE set, so the hosts
+#                record which of the documents' lines, widgets and programs ran.
+#   ari-coverage the documents' coverage over both unit runs, by libcvc's reusable workflow.
 #   packages     the nicotina-components and nicotina recipes (recipes/), built from this checkout
 #                into a prefix beside the packaged hosts and packed, then used as an installed host
 #                uses them (ci/check-packages.sh): the components by cvc://components/nicotina/...
@@ -77,19 +79,36 @@ jobs:
         run: bash ci/install-hosts.sh ~/nicotina-ci
       - name: tmux, Xvfb and Mesa
         run: bash ci/test-env.sh ~/nicotina-ci
+      # CVC_ARI_COVERAGE: every host the tests run writes its document coverage there (libcvc
+      # 4.0.19+), which the ari-coverage job reports.
       - name: tests/run.sh
         env:
           NICOTINA_TEST_OUT: ${{ runner.temp }}/out
           # SDL's dummy sound: a runner has no sound device, and the checks need none.
           SDL_AUDIO_DRIVER: dummy
-        run: ARI=~/nicotina-ci/deps/bin/${{ matrix.ari }} ARIGL=~/nicotina-ci/deps/bin/arigl bash tests/run.sh
+          CVC_ARI_COVERAGE: ${{ runner.temp }}/aricov
+        run: |
+          mkdir -p "$CVC_ARI_COVERAGE"
+          ARI=~/nicotina-ci/deps/bin/${{ matrix.ari }} ARIGL=~/nicotina-ci/deps/bin/arigl bash tests/run.sh
       # nicotina in libcvc's application shell (libcvc's ARIADNE_SHELL.md 4.12): it skips until
       # the released ari's snapshot clicks (--click, libcvc SH15).
       - name: tests/shell.sh
         if: success() || failure()
         env:
           NICOTINA_TEST_OUT: ${{ runner.temp }}/out
-        run: ARI=~/nicotina-ci/deps/bin/${{ matrix.ari }} bash tests/shell.sh
+          CVC_ARI_COVERAGE: ${{ runner.temp }}/aricov
+        run: |
+          mkdir -p "$CVC_ARI_COVERAGE"
+          ARI=~/nicotina-ci/deps/bin/${{ matrix.ari }} bash tests/shell.sh
+      # The shards hold document paths and counts only, nothing the tests type or receive.
+      - name: Upload the Ariadne coverage shards
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ari-coverage-shards-${{ matrix.ari }}
+          path: ${{ runner.temp }}/aricov
+          if-no-files-found: ignore
+          retention-days: 7
       # The tests search every output for the session tokens and fail if one is there, so what
       # is uploaded holds none.
       - name: Keep the outputs
@@ -99,6 +118,18 @@ jobs:
           name: unit-outputs-${{ matrix.ari }}
           path: ${{ runner.temp }}/out
           retention-days: 7
+
+  # The documents' coverage over both unit runs (libcvc's reusable workflow, transfix/libcvc ACV-9):
+  # the per-file text report (ari-coverage.txt, in the log), the lcov and genhtml's pages (artifact
+  # ari-coverage-html) and the job summary. Report-only (no `min:`) for now.
+  ari-coverage:
+    needs: [plan, unit]
+    if: ${{ !cancelled() && needs.plan.outputs.tests == 'true' }}
+    uses: transfix/libcvc/.github/workflows/ari-coverage.yml@master
+    with:
+      code-base: ci/ari_coverage/code_base.txt
+      title: nicotina document coverage
+      libcvc-ref: master
 
   packages:
     needs: plan
