@@ -1,0 +1,481 @@
+# components/calls.ari — calls for a host with a TX.WTF session: TX.WTF's signalling (its C1:
+# /calls, the call events, the call key set) driving libcvc's call components
+# (cvc://components/call.ari, 4.0.21: the incoming-call dialog and the call window). This does the
+# signalling; call.ari the link, its end-to-end encryption, the media and the tiles. sublevels'
+# D21 C3 and C4 (its calls-c3c4-design.md §2, §3.2). nicotina mounts it (nicotina.ari), and so may
+# any host with nicotina's session (docs/COMPONENTS.md 3.14).
+#
+#   calling     (calls-start C CONV VIDEO CALLEE GROUP): POST /calls in conversation CONV, then
+#               this device accepts and joins (the caller is in the call from the start). Or the
+#               queue's "call ID" / "video ID": the 1:1 with TX.WTF user ID first (POST
+#               /social/dm/conversations?other_user_id=ID), then the same
+#   the dialog  call.ringing (from the session's live_events, its events.user.<id>) opens
+#               call_incoming: who calls, a guest badge, the group, a warning when someone you
+#               blocked is in the call; Accept with audio, with video, Decline
+#   the window  call_window, while in a call: its tiles, Mute, Camera, the safety code, Hang up
+#               (POST /calls/{id}/leave too). A link that drops is joined again once, on a new
+#               token (POST /calls/{id}/token); then the call is lost.
+#
+# Joining (accepting, or calling): the relay URL from GET /calls/config (once a site), this
+# device's key for it ((relay-device-key URL), the URL the link opens), POST .../accept with it,
+# the call key set (GET /calls/keys) and the site's issuer (OIDC discovery, once a site, its host
+# the site's: never read from the token), then (call-join ...) at that relay URL; an accept that
+# names another relay is left. A call is only ever joined end-to-end encrypted: call.ari ends one
+# with no keys or no issuer.
+#
+# Mounting it, an instance C a session (several, on several sessions, never share state):
+#   import:   - components/calls.ari            (nicotina's; it imports call.ari)
+#   init:     (calls-init C (dict "session" S "in" IN "on" ON "ui" UI ...)), each key optional:
+#               session  the session's state (components/session.ari's, linked): "session"
+#               in, on   call_incoming's and call_window's ids, the state they keep: "callin",
+#                        "callon"; the window is shown by tree.<on>_window.open
+#               ui       where the status line goes, UI.msg and UI.err (nicotina's): "ui"
+#               missed   where the calls missed in a conversation are kept, MISSED.<conv>, lines
+#                        of "Missed call from X": "dm.missed"
+#               shown, lines  the conversation shown (its id at SHOWN) and its rows (LINES, a
+#                        list of {text, dim, emoji}), which a missed call joins at once:
+#                        "dm.conv.id", "dm.lines" ("" for none)
+#   windows:  - include: call_incoming  args: {id: IN, title: Incoming call}
+#             - include: call_window    args: {id: ON, title: Call}
+#   on_tick:  (calls-tick C), and the queue's next command (calls-next C) run by (calls-cmd C
+#             CMD) when the host is free (nicotina: as ui.cmd), or (calls-run C) to run it now
+#   requires: relay-open, relay-device-key, room-roster and call.ari's media verbs, optional
+#             (relay-close, stream-*, stream_view, audio-tone, audio-tone-stop), as nicotina.ari
+#             lists them. Without relay-open and relay-device-key there are no calls here.
+#
+# Its state: C.* (the controller's: nicotina's is callctl, since calls.* is the profile's Calls
+# tab), C.cfg.* (the above), MISSED.<conv> (until the host deletes it: nicotina at sign-out), IN.*
+# and ON.*. The session is S, read only: a guest (the site's own guest, guest-in) calls with its
+# own credential (components/api.ari's nic-auth). It needs the session's live socket on
+# events.user.<id> (S.live_events, nicotina #91).
+
+import:
+  - ../site.ari                  # site-host, site-base
+  - api.ari                      # nic-get, nic-send, nic-json, nic-sget, nic-opt ...
+  - session.ari                  # ses-host-name, ses-loopback?
+  - cvc://components/call.ari    # call_incoming, call_window, call-join, call-leave, call-step ...
+
+functions: |
+  ;; --- an instance's keys: C's own, its config's, the session's, the dialog's and the window's -----
+  (defun calls-k (C k) (str-concat C "." k))
+  (defun calls-g (C k) (nic-sget (str-concat C "." k)))
+  (defun calls-s (C k v) (state-set (str-concat C "." k) v))
+  (defun calls-cfg (C k) (nic-sget (str-concat C ".cfg." k)))
+  (defun calls-ses (C) (calls-cfg C "session"))
+  (defun calls-sg (C k) (nic-sget (str-concat (calls-ses C) "." k)))
+  (defun calls-in (C) (calls-cfg C "in"))
+  (defun calls-on (C) (calls-cfg C "on"))
+  (defun calls-ik (C k) (str-concat (calls-in C) "." k))
+  (defun calls-onk (C k) (str-concat (calls-on C) "." k))
+  (defun calls-win (C) (str-concat "tree." (calls-on C) "_window.open"))
+  ;; The status line (nicotina's ui.msg and ui.err: one row of at most 60 characters).
+  (defun calls-say (C m)
+    (begin (state-set (str-concat (calls-cfg C "ui") ".msg") (nic-clip m 60))
+           (state-set (str-concat (calls-cfg C "ui") ".err") "")))
+  (defun calls-fail (C m)
+    (begin (state-set (str-concat (calls-cfg C "ui") ".msg") (nic-clip m 60))
+           (state-set (str-concat (calls-cfg C "ui") ".err") "1")))
+  ;; A request that failed, in words, as nicotina's act-failed puts them (the session itself sees
+  ;; an ended session, and the host's sign-in follows it).
+  (defun calls-failed (C r what)
+    (if (= (nic-status r) 0)
+      (calls-fail C (str-concat "Can't reach " (calls-sg C "host") ": " (nic-text (get-attr r "error"))))
+      (if (= (nic-status r) 401) (calls-fail C "Your session has ended: sign in again.")
+        (let ((d (nic-opt (nic-json r) "detail" "")))
+          (calls-fail C (str-concat "Couldn't " what (if (is-string d) (str-concat ": " d) "")
+                                    " (HTTP " (str (nic-status r)) ")."))))))
+  (defun calls-detail (r)
+    (let ((d (nic-opt (nic-json r) "detail" ""))) (if (is-string d) d "")))
+  (defun calls-ids (k) (if (= (nic-sget k) "") (list) (string.split (nic-sget k) ";")))
+  (defun calls-one-line (s) (string.trim (string.join (string.split (nic-text s) "\n") " ")))
+  ;; A JSON true as the state holds it (an event's data, kept by session.ari): "1" or "".
+  (defun calls-yes? (v) (or (= v "true") (= v "1") (= v "#t")))
+  (defun calls-flag (k) (if (calls-yes? (nic-sget k)) "1" ""))
+
+  ;; --- an instance: its config (see the file's head), each key nicotina's unless given ----------
+  (defun calls-init (C given)
+    (let ((cfg (dict "session" "session" "in" "callin" "on" "callon" "ui" "ui"
+                     "missed" "dm.missed" "shown" "dm.conv.id" "lines" "dm.lines")))
+      (begin
+        (for k (collections.dict-keys given) (set cfg (collections.dict-merge cfg (dict k (get-attr given k)))))
+        (state-set-tree C (dict "cfg" cfg "role" ""))
+        ;; no call yet, so the call window is closed until one is joined
+        (state-set (calls-win C) "0"))))
+
+  ;; --- what this host can do, and what the site offers --------------------------------------
+  (defun calls-host? () (and (has? "relay-open") (has? "relay-device-key")))
+  (defun calls-signed? (C)
+    (or (= (calls-sg C "state") "in") (= (calls-sg C "state") "guest-in")))
+  ;; The site's calls (GET /calls/config, public), once a site: C.on "1" when they're on.
+  (defun calls-config (C)
+    (if (= (calls-g C "config_site") (calls-sg C "site")) (= (calls-g C "on") "1")
+      (let ((r (nic-get-public (calls-ses C) "/calls/config")))
+        (let ((c (if (nic-ok? r) (nic-json r) (dict))))
+          (begin
+            (calls-s C "config_site" (calls-sg C "site"))
+            (calls-s C "relay_url" (nic-text (nic-opt c "relay_url" "")))
+            (calls-s C "on" (if (and (nic-opt c "enabled" nil) (!= (nic-text (nic-opt c "relay_url" "")) "")) "1" ""))
+            (= (calls-g C "on") "1"))))))
+  ;; The site's issuer (OIDC discovery), once a site, its host the site's (loopback: localhost
+  ;; too), as session.ari's guest-account checks it: "" when it isn't.
+  (defun calls-issuer (C)
+    (if (= (calls-g C "issuer_site") (calls-sg C "site")) (calls-g C "issuer")
+      (let ((d (nic-get-public (calls-ses C) "/.well-known/openid-configuration")))
+        (let ((issuer (if (nic-ok? d) (string.trim (nic-text (nic-opt (nic-json d) "issuer" ""))) ""))
+              (host (ses-host-name (site-host (calls-sg C "site")))))
+          (let ((ihost (if (= issuer "") "" (ses-host-name (site-host (site-base issuer))))))
+            (begin
+              (calls-s C "issuer_site" (calls-sg C "site"))
+              (calls-s C "issuer"
+                (if (and (!= ihost "") (or (= ihost host) (and (ses-loopback? host) (= ihost "localhost"))))
+                  issuer ""))
+              (calls-g C "issuer")))))))
+
+  ;; --- the queue: what the events, the windows and the host ask for, run when the host is free -
+  (defun calls-want (C cmd)
+    (if (not (string.contains (str-concat ";" (calls-g C "todo") ";") (str-concat ";" cmd ";")))
+      (calls-s C "todo" (if (= (calls-g C "todo") "") cmd (str-concat (calls-g C "todo") ";" cmd)))))
+  (defun calls-next (C)
+    (let ((l (string.split (calls-g C "todo") ";")))
+      (begin
+        (calls-s C "todo" (string.join (cdr l) ";"))
+        (car l))))
+  ;; The next command, now: for a host with no command queue of its own to run it in.
+  (defun calls-run (C)
+    (if (!= (calls-g C "todo") "") (calls-cmd C (calls-next C)) #f))
+
+  ;; --- each tick: the session's events, the components' steps, and what they chose ------------
+  (defun calls-tick (C)
+    (if (calls-host?)
+      (if (calls-signed? C)
+        (begin
+          (calls-drain C)
+          (call-incoming-step (calls-in C))
+          (call-step (calls-on C))
+          (calls-watch C))
+        ;; signed out (or the session ended) mid-call: the dialog and the window go, and the
+        ;; call ends here; TX.WTF ends this member's part once its token lapses
+        (if (!= (calls-g C "role") "")
+          (begin
+            (state-set (calls-ik C "open") "0")
+            (if (= (calls-g C "role") "active") (call-leave (calls-on C)))
+            (state-set (calls-win C) "0")
+            (calls-s C "role" ""))))))
+  ;; The live events since the last taken (S.live_events: the newest 16, at seq mod 16).
+  (defun calls-drain (C)
+    (let ((last (int (if (= (calls-g C "seq") "") 0 (calls-g C "seq"))))
+          (now (int (if (= (calls-sg C "live_events.seq") "") 0 (calls-sg C "live_events.seq")))))
+      (begin
+        (set k (math.max (+ last 1) (- now 15)))
+        (while (<= k now)
+          (begin
+            (calls-event C (str-concat (calls-ses C) ".live_events." (str (% k 16)) "."))
+            (set k (+ k 1))))
+        (if (!= (calls-g C "seq") (str now)) (calls-s C "seq" (str now))))))
+  (defun calls-event (C at)
+    (let ((ty (nic-sget (str-concat at "type"))) (d (str-concat at "data.")))
+      (if (string.starts-with ty "call.")
+        (let ((call (nic-sget (str-concat d "call"))))
+          (begin
+            (if (= ty "call.ringing") (calls-ringing C d call))
+            (if (and (= ty "call.updated") (= call (calls-g C "id"))) (calls-updated C d))
+            (if (and (= ty "call.answered_elsewhere") (= call (calls-g C "id"))) (calls-elsewhere C d))
+            (if (and (= ty "call.ended") (= call (calls-g C "id")))
+              (calls-over C (nic-sget (str-concat d "reason")))))))))
+  ;; A brief's printable name: its display name, else its username, else "" (looked up later).
+  (defun calls-brief-name (b)
+    (let ((n (nic-sget (str-concat b "name"))) (u (nic-sget (str-concat b "username"))))
+      (if (!= n "") n (if (!= u "") u ""))))
+  ;; Rung: the dialog (or it again, for the call ringing here already), unless this device is
+  ;; calling or in a call.
+  (defun calls-ringing (C d call)
+    (if (or (= (calls-g C "role") "")
+            (and (= (calls-g C "role") "ringing") (= (calls-g C "id") call)))
+      (begin
+        (state-set-tree C
+          (collections.dict-merge (calls-keep C)
+            (dict "id" call "role" "ringing" "conv" (nic-sget (str-concat d "conversation"))
+                  "video" (calls-flag (str-concat d "video")) "group" (calls-flag (str-concat d "group"))
+                  "from_id" (nic-sget (str-concat d "from.id"))
+                  "from" (calls-brief-name (str-concat d "from."))
+                  "guest" (calls-flag (str-concat d "from.guest"))
+                  "flagged" (calls-flag (str-concat d "blocked_present")) "pending" "" "reconnected" "")))
+        (calls-members C d)
+        (state-set (calls-ik C "from") (if (= (calls-g C "from") "") "Someone" (calls-g C "from")))
+        (state-set (calls-ik C "guest") (calls-g C "guest"))
+        (state-set (calls-ik C "video") (calls-g C "video"))
+        (state-set (calls-ik C "group") (if (= (calls-g C "group") "1") "a group" ""))
+        (calls-warn-line C)
+        (state-set (calls-ik C "open") "1")
+        ;; who calls, where the brief has no name; the group's name; your blocks, for the warning
+        (calls-want C "call-check"))))
+  ;; What survives a new call in C.*: the config, the site's calls and issuer, and the queue.
+  (defun calls-keep (C)
+    (dict "cfg" (json-parse (state-json (calls-k C "cfg")))
+          "config_site" (calls-g C "config_site") "relay_url" (calls-g C "relay_url")
+          "on" (calls-g C "on") "issuer_site" (calls-g C "issuer_site") "issuer" (calls-g C "issuer")
+          "seq" (calls-g C "seq") "todo" (calls-g C "todo")))
+  ;; The members as an event lists them: C.members, ";"-joined ids of those ringing or in it.
+  (defun calls-members (C d)
+    (begin
+      (set ids (list))
+      (set i 0)
+      (while (state-exists (str-concat d "members." (str i) ".id"))
+        (begin
+          (set st (nic-sget (str-concat d "members." (str i) ".state")))
+          (if (or (= st "") (= st "ringing") (= st "accepted"))
+            (set ids (append ids (nic-sget (str-concat d "members." (str i) ".id")))))
+          (if (= (nic-sget (str-concat d "members." (str i) ".id")) (calls-sg C "me.id"))
+            (calls-s C "my_state" st))
+          (set i (+ i 1))))
+      (calls-s C "members" (string.join ids ";"))))
+  ;; Someone you blocked in the call: TX.WTF's blocked_present, and your blocks (GET
+  ;; /social/blocks, asked again for each call) against the members, which also covers who
+  ;; joins later.
+  (defun calls-blocked-in? (C)
+    (begin
+      (set mine (calls-ids (calls-k C "blocks")))
+      (> (length (collections.filter (calls-ids (calls-k C "members"))
+                                     (lambda (m) (> (length (collections.filter mine (lambda (b) (= b m)))) 0))))
+         0)))
+  (defun calls-warn-line (C)
+    (let ((w (if (or (= (calls-g C "flagged") "1") (calls-blocked-in? C))
+               "Someone you've blocked is in this call." "")))
+      (begin
+        (if (and (!= w "") (= (calls-g C "role") "active") (!= (calls-g C "warned") "1"))
+          (begin (calls-s C "warned" "1") (calls-say C "Someone you've blocked is in this call.")))
+        (state-set (calls-ik C "warn") w))))
+  (defun calls-updated (C d)
+    (begin
+      (calls-members C d)
+      (if (state-exists (str-concat d "blocked_present"))
+        (calls-s C "flagged" (calls-flag (str-concat d "blocked_present"))))
+      (calls-warn-line C)
+      ;; rung and never answered: missed
+      (if (and (= (calls-g C "role") "ringing") (= (calls-g C "my_state") "missed"))
+        (calls-over C "missed"))))
+  ;; Accepted or declined on another of your devices: the dialog goes. Your own (this device's
+  ;; accept or decline, C.pending) is the echo of what you did.
+  (defun calls-elsewhere (C d)
+    (if (!= (calls-g C "pending") "")
+      (calls-s C "pending" "")
+      (if (= (calls-g C "role") "ringing")
+        (begin
+          (state-set (calls-ik C "open") "0")
+          (calls-s C "role" "")
+          (calls-say C (if (= (nic-sget (str-concat d "state")) "accepted")
+                         "Answered on another of your devices." "Declined on another of your devices."))))))
+  ;; The call is over for this device: the dialog or the window goes, and why is said. A call
+  ;; rung here and never answered leaves a missed call in its conversation.
+  (defun calls-over (C reason)
+    (let ((role (calls-g C "role")))
+      (begin
+        (state-set (calls-ik C "open") "0")
+        (if (= role "active") (call-leave (calls-on C)))
+        (state-set (calls-win C) "0")
+        (calls-s C "role" "")
+        (if (and (= role "ringing") (or (= reason "missed") (= reason "no_answer") (= reason "hangup")))
+          (calls-missed C)
+          (if (!= role "") (calls-say C (str-concat "The call ended" (calls-reason-words reason) ".")))))))
+  (defun calls-reason-words (r)
+    (if (= r "hangup") "" (if (= r "no_answer") ": no one answered"
+      (if (= r "declined") ": declined" (if (= r "") "" (str-concat ": " r))))))
+  ;; "Missed call from X" in the conversation: kept for it (MISSED.<conv>, which nicotina's
+  ;; load-dm shows when it is opened), and at once in it (LINES) when it's the one shown (SHOWN).
+  (defun calls-missed (C)
+    (let ((line (str-concat "Missed call from " (nic-sget (calls-ik C "from"))))
+          (shown (calls-cfg C "shown")) (lines (calls-cfg C "lines")))
+      (begin
+        (if (!= (calls-cfg C "missed") "")
+          (begin
+            (set key (str-concat (calls-cfg C "missed") "." (calls-g C "conv")))
+            (state-set key (if (= (nic-sget key) "") line (str-concat (nic-sget key) "\n" line)))))
+        (if (and (!= shown "") (!= lines "") (= (nic-sget shown) (calls-g C "conv")))
+          (let ((rows (try (json-parse (state-json lines)) (catch (e) (list)))))
+            (state-set-tree lines
+              (append (if (= (type-of rows) "list") rows (list)) (dict "text" line "dim" "1" "emoji" (dict))))))
+        (calls-say C line))))
+  ;; What the components chose: the dialog's choice; the window's Hang up, or its link lost.
+  (defun calls-watch (C)
+    (begin
+      (set ch (nic-sget (calls-ik C "choice")))
+      (if (and (!= ch "") (= (calls-g C "role") "ringing"))
+        (begin
+          (state-set (calls-ik C "choice") "")
+          (calls-s C "pending" ch)
+          (calls-want C (if (= ch "decline") "call-decline" (str-concat "call-accept-" ch)))))
+      (if (and (= (calls-g C "role") "active") (= (nic-sget (calls-onk C "state")) "ended"))
+        (begin
+          (calls-s C "role" "leaving")
+          (calls-want C (if (= (nic-sget (calls-onk C "reason")) "left") "call-left" "call-lost"))))))
+
+  ;; --- the commands: the queue's, and the host's "call ID" / "video ID" ------------------------
+  ;; Whether CMD was one of these (and done).
+  (defun calls-cmd (C cmd)
+    (let ((word (car (string.split cmd " "))) (arg (string.join (cdr (string.split cmd " ")) " ")))
+      (begin
+        (if (or (= word "call") (= word "video")) (calls-call-user C arg (= word "video")))
+        (if (= cmd "call-check") (calls-check C))
+        (if (or (= cmd "call-accept-audio") (= cmd "call-accept-video"))
+          (calls-join C (calls-g C "id") (if (= cmd "call-accept-video") "video" "audio") "accept"))
+        (if (= cmd "call-decline")
+          (begin
+            (calls-s C "role" "")
+            (let ((r (nic-send (calls-ses C) "POST" (str-concat "/calls/" (calls-g C "id") "/decline") nil)))
+              (if (nic-ok? r) (calls-say C "Call declined.") (calls-failed C r "decline the call")))))
+        (if (= cmd "call-left")
+          (begin
+            (nic-send (calls-ses C) "POST" (str-concat "/calls/" (calls-g C "id") "/leave") nil)
+            (state-set (calls-win C) "0")
+            (calls-s C "role" "")
+            (calls-say C "You left the call.")))
+        (if (= cmd "call-lost") (calls-rejoin C))
+        (or (= word "call") (= word "video")
+            (string.starts-with cmd "call-check") (string.starts-with cmd "call-accept-")
+            (= cmd "call-decline") (= cmd "call-left") (= cmd "call-lost")))))
+  ;; Call TX.WTF user UID: the 1:1 with them (POST /social/dm/conversations?other_user_id=, which
+  ;; finds the one there is), then a call in it. Who they are comes from their profile.
+  (defun calls-call-user (C uid video)
+    (if (not (calls-config C)) (calls-fail C "Calls are off on this site.")
+      (if (= (string.trim uid) "") (calls-fail C "Call whom? No one was named.")
+        (let ((r (nic-send (calls-ses C) "POST"
+                           (str-concat "/social/dm/conversations?other_user_id=" (string.trim uid)) nil)))
+          (if (not (nic-ok? r))
+            ;; a refusal here (their DM rules, say) is as unavailable as one at POST /calls
+            (if (= (nic-status r) 403) (calls-fail C "That call is unavailable.")
+              (calls-failed C r "start the call"))
+            (let ((conv (nic-text (nic-opt (nic-json r) "id" "")))
+                  (p (nic-get (calls-ses C) (str-concat "/user/profile/" (string.trim uid)))))
+              (let ((who (if (nic-ok? p)
+                           (let ((n (nic-text (nic-opt (nic-json p) "name" "")))
+                                 (u (nic-text (nic-opt (nic-json p) "username" ""))))
+                             (if (!= n "") n (if (!= u "") u "them")))
+                           "them")))
+                (calls-start C conv video who #f))))))))
+  ;; Call in conversation CONV, with CALLEE (the person's name, or a group's) and GROUP: POST
+  ;; /calls, then join it (the caller is in it from the start; a live call in the conversation is
+  ;; joined as a late join).
+  (defun calls-start (C conv video callee group)
+    (if (not (calls-config C)) (calls-fail C "Calls are off on this site.")
+      (let ((r (nic-send (calls-ses C) "POST" "/calls" (dict "conversation_id" (int conv) "video" video))))
+        (if (nic-ok? r)
+          (let ((c (nic-json r)))
+            (begin
+              (state-set-tree C
+                (collections.dict-merge (calls-keep C)
+                  (dict "id" (nic-text (nic-opt c "id" "")) "role" "calling" "conv" (nic-text conv)
+                        "title" (str-concat (if group "Group call: " "Call with ") callee)
+                        "video" (if video "1" "") "group" (if group "1" "") "pending" "")))
+              (calls-want C "call-check")
+              (calls-join C (calls-g C "id") (if video "video" "audio") "start")))
+          (calls-refused C r)))))
+  ;; A start refused: TX.WTF never says why a call is refused (403 CallUnavailable).
+  (defun calls-refused (C r)
+    (let ((d (calls-detail r)))
+      (if (= (nic-status r) 403) (calls-fail C "That call is unavailable.")
+        (if (and (= (nic-status r) 409) (string.contains d "CallBusy")) (calls-fail C "You're in another call.")
+          (if (= (nic-status r) 429) (calls-fail C "Too many calls: wait a minute, then try again.")
+            (calls-failed C r "start the call"))))))
+  ;; TX.WTF's detail as a sentence: "Leave your other call first (CallBusy)" is "Leave your other
+  ;; call first."; dflt where it has no words before the code.
+  (defun calls-words (d dflt)
+    (let ((w (string.trim (if (and (string.ends-with d ")") (string.contains d "("))
+                            (let ((parts (string.split d "(")))
+                              (string.join (slice parts 0 (- (length parts) 1)) "("))
+                            d))))
+      (if (= w "") dflt
+        (if (or (string.ends-with w ".") (string.ends-with w "!") (string.ends-with w "?")) w
+          (str-concat w ".")))))
+  ;; Join the call: accept on this device (a fresh token for one already in it), then the link.
+  (defun calls-join (C id media why)
+    (if (not (calls-config C))
+      (begin (calls-s C "role" "") (calls-fail C "Calls are off on this site."))
+      (let ((url (calls-g C "relay_url")))
+        (let ((r (nic-send (calls-ses C) "POST" (str-concat "/calls/" id "/accept")
+                           (dict "device_key" (relay-device-key url) "media" media))))
+          (if (not (nic-ok? r))
+            (begin
+              (calls-s C "role" "")
+              (calls-s C "pending" "")
+              (if (string.contains (calls-detail r) "CallFull") (calls-fail C "That call is full.")
+                (if (string.contains (calls-detail r) "CallEnded") (calls-fail C "That call has ended.")
+                  ;; CallBusy means two things at accept (txwtf/core/calls.py's accept): "You're
+                  ;; in this call on another device" and "Leave your other call first". Its
+                  ;; words, written for people; this line only where it sends none.
+                  (if (string.contains (calls-detail r) "CallBusy")
+                    (calls-fail C (calls-words (calls-detail r) "You're in that call on another device."))
+                    (calls-failed C r "join the call")))))
+            (calls-link C id (nic-json r) media))))))
+  ;; The link, with a token: the call key set, the issuer, then call-join at C.relay_url, the URL
+  ;; this device's key was made for (a relay refuses a key made for another); the window shows.
+  ;; A token for another relay is never joined: the call is left.
+  (defun calls-link (C id a media)
+    (let ((keys (nic-get-public (calls-ses C) "/calls/keys")) (issuer (calls-issuer C))
+          (named (nic-text (nic-opt a "relay_url" ""))))
+      (begin
+        (if (and (!= named "") (!= named (calls-g C "relay_url")))
+          (begin
+            (calls-s C "role" "")
+            (calls-s C "pending" "")
+            (nic-send (calls-ses C) "POST" (str-concat "/calls/" id "/leave") nil)
+            (calls-fail C "The call's relay isn't this site's; try again."))
+        (if (or (not (nic-ok? keys)) (= issuer ""))
+          (begin
+            (calls-s C "role" "")
+            (calls-fail C (if (= issuer "") "This site's issuer isn't its own, so no call is joined."
+                            "Couldn't get the call's keys.")))
+          (begin
+            (calls-s C "media" media)
+            (if (= (calls-g C "title") "")
+              (calls-s C "title" (if (= (calls-g C "group") "1")
+                                   (str-concat "Group call: " (nic-sget (calls-ik C "group")))
+                                   (str-concat "Call with " (nic-sget (calls-ik C "from"))))))
+            (calls-s C "role" "active")
+            (calls-s C "warned" "")
+            (call-join (calls-on C) (calls-g C "relay_url") (nic-text (nic-opt a "token" ""))
+                       ;; the key set as JSON text: a reply's body is bytes, which call.ari
+                       ;; would pass on as b"..."
+                       (dict "media" media "keys" (json-encode (nic-json keys)) "issuer" issuer))
+            (state-set (calls-win C) "1")
+            (calls-say C (str-concat (calls-g C "title") ": connecting..."))
+            ;; then the warning, if someone you blocked is in it: the line's last word
+            (calls-warn-line C)))))))
+  ;; The link dropped: joined again once, on a new token from this device's session; then lost.
+  (defun calls-rejoin (C)
+    (if (= (calls-g C "reconnected") "1")
+      (calls-lost C "the call was lost")
+      (let ((r (nic-send (calls-ses C) "POST" (str-concat "/calls/" (calls-g C "id") "/token")
+                         (dict "device_key" (relay-device-key (calls-g C "relay_url")) "media" (calls-g C "media")))))
+        (if (nic-ok? r)
+          (begin (calls-s C "reconnected" "1") (calls-link C (calls-g C "id") (nic-json r) (calls-g C "media")))
+          (calls-lost C (if (string.contains (calls-detail r) "CallEnded") "the call ended" "the call was lost"))))))
+  (defun calls-lost (C why)
+    (begin
+      (state-set (calls-win C) "0")
+      (calls-s C "role" "")
+      (nic-send (calls-ses C) "POST" (str-concat "/calls/" (calls-g C "id") "/leave") nil)
+      (calls-fail C (str-concat (string.upper (string.substring why 0 1)) (string.substring why 1 (string.length why)) "."))))
+  ;; After a ring, or a call started here: who calls (a lookup by id where the brief named no
+  ;; one: /user/profile, an account's route, so a guest gets "Someone"), the group's name, and
+  ;; your blocks as they are now (one GET a call, so someone blocked a minute ago is warned of).
+  (defun calls-check (C)
+    (begin
+      (if (and (= (calls-g C "from") "") (!= (calls-g C "from_id") ""))
+        (let ((r (nic-get (calls-ses C) (str-concat "/user/profile/" (calls-g C "from_id")))))
+          (if (nic-ok? r)
+            (let ((p (nic-json r)))
+              (let ((n (nic-text (nic-opt p "name" ""))) (u (nic-text (nic-opt p "username" ""))))
+                (if (or (!= n "") (!= u "")) (state-set (calls-ik C "from") (if (!= n "") n u))))))))
+      (if (= (calls-g C "group") "1")
+        (let ((r (nic-get-query (calls-ses C) "/social/dm/conversations" (dict "limit" "100" "offset" "0"))))
+          (if (nic-ok? r)
+            (for c (let ((l (nic-json r))) (if (= (type-of l) "list") l (list)))
+              (if (= (nic-text (nic-opt c "id" "")) (calls-g C "conv"))
+                (state-set (calls-ik C "group") (calls-one-line (nic-opt c "name" "a group"))))))))
+      (let ((r (nic-get-query (calls-ses C) "/social/blocks" (dict "limit" "100"))))
+        (if (nic-ok? r)
+          (calls-s C "blocks"
+            (string.join (collections.map (nic-opt (nic-json r) "blocked_users" (list))
+                                          (lambda (b) (nic-text (nic-opt b "blocked_id" ""))))
+                         ";"))))
+      (calls-warn-line C)))

@@ -2232,7 +2232,7 @@ def make_handler(state):
                 return self.reply(200, made)
             return self.reply(404, {"detail": "Not Found"})
 
-        # --- calls (txwtf/api/calls.py and core/calls.py, its C1), as ui/calls.ari uses them --
+        # --- calls (txwtf/api/calls.py and core/calls.py, its C1), as components/calls.ari uses them --
         # A call: {id, conv, group, creator, video, state (ringing, active, ended), end_reason,
         # members {username: ringing|accepted|declined|missed|left}}. Its events go as
         # core/calls.py sends them, each to a member's own events.user.<id>.

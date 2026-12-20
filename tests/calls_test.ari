@@ -1,4 +1,4 @@
-# tests/calls_test.ari — calls in nicotina (ui/calls.ari; libcvc 4.0.21's call components, CR4)
+# tests/calls_test.ari — calls in nicotina (components/calls.ari; libcvc 4.0.21's call components, CR4)
 # against tests/stub_txwtf.py, nicotina.ari loaded whole as a host loads it, signed in as ada from
 # the credential store. tests/run.sh runs it with arigl, which has every verb the call window
 # calls (ari has no stream-* verbs, and ari test fails a document whose load warns):

@@ -333,7 +333,7 @@ functions: |
               (say "Opening the conversation...")
               (set ok (load-dm arg))
               ;; whether the site has calls (GET /calls/config, once a site): Call, Video call
-              (if (and ok (calls-host?)) (calls-config))))
+              (if (and ok (calls-host?)) (calls-config "callctl"))))
           (if (= view "compose") (set ok true))
           (if (= view "viewer")
             (set ok (load-viewer arg (int (if (= (nth-or parts 2) "") "0" (nth-or parts 2))))))

@@ -1,0 +1,164 @@
+# tests/calls_two_test.ari — components/calls.ari mounted twice (docs/COMPONENTS.md 3.14), as a host
+# with two TX.WTF sites would: instance ca on session a (ada at one stub), cb on session b (grace at
+# another), each with its own dialog, window and status line. tests/run.sh runs it with arigl, which
+# has every verb the call window calls:
+#
+#   arigl test --timeout 240 --net-allow A --net-allow B --credential-store STORE \
+#     --set sites.a.instance=A --set sites.b.instance=B tests/calls_two_test.ari
+#
+# In order, sharing the state: both signed in, each instance on its own site's calls; a ring at
+# a opens a's dialog alone, and one at b b's, each saying who calls; b accepts (its window, a's
+# shut) while a declines; a calls grace by her TX.WTF user id (the 1:1 opened, then POST /calls,
+# "call ID"); each hangs up, each status line its own.
+
+meta:
+  name: nicotina calls component, twice
+  min_libcvc: 4.0.21
+
+requires:
+  - net
+  - net.auth
+  - json-parse
+  - state-set-tree
+  - {name: relay-open, optional: true}
+  - {name: relay-close, optional: true}
+  - {name: relay-device-key, optional: true}
+  - {name: room-roster, optional: true}
+  - {name: stream-open, optional: true}
+  - {name: stream-close, optional: true}
+  - {name: stream-capture-audio, optional: true}
+  - {name: stream-capture-camera, optional: true}
+  - {name: stream-set-muted, optional: true}
+  - {name: stream_view, optional: true}
+  - {name: audio-tone, optional: true}
+  - {name: audio-tone-stop, optional: true}
+
+import:
+  - ../share/nicotina/components/calls.ari     # calls-init, calls-tick ... (and call.ari's units)
+
+functions: |
+  (defun base (s) (nic-sget (str-concat "sites." s ".instance")))
+  (defun stub (s path body)
+    (http-request "POST" (str-concat (base s) path)
+      (dict "headers" (dict "Content-Type" "application/json") "body" (json-encode body))))
+  ;; Wait until test holds, 10 s at most, a look every 0.2 s (a test's program has a step cap).
+  (defun until-fn (test)
+    (begin
+      (set n 0)
+      (while (and (< n 50) (not (test))) (begin (sleep 0.2) (set n (+ n 1))))
+      (test)))
+  (defun until (k v) (until-fn (lambda () (= (nic-sget k) v))))
+  ;; A ring at site S: its other member calls the stub's signed-in user, in conversation 900.
+  (defun ring (s from)
+    (get-attr (json-parse (get-attr (stub s "/stub/call" (dict "do" "ring" "from" from "conversation" 900))
+                                    "body"))
+              "call"))
+
+init: |
+  (state-set "sessions.a.slot" 0)
+  (state-set "sessions.b.slot" 1)
+  (calls-init "ca" (dict "session" "sessions.a" "in" "ina" "on" "ona" "ui" "ua"
+                         "missed" "missa" "shown" "" "lines" ""))
+  (calls-init "cb" (dict "session" "sessions.b" "in" "inb" "on" "onb" "ui" "ub"
+                         "missed" "missb" "shown" "" "lines" ""))
+  (state-set "sessions.a.cmd" "resume")
+  (state-set "sessions.b.cmd" "resume")
+
+# The host's tick: each instance's, and what each queued run at once (calls-run).
+on_tick: |
+  (calls-tick "ca")
+  (calls-tick "cb")
+  (calls-run "ca")
+  (calls-run "cb")
+
+windows:
+  - load: ../share/nicotina/components/session.ari
+    as: sa
+    link:
+      session: {to: sessions.a, mode: rw}
+      args: {to: sites.a, mode: ro}
+  - load: ../share/nicotina/components/session.ari
+    as: sb
+    link:
+      session: {to: sessions.b, mode: rw}
+      args: {to: sites.b, mode: ro}
+  - include: call_incoming
+    args: {id: ina, title: Incoming call (a)}
+  - include: call_incoming
+    args: {id: inb, title: Incoming call (b)}
+  - include: call_window
+    args: {id: ona, title: Call (a)}
+  - include: call_window
+    args: {id: onb, title: Call (b)}
+
+tests:
+  both_signed_in_each_on_its_own_sites_calls: |
+    (assert (until "sessions.a.state" "in") (nic-sget "sessions.a.state"))
+    (assert (until "sessions.b.state" "in") (nic-sget "sessions.b.state"))
+    (assert (until "sessions.a.live" "on") (nic-sget "sessions.a.live"))
+    (assert (until "sessions.b.live" "on") (nic-sget "sessions.b.live"))
+    (assert (calls-config "ca"))
+    (assert (calls-config "cb"))
+    (assert (= (nic-sget "ca.relay_url") (str-concat "ws://" (string.substring (base "a") 7 (string.length (base "a"))) "/stub/relay"))
+            (nic-sget "ca.relay_url"))
+    (assert (= (nic-sget "cb.relay_url") (str-concat "ws://" (string.substring (base "b") 7 (string.length (base "b"))) "/stub/relay"))
+            (nic-sget "cb.relay_url"))
+    (assert (!= (nic-sget "ca.relay_url") (nic-sget "cb.relay_url")))
+    (assert (= (nic-sget "tree.ona_window.open") "0"))
+    (assert (= (nic-sget "tree.onb_window.open") "0"))
+
+  a_ring_at_a_opens_as_dialog_alone: |
+    (state-set "t.ca" (ring "a" "grace"))
+    (assert (until "ina.open" "1"))
+    (assert (until "ina.line" "Grace Hopper is calling") (nic-sget "ina.line"))
+    (assert (= (nic-sget "ca.role") "ringing"))
+    (assert (!= (nic-sget "inb.open") "1"))
+    (assert (= (nic-sget "cb.role") ""))
+
+  b_is_rung_too_each_dialog_its_own: |
+    (state-set "t.cb" (ring "b" "ada"))
+    (assert (until "inb.open" "1"))
+    (assert (until "inb.line" "Ada Lovelace is calling") (nic-sget "inb.line"))
+    (assert (= (nic-sget "ina.line") "Grace Hopper is calling") (nic-sget "ina.line"))
+    ;; each instance's own call (two stubs number theirs alike: the callers tell them apart)
+    (assert (= (nic-sget "ca.from") "Grace Hopper") (nic-sget "ca.from"))
+    (assert (= (nic-sget "cb.from") "Ada Lovelace") (nic-sget "cb.from"))
+
+  b_accepts_while_a_declines: |
+    (state-set "inb.choice" "audio")
+    (state-set "inb.open" "0")
+    (state-set "ina.choice" "decline")
+    (state-set "ina.open" "0")
+    (assert (until "cb.role" "active") (nic-sget "ub.msg"))
+    (assert (until "ua.msg" "Call declined.") (nic-sget "ua.msg"))
+    (assert (= (nic-sget "ca.role") ""))
+    (assert (= (nic-sget "tree.onb_window.open") "1"))
+    (assert (= (nic-sget "tree.ona_window.open") "0"))
+    (assert (= (nic-sget "onb.state") "connecting") (nic-sget "onb.status"))
+    (assert (= (nic-sget "ub.msg") "Call with Ada Lovelace: connecting...") (nic-sget "ub.msg"))
+
+  a_calls_by_user_id: |
+    ;; grace is TX.WTF user 2 at a's stub: the 1:1 with her (conversation 900), then the call
+    (calls-want "ca" "call 2")
+    (assert (until "ca.role" "active") (nic-sget "ua.msg"))
+    (assert (= (nic-sget "ca.title") "Call with Grace Hopper") (nic-sget "ca.title"))
+    (assert (= (nic-sget "ca.conv") "900") (nic-sget "ca.conv"))
+    (assert (= (nic-sget "ua.msg") "Call with Grace Hopper: connecting...") (nic-sget "ua.msg"))
+    (assert (= (nic-sget "tree.ona_window.open") "1"))
+    (assert (= (nic-sget "cb.role") "active"))
+    (assert (= (nic-sget "ub.msg") "Call with Ada Lovelace: connecting...") (nic-sget "ub.msg"))
+
+  each_hangs_up_its_own: |
+    ;; Hang up, as call.ari's call-leave leaves it
+    (state-set "ona.state" "ended")
+    (state-set "ona.reason" "left")
+    (assert (until "ua.msg" "You left the call.") (nic-sget "ua.msg"))
+    (assert (= (nic-sget "cb.role") "active"))
+    (assert (= (nic-sget "tree.onb_window.open") "1"))
+    (state-set "onb.state" "ended")
+    (state-set "onb.reason" "left")
+    (assert (until "ub.msg" "You left the call.") (nic-sget "ub.msg"))
+    (assert (until "ca.role" ""))
+    (assert (until "cb.role" ""))
+    (assert (= (nic-sget "tree.ona_window.open") "0"))
+    (assert (= (nic-sget "tree.onb_window.open") "0"))

@@ -86,7 +86,7 @@ units:
       - text: ""
         bind: dm.conv.sub
         color: [0.6, 0.6, 0.6]
-      # Call, Video call: nicotina's (ui/calls.ari), where the site has calls and this host
+      # Call, Video call: nicotina's (components/calls.ari), where the site has calls and this host
       # opens relay links; not while a call rings here or is on.
       - type: group
         layout: {kind: horizontal}
@@ -275,7 +275,7 @@ functions: |
               (state-set-tree "dm.conv"
                 (dict "id" (text id) "peer" peer "username" (get-attr w "username")
                       "group" (if group "1" "")
-                      ;; whom a call here calls (ui/calls.ari): the group's name, or the person's
+                      ;; whom a call here calls (components/calls.ari): the group's name, or the person's
                       ;; display name, else their handle
                       "callee" (if group (one-line (text (opt c "name" "")))
                                  (if (!= (get-attr w "name") "") (get-attr w "name") (get-attr w "handle")))
@@ -286,7 +286,7 @@ functions: |
               (set rows (if enc (load-dm-sealed id) (load-dm-plain id)))
               (if (= (type-of rows) "nil") nil
                 (begin
-                  ;; the calls missed in it (dm.missed.<id>: ui/calls.ari's, nicotina's), last
+                  ;; the calls missed in it (dm.missed.<id>: components/calls.ari's, nicotina's), last
                   (if (!= (sget (str-concat "dm.missed." (text id))) "")
                     (for l (string.split (sget (str-concat "dm.missed." (text id))) "\n")
                       (set rows (append rows (dict "text" l "dim" "1" "emoji" (dict))))))

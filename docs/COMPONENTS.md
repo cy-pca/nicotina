@@ -40,7 +40,7 @@ nicotina's rules hold for the components as for the app:
   defined again each time a command runs, then about 120 `(if (= cmd ...))` branches over one
   `ui.cmd`, with one `ui.busy`. Its `functions:` block holds one function (`use-site`). The state
   it keeps is at the module's root: `ui.*`, `app.*`, `me.*`, `prof.*`, `feed.*`, `post.*`, `dm.*`,
-  `cache.*`, `news.*`, and so on. Calls (`ui/calls.ari`) keep `callctl.*` (the signalling),
+  `cache.*`, `news.*`, and so on. Calls (`components/calls.ari`) keep `callctl.*` (the signalling),
   `callin.*` and `callon.*` (libcvc's call components' dialog and window) and `dm.missed.*`.
 - **The session is the host's.** Sign-in posts `/user/login` with `capture_auth`. The host keeps
   the token as the credential `txwtf.<host>` (`site.ari`'s `site-cred`), bound to the site's
@@ -80,9 +80,10 @@ Each component is one file, addressed as `cvc://components/nicotina/<name>.ari` 
 | `signin` | The sign-in form (username, password, the emailed code, Advanced options, the Site combo with the site's logo and tagline), a new account's form, and in a terminal a **pairing code** (3.5) | `ui/signin.ari` and its commands |
 | `profile` | Anyone's profile: the banner, the card, Posts, Replies and Balances, Follow, Message, Block, and your own Settings and Calls (your call rules, `GET/PUT /calls/policy`, and whom you've blocked) | `ui/home.ari`, the `profile`/`user`/`tab`/`follow`/`block`/`calls-save` commands |
 | `feed` | The feed (Following, Everyone, Friends) and a hashtag's, the post cards, a post opened whole with its replies and reply box, Like, Dislike, Repost, Delete, a new post with attachments, and the viewer | `ui/feed.ari`, `ui/card.ari`, `ui/social.ari`'s compose and viewer |
-| `dm` | Your conversations and one conversation, plaintext and end-to-end encrypted (the `e2ee-*` verbs), and the key controls (Back up, Restore, New keys). Call and Video call show in nicotina alone, whose controller does the calls (`ui/calls.ari`); the component never shows them | `ui/dm.ari` and the `dm-*` commands |
+| `dm` | Your conversations and one conversation, plaintext and end-to-end encrypted (the `e2ee-*` verbs), and the key controls (Back up, Restore, New keys). Call and Video call show in nicotina alone, whose controller does the calls (`components/calls.ari`); the component never shows them | `ui/dm.ari` and the `dm-*` commands |
 | `window` | The whole TX.WTF window as today: the bar, Back and Forward, and every view, including tags, alerts, search, mail and admin. It mounts the four above. | `ui/app.ari`, `nicotina.ari`'s windows |
 | `api` | No widgets: the functions that call TX.WTF with a session (3.2). A host may import it. | the request helpers in `on_tick:` |
+| `calls` | Calls on a session: TX.WTF's signalling driving libcvc's incoming-call dialog and call window. A host imports it and mounts an instance per session (3.14). | nicotina's calls controller (C3) |
 
 Alerts, search, mail and admin stay inside `window` at first. They can become components of
 their own the same way later.
@@ -699,6 +700,61 @@ TX.WTF 0.7.2). The same key is always the same guest, until it has been idle for
   - a 403 not an ended session;
   - the same device, the same guest;
   - an account replacing it.
+
+### 3.14 Calls: one controller, mounted per session
+
+`components/calls.ari` is TX.WTF's call signalling (its C1: `/calls`, the call events, the call
+key set) driving libcvc's call components (`cvc://components/call.ari`, libcvc 4.0.21: the
+incoming-call dialog and the call window). It's nicotina's only calls controller: nicotina.ari
+mounts it as the instance `callctl`, and the sublevels app mounts it for its user list's Call
+(sublevels' calls-c3c4-design.md §3.2).
+
+- **How it mounts.** Like call.ari, it isn't a `load:` module: a host imports it, and its
+  functions work in the host's own state, under names the host picks. So nicotina's tree keeps
+  `callctl.*`, `callin.*` and `callon.*`, and a host with two sites mounts two instances side by
+  side.
+  - **import:** `components/calls.ari` (it imports `call.ari`, `api.ari`, `session.ari`'s
+    functions and `site.ari`).
+  - **init:** `(calls-init C (dict ...))` for each instance C. Every key is optional and
+    defaults to nicotina's:
+    - `session`: the session's state, components/session.ari's, linked (`"session"`);
+    - `in`, `on`: `call_incoming`'s and `call_window`'s ids, the state each keeps (`"callin"`,
+      `"callon"`). The window is shown by `tree.<on>_window.open`;
+    - `ui`: where the status line goes, `UI.msg` and `UI.err` (`"ui"`);
+    - `missed`: where a conversation's missed calls are kept, `MISSED.<conv>`, lines of
+      "Missed call from X" (`"dm.missed"`). Clearing them at sign-out is the host's job;
+      nicotina does it;
+    - `shown`, `lines`: the conversation shown (its id) and its rows, which a missed call joins at
+      once (`"dm.conv.id"`, `"dm.lines"`; `""` for none).
+  - **windows:** `- include: call_incoming` with `args: {id: IN, title: ...}`, and
+    `- include: call_window` with `args: {id: ON, title: ...}`.
+  - **on_tick:** `(calls-tick C)`. What the call's events and windows ask for (accept, decline,
+    hang up, a lost link, the caller's name) waits in `C.todo`: `(calls-next C)` takes the next,
+    and `(calls-cmd C CMD)` runs it when the host is free (nicotina runs it as `ui.cmd`), or
+    `(calls-run C)` runs the next one at once.
+  - **requires:** `relay-open`, `relay-device-key`, `room-roster` and call.ari's media verbs,
+    each optional (`relay-close`, the `stream-*` verbs, `stream_view`, `audio-tone`,
+    `audio-tone-stop`), as nicotina.ari lists them. Without `relay-open` and `relay-device-key`
+    a host has no calls.
+- **What the host needs.** A session (3.2) whose live connection (3.9) holds `events.user.<id>`
+  (nicotina #91): the call events come in `S.live_events`. A guest in (3.13, `guest-in`) calls
+  and is called with its own credential (`api.ari`'s `nic-auth`).
+- **Calling.**
+  - `(calls-start C CONV VIDEO CALLEE GROUP)`: a call in conversation CONV. This is the path
+    nicotina's conversation view uses, CALLEE being the person's name or the group's.
+  - `(calls-want C "call ID")` or `"video ID"`: a call to TX.WTF user ID. It opens the 1:1 first
+    (`POST /social/dm/conversations?other_user_id=ID`, which finds the one there is), with their
+    name from their profile. This is the path a user list uses.
+  - `(calls-config C)` says whether the site has calls (`GET /calls/config`, once a site).
+- **Being called, joining, ending.** These are C3's, unchanged: the dialog, the warning when
+  someone you blocked is in the call, accept with this device's key, the call key set and the
+  site's own issuer, one rejoin on a lost link, answered elsewhere, missed. README's Calls has
+  the details.
+- **Tested** with arigl:
+  - `tests/calls_test.ari`: nicotina, its one instance, against `tests/stub_txwtf.py`'s call
+    routes and events;
+  - `tests/calls_two_test.ari`: two instances on two sessions at two stubs, each with its own
+    dialog, window, status line and state, and a call by user id.
 
 ## 4. What a host gets, and what it doesn't
 
