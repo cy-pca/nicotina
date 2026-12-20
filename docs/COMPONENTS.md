@@ -739,6 +739,16 @@ mounts it as the instance `callctl`, and the sublevels app mounts it for its use
 - **What the host needs.** A session (3.2) whose live connection (3.9) holds `events.user.<id>`
   (nicotina #91): the call events come in `S.live_events`. A guest in (3.13, `guest-in`) calls
   and is called with its own credential (`api.ari`'s `nic-auth`).
+- **Its own status line, and nothing of nicotina's controller.** A request that fails says why on
+  `UI.msg`, in the words nicotina's `act-failed` uses. A 401 says "Your session has ended: sign
+  in again." and stops there: the component calls none of a host's sign-out handling (nicotina's
+  `session-over`). The session sees the ended session on its next look, and the host follows it,
+  as nicotina's sign-in does.
+- **Cheap each frame.** `calls-tick` runs inside the host's step budget; in a shell, a mounted
+  app's own budget. So it reads its config once, drains the events only when `S.live_events.seq`
+  has moved, and looks at the dialog's choice and the window's end only in the role that has
+  them. A tick cut short by the budget would run no command at all. `tests/calls_tick_test.ari`
+  holds it there: eight idle ticks must fit in one test program's step cap.
 - **Calling.**
   - `(calls-start C CONV VIDEO CALLEE GROUP)`: a call in conversation CONV. This is the path
     nicotina's conversation view uses, CALLEE being the person's name or the group's.

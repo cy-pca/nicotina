@@ -145,22 +145,46 @@ functions: |
     (if (!= (calls-g C "todo") "") (calls-cmd C (calls-next C)) #f))
 
   ;; --- each tick: the session's events, the components' steps, and what they chose ------------
+  ;; Kept cheap, since it runs every frame inside the host's step budget (a shell's mounted app has
+  ;; one of its own, and a tick cut short there runs no command). With no call it reads a few keys
+  ;; and stops: the events are drained only when the session's count has moved, and the dialog's
+  ;; and the window's steps (call.ari's, a few hundred steps each) run only while a call rings, is
+  ;; made or is on, or for the dialog's last frames after one. The keys calls-init sets are read
+  ;; with state-get.
   (defun calls-tick (C)
     (if (calls-host?)
-      (if (calls-signed? C)
-        (begin
-          (calls-drain C)
-          (call-incoming-step (calls-in C))
-          (call-step (calls-on C))
-          (calls-watch C))
-        ;; signed out (or the session ended) mid-call: the dialog and the window go, and the
-        ;; call ends here; TX.WTF ends this member's part once its token lapses
-        (if (!= (calls-g C "role") "")
+      (let ((S (state-get (str-concat C ".cfg.session"))))
+        (let ((st (nic-sget (str-concat S ".state"))))
+          (if (or (= st "in") (= st "guest-in"))
+            (begin
+              (if (!= (nic-sget (str-concat C ".seq")) (nic-sget (str-concat S ".live_events.seq")))
+                (calls-drain C))
+              ;; the role as the events left it
+              (calls-steps C (state-get (str-concat C ".role"))))
+            (calls-signed-out C (state-get (str-concat C ".role"))))))))
+  ;; The dialog's and the window's steps, and what they chose, for ROLE.
+  (defun calls-steps (C role)
+    (let ((in (state-get (str-concat C ".cfg.in"))))
+      (if (= role "")
+        ;; no call: the dialog only while it still shows or rings, so it closes and goes quiet
+        (if (or (= (nic-sget (str-concat in ".shown")) "1") (= (nic-sget (str-concat in ".ringing")) "1"))
+          (call-incoming-step in))
+        (let ((on (state-get (str-concat C ".cfg.on"))))
           (begin
-            (state-set (calls-ik C "open") "0")
-            (if (= (calls-g C "role") "active") (call-leave (calls-on C)))
-            (state-set (calls-win C) "0")
-            (calls-s C "role" ""))))))
+            (call-incoming-step in)
+            (call-step on)
+            (if (= role "ringing") (calls-watch-ringing C in))
+            (if (= role "active") (calls-watch-active C on)))))))
+  ;; Signed out (or the session ended) mid-call: the dialog and the window go, and the call ends
+  ;; here; TX.WTF ends this member's part once its token lapses.
+  (defun calls-signed-out (C role)
+    (if (!= role "")
+      (let ((in (state-get (str-concat C ".cfg.in"))) (on (state-get (str-concat C ".cfg.on"))))
+        (begin
+          (state-set (str-concat in ".open") "0")
+          (if (= role "active") (call-leave on))
+          (state-set (str-concat "tree." on "_window.open") "0")
+          (calls-s C "role" "")))))
   ;; The live events since the last taken (S.live_events: the newest 16, at seq mod 16).
   (defun calls-drain (C)
     (let ((last (int (if (= (calls-g C "seq") "") 0 (calls-g C "seq"))))
@@ -295,19 +319,20 @@ functions: |
             (state-set-tree lines
               (append (if (= (type-of rows) "list") rows (list)) (dict "text" line "dim" "1" "emoji" (dict))))))
         (calls-say C line))))
-  ;; What the components chose: the dialog's choice; the window's Hang up, or its link lost.
-  (defun calls-watch (C)
-    (begin
-      (set ch (nic-sget (calls-ik C "choice")))
-      (if (and (!= ch "") (= (calls-g C "role") "ringing"))
+  ;; What the components chose: the dialog's choice, while it rings; the window's Hang up, or its
+  ;; link lost, while in the call.
+  (defun calls-watch-ringing (C in)
+    (let ((ch (nic-sget (str-concat in ".choice"))))
+      (if (!= ch "")
         (begin
-          (state-set (calls-ik C "choice") "")
+          (state-set (str-concat in ".choice") "")
           (calls-s C "pending" ch)
-          (calls-want C (if (= ch "decline") "call-decline" (str-concat "call-accept-" ch)))))
-      (if (and (= (calls-g C "role") "active") (= (nic-sget (calls-onk C "state")) "ended"))
-        (begin
-          (calls-s C "role" "leaving")
-          (calls-want C (if (= (nic-sget (calls-onk C "reason")) "left") "call-left" "call-lost"))))))
+          (calls-want C (if (= ch "decline") "call-decline" (str-concat "call-accept-" ch)))))))
+  (defun calls-watch-active (C on)
+    (if (= (nic-sget (str-concat on ".state")) "ended")
+      (begin
+        (calls-s C "role" "leaving")
+        (calls-want C (if (= (nic-sget (str-concat on ".reason")) "left") "call-left" "call-lost")))))
 
   ;; --- the commands: the queue's, and the host's "call ID" / "video ID" ------------------------
   ;; Whether CMD was one of these (and done).

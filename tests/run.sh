@@ -303,7 +303,7 @@ docs=("$root"/share/nicotina/*.ari "$root"/share/nicotina/ui/*.ari "$root"/share
       "$root"/tests/host_two_dm.ari "$root"/tests/host_dm.ari "$root"/tests/host_feed.ari
       "$root"/tests/host_profile.ari
       "$root"/tests/peer_events_test.ari "$root"/tests/main_window_test.ari "$root"/tests/calls_test.ari
-      "$root"/tests/calls_two_test.ari)
+      "$root"/tests/calls_two_test.ari "$root"/tests/calls_tick_test.ari)
 if ! "$ARI" schema >/dev/null 2>&1; then
   skip "ari validate (this ari has none: libcvc 4.0.7, transfix/libcvc#1464)"
 else
@@ -2043,6 +2043,14 @@ if [ -n "$ARIGL" ] && [ -x "$ARIGL" ] && { [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-
     "$out/calls-two-test.txt" "ok   " "exit 0"
   check "arigl test: ... the call by user id opened the 1:1 first" "$out/stub-two-a.log" \
     '"path": "/social/dm/conversations?other_user_id=2", "status": 200'
+  # Its tick stays cheap (tests/calls_tick_test.ari): eight idle ticks within one program's step
+  # cap. A shell's mounted app runs nicotina's tick inside a budget of its own, and one cut short
+  # runs no command (shell.sh's Orrery step); this counts steps, so it says the same every run.
+  "$ARIGL" test --net-allow http://127.0.0.1:1 "$root/tests/calls_tick_test.ari" \
+    >"$out/calls-tick-test.txt" 2>&1
+  echo "exit $?" >>"$out/calls-tick-test.txt"
+  check "arigl test: the calls component's idle tick stays cheap (eight within one program's step cap)" \
+    "$out/calls-tick-test.txt" "ok   " "exit 0"
 else
   skip "arigl test: calls (no arigl, or no display: put arigl on PATH and give it DISPLAY)"
 fi
