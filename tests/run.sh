@@ -61,11 +61,12 @@
 # answers it, its attachments with no URL. In 5: open a message, Reply and Send; Write, Save draft
 # and Send; and on the second site Save to files, which shows the picture.
 #
-# Calls too (ui/calls.ari, libcvc 4.0.21's call components): in 3, a conversation's Call and Video
+# Calls too (components/calls.ari, libcvc 4.0.21's call components): in 3, a conversation's Call and Video
 # call, and, from a stub whose grace calls ada as her live socket connects, the incoming-call
 # dialog and (Accept with audio clicked) the call window, each in an 80x24 frame in both backends;
 # in 4, tests/calls_test.ari under arigl test: a call made, rung, accepted, declined, missed,
-# answered elsewhere, a group's, warned of blocks, lost and joined again, and a guest's.
+# answered elsewhere, a group's, warned of blocks, lost and joined again, and a guest's; and
+# tests/calls_two_test.ari: components/calls.ari mounted twice, on two sessions.
 
 # And a new account: the sign-in form's Create an account, the form (--start signup), open and
 # invite-only, and the Settings tab's email address, verified (ada) or not yet (mary). In 5: an
@@ -301,7 +302,8 @@ docs=("$root"/share/nicotina/*.ari "$root"/share/nicotina/ui/*.ari "$root"/share
       "$root"/tests/host.ari "$root"/tests/host_two.ari "$root"/tests/host_signin.ari "$root"/tests/events_test.ari
       "$root"/tests/host_two_dm.ari "$root"/tests/host_dm.ari "$root"/tests/host_feed.ari
       "$root"/tests/host_profile.ari
-      "$root"/tests/peer_events_test.ari "$root"/tests/main_window_test.ari "$root"/tests/calls_test.ari)
+      "$root"/tests/peer_events_test.ari "$root"/tests/main_window_test.ari "$root"/tests/calls_test.ari
+      "$root"/tests/calls_two_test.ari "$root"/tests/calls_tick_test.ari)
 if ! "$ARI" schema >/dev/null 2>&1; then
   skip "ari validate (this ari has none: libcvc 4.0.7, transfix/libcvc#1464)"
 else
@@ -316,7 +318,7 @@ else
     "$ARI" validate --strict --net-allow "$base" "$main" >"$out/validate-load.txt" 2>&1
     echo "exit $?" >>"$out/validate-load.txt"
     # libcvc 4.0.21's validate host registers no stream_view, the call window's camera tile (call.ari,
-    # ui/calls.ari), which ari and arigl themselves draw (ari check doesn't warn of it): --strict
+    # components/calls.ari), which ari and arigl themselves draw (ari check doesn't warn of it): --strict
     # fails on that warning alone, so it is the one let by, and any other still fails the check.
     grep -v -e "widget type 'stream_view' has no registered handler" -e '^exit ' \
       "$out/validate-load.txt" >"$out/validate-load-other.txt"
@@ -1187,7 +1189,7 @@ check "ari snapshot: a conversation: its messages, oldest first, and a box to wr
   "  I did. The carry mechanism is lovely." \
   "  Lunch on Thursday? I'll bring the compiler notes, all three binders of" \
   "  them, and the bugs we found." "Message: [Write a message (Enter sends it)"
-# ... and Call, Video call (ui/calls.ari): the stub has calls on (GET /calls/config), and ari opens
+# ... and Call, Video call (components/calls.ari): the stub has calls on (GET /calls/config), and ari opens
 # relay links and derives a device key for one
 check "ari snapshot: ... Call and Video call, under its header" "$out/snap-view-dm-plain.txt" \
   "[ Call ][ Video call ]"
@@ -1199,7 +1201,7 @@ check "ari snapshot: an encrypted conversation where the host keeps no keys: loc
 check_not "ari snapshot: ... no box to write in, and no ciphertext" "$out/snap-view-dm-locked.txt" \
   "Message: [" "c3RhbmQtaW4"
 
-# Calls (ui/calls.ari; libcvc 4.0.21's call components): a stub of their own, whose grace calls ada
+# Calls (components/calls.ari; libcvc 4.0.21's call components): a stub of their own, whose grace calls ada
 # each time ada's live socket holds her events.user.<id> (--ring), so the dialog shows over the
 # conversation; then Accept with audio clicked: the call window, connecting at the stub's relay,
 # which takes the socket and never answers. Both in an 80x24 frame, in both backends.
@@ -1975,7 +1977,7 @@ else
   skip "arigl snapshot: no arigl (put it on PATH, or set ARIGL=/path/to/arigl)"
 fi
 
-# arigl test: calls (tests/calls_test.ari; ui/calls.ari, libcvc 4.0.21's call components), with
+# arigl test: calls (tests/calls_test.ari; components/calls.ari, libcvc 4.0.21's call components), with
 # nicotina.ari loaded whole against a stub of its own whose call routes send TX.WTF's events: a
 # start refused (403, 409 CallBusy, 429) in words; a call made, its window, Hang up; rung (the
 # dialog, the caller's name as the brief has it or looked up, a guest); answered and declined on
@@ -2016,6 +2018,39 @@ if [ -n "$ARIGL" ] && [ -x "$ARIGL" ] && { [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-
   else
     fail "arigl test: ... no accept with the guest's credential" "$out/stub-calls.log"
   fi
+  # components/calls.ari mounted twice (tests/calls_two_test.ari; docs/COMPONENTS.md 3.14), as a
+  # host on two sites would: ada at one stub, grace at another, each instance its own dialog,
+  # window, status line and state; a call by TX.WTF user id ("call 2": the 1:1, then POST /calls).
+  python3 -I -B "$here/stub_txwtf.py" --port 0 --port-file "$work/port-two-a" --log "$out/stub-two-a.log" \
+    --signed-in ada 2>"$out/stub-two-a.stderr" &
+  stub_two_a=$!
+  python3 -I -B "$here/stub_txwtf.py" --port 0 --port-file "$work/port-two-b" --log "$out/stub-two-b.log" \
+    --signed-in grace 2>"$out/stub-two-b.stderr" &
+  stub_two_b=$!
+  for _ in $(seq 100); do [ -s "$work/port-two-a" ] && [ -s "$work/port-two-b" ] && break; sleep 0.05; done
+  base_two_a="http://127.0.0.1:$(cat "$work/port-two-a" 2>/dev/null)"
+  base_two_b="http://127.0.0.1:$(cat "$work/port-two-b" 2>/dev/null)"
+  two_store=$work/calls-two/credentials
+  seed_store "$two_store" ada "$base_two_a"
+  (umask 077 && printf 'txwtf %s %s\n' "$base_two_b" "$(token grace)" >>"$two_store")
+  (cd "$work/calls-two" && CVC_DEVICE_KEY_FILE="$work/calls-two/device-key" "$ARIGL" test --timeout 240 \
+     --net-allow "$base_two_a" --net-allow "$base_two_b" --credential-store "$two_store" \
+     --set "sites.a.instance=$base_two_a" --set "sites.b.instance=$base_two_b" \
+     "$root/tests/calls_two_test.ari") >"$out/calls-two-test.txt" 2>&1
+  echo "exit $?" >>"$out/calls-two-test.txt"
+  kill "$stub_two_a" "$stub_two_b" 2>/dev/null
+  check "arigl test: the calls component twice, on two sessions (each its own dialog, window and state; a call by user id)" \
+    "$out/calls-two-test.txt" "ok   " "exit 0"
+  check "arigl test: ... the call by user id opened the 1:1 first" "$out/stub-two-a.log" \
+    '"path": "/social/dm/conversations?other_user_id=2", "status": 200'
+  # Its tick stays cheap (tests/calls_tick_test.ari): eight idle ticks within one program's step
+  # cap. A shell's mounted app runs nicotina's tick inside a budget of its own, and one cut short
+  # runs no command (shell.sh's Orrery step); this counts steps, so it says the same every run.
+  "$ARIGL" test --net-allow http://127.0.0.1:1 "$root/tests/calls_tick_test.ari" \
+    >"$out/calls-tick-test.txt" 2>&1
+  echo "exit $?" >>"$out/calls-tick-test.txt"
+  check "arigl test: the calls component's idle tick stays cheap (eight within one program's step cap)" \
+    "$out/calls-tick-test.txt" "ok   " "exit 0"
 else
   skip "arigl test: calls (no arigl, or no display: put arigl on PATH and give it DISPLAY)"
 fi

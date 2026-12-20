@@ -246,7 +246,7 @@ The keys are this device's:
 A conversation, with one person or a group, has **Call** and **Video call** where the site has
 calls on (`GET /calls/config`) and the host opens relay links (libcvc 4.0.21's `relay-open` and
 `relay-device-key`). The windows are libcvc's call components (`cvc://components/call.ari`):
-nicotina does the signalling with TX.WTF ([ui/calls.ari](share/nicotina/ui/calls.ari)), and the
+nicotina does the signalling with TX.WTF ([components/calls.ari](share/nicotina/components/calls.ari)), and the
 components the link, its end-to-end encryption, the media and the tiles.
 - **Calling.** `POST /calls` starts the call (or finds the one live in the conversation), and this
   device accepts it at once. A call TX.WTF refuses says only "That call is unavailable." (403),

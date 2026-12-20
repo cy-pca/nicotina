@@ -1,0 +1,56 @@
+# tests/calls_tick_test.ari — components/calls.ari's tick stays cheap. It runs every frame inside
+# the host's step budget, and in libcvc's shell a mounted app has a budget of its own: when
+# nicotina's whole tick (this and the rest of nic-tick) runs past it, the tick is cut short and runs
+# no command, so a link clicked in a post never opens (tests/shell.sh's Orrery step, the regression
+# cy-pca/nicotina#95's first form had). That budget counts time as well as steps, so shell.sh
+# catches a slow tick only on a busy enough runner; this counts steps alone, against a test
+# program's own cap (libcvc's ariadne.limits.action_max_steps, 5000), so it says the same every run.
+#
+#   arigl test --net-allow http://127.0.0.1:1 tests/calls_tick_test.ari
+#
+# Measured with libcvc 4.0.21, idle ticks that fit in the cap: #95's first form 3, #94's controller
+# 9, this one 13. Eight must fit: about 600 steps a tick at most.
+
+meta:
+  name: nicotina calls tick cost
+  min_libcvc: 4.0.21
+
+requires:
+  - net
+  - net.auth
+  - json-parse
+  - state-set-tree
+  - {name: relay-open, optional: true}
+  - {name: relay-close, optional: true}
+  - {name: relay-device-key, optional: true}
+  - {name: room-roster, optional: true}
+  - {name: stream-open, optional: true}
+  - {name: stream-close, optional: true}
+  - {name: stream-capture-audio, optional: true}
+  - {name: stream-capture-camera, optional: true}
+  - {name: stream-set-muted, optional: true}
+  - {name: stream_view, optional: true}
+  - {name: audio-tone, optional: true}
+  - {name: audio-tone-stop, optional: true}
+
+import:
+  - ../share/nicotina/components/calls.ari
+
+# An instance on a session that is in, with no call and no new event: the tick every frame has.
+init: |
+  (calls-init "ct" (dict "session" "s"))
+  (state-set "s.state" "in")
+  (state-set "s.live_events.seq" 3)
+  (state-set "ct.seq" "3")
+
+tests:
+  eight_idle_ticks_fit_in_one_programs_step_cap: |
+    (assert (calls-host?) "this host opens no relay links: no tick to measure")
+    (set i 0)
+    (while (< i 8) (begin (calls-tick "ct") (set i (+ i 1))))
+    (assert (= (nic-sget "ct.role") ""))
+  signed_out_it_is_cheaper_still: |
+    (state-set "s.state" "out")
+    (set i 0)
+    (while (< i 8) (begin (calls-tick "ct") (set i (+ i 1))))
+    (state-set "s.state" "in")

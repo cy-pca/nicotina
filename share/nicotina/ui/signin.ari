@@ -345,7 +345,7 @@ functions: |
       (state-set-tree "compose.files" (list))
       (state-set-tree "dm.rows" (list))
       (state-set-tree "dm.lines" (list))
-      (state-delete "dm.missed") ;; the calls missed (ui/calls.ari), this account's
+      (state-delete "dm.missed") ;; the calls missed (components/calls.ari), this account's
       (state-set "dm.draft" "")
       (state-set "dm.pass" "")
       ;; another account's mailboxes, and what was being written, are not the next one's
