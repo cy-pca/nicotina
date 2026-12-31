@@ -298,8 +298,9 @@ nicotina asks the shell to show it behind your windows, at its own URL
 (`/social/files/<id>/content`), fetched with your sign-in to that site, as **Fill**. The shell
 may ask you first (its Settings, *May change the main window*), and its page then says nicotina
 set it, with **Put back**.
-- Signed in nowhere, the page says *Sign in to TX.WTF to choose one of your pictures*. Signed
-  in to several sites, a **Site** combo picks one.
+- Signed in nowhere, the page says *Sign in to tx.wtf to choose one of your pictures*, naming
+  the site by its host, or *Sign in to choose one of your pictures* where nicotina offers more
+  than one site. Signed in to several sites, a **Site** combo picks one.
 - Alone, nicotina has no main window to change, and in a shell that doesn't grant
   `request.main_window` the page says the shell doesn't let it.
 - **The fetch.** libcvc 4.0.16's shell fetches the file with its own credentials. When

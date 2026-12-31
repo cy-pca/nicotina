@@ -162,11 +162,13 @@ units:
         color: [0.95, 0.75, 0.3]
 
   # The window, titled by the site it is signed in to (app.title: "name (host)" from GET /site/title,
-  # else its host).
+  # else its host). Its label, Site, shows only where that is empty, and in the Windows menu of a
+  # libcvc that lists labels (4.0.24 and older): the site's window, apart from the starting one
+  # (nicotina) and the form (Sign in).
   # Its X closes it (the nicotina menu's Show the window brings it back), its arrow folds it into
   # its title bar.
   app_window:
-    window: TX.WTF
+    window: Site
     bind: app.title
     id: app
     closable: true
