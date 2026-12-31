@@ -306,12 +306,14 @@ notifications: always
 # nicotina's page in the shell's Settings window (libcvc's ARIADNE_SHELL.md 4.14, contributes:
 # settings:), titled "nicotina — Main window": one of your pictures or videos behind every window
 # (ARIADNE_SHELL_SH18b.md 9). Signed in to one site, its button opens the picker there; to more,
-# a Site combo says which. Signed out, it says to sign in. Alone, with no shell, nothing shows it.
+# a Site combo says which. Signed out, it says to sign in, naming the site by its host when there
+# is only one (mainwin.signin_words, set in init). Alone, with no shell, nothing shows it.
 contributes:
   settings:
     - page: Main window
       children:
-        - text: Sign in to TX.WTF to choose one of your pictures
+        - text: ""
+          bind: mainwin.signin_words
           visible_when: (= (int (state-get "mainwin.sites_n")) 0)
         - text: This shell does not let applications change its main window.
           visible_when: (and (> (int (state-get "mainwin.sites_n")) 0) (not (has? "request.main_window")))
@@ -353,6 +355,10 @@ init: |
   ;; the picker reads and writes through its holes (docs/COMPONENTS.md 3.1)
   (state-set "mainwin.sites" "")
   (state-set "mainwin.sites_n" 0)
+  (state-set "mainwin.signin_words"
+    (if (= (length labels) 1)
+      (str-concat "Sign in to " (site-host (site-url (car labels))) " to choose one of your pictures")
+      "Sign in to choose one of your pictures"))
   (state-set-tree "mainwin.session" (dict "site" "" "origin" "" "host" "" "cred" "" "state" "out"))
   (state-set "mainwin.ui.cmd" "")
   (for label labels

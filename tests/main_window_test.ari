@@ -82,7 +82,8 @@ windows:
 
 tests:
   signed_out_lists_nothing: |
-    (assert (= (ask "open") "Sign in to TX.WTF to choose one of your pictures") (nic-sget "pick.ui.msg"))
+    (assert (= (ask "open") (str-concat "Sign in to " (site-host (base)) " to choose one of your pictures"))
+            (nic-sget "pick.ui.msg"))
     (assert (= (shown) 0) (str (shown)))
     (assert (= (nic-sget "includes.main_window.tree.mw_picker.open") "1") "the window opens")
   signs_in: |
@@ -179,7 +180,8 @@ tests:
   signed_out_again: |
     (state-set "sessions.stub.state" "out")
     (assert (until "pick.ui.items" "0") (str (shown)))
-    (assert (= (ask "open") "Sign in to TX.WTF to choose one of your pictures"))
+    (assert (= (ask "open") (str-concat "Sign in to " (site-host (base)) " to choose one of your pictures"))
+            (nic-sget "pick.ui.msg"))
   closes: |
     (ask "close")
     (assert (= (nic-sget "includes.main_window.tree.mw_picker.open") "0"))

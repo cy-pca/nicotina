@@ -133,8 +133,10 @@ units:
             on: (state-set "ui.cmd" "stats-out")
             enabled_when: (!= (state-get "ui.busy") "1")
 
+  # Titled "Sign in to name (host)" (app.signin_title); the label shows only before use-site
+  # names the site, and in the Windows menu of a libcvc that lists labels (4.0.24 and older).
   signin_window:
-    window: Sign in to TX.WTF
+    window: Sign in
     bind: app.signin_title
     id: signin
     pos: [16, 32]

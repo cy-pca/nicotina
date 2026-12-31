@@ -63,6 +63,11 @@ functions: |
   (defun mw-what () (if (mw-video?) "videos" "pictures"))
   ;; The site's host, for the window's title and what it says.
   (defun mw-host () (let ((h (nic-sget "session.host"))) (if (= h "") (nic-site "session") h)))
+  ;; Signed out: sign in to the site, by its host, or just sign in before the session names one.
+  (defun mw-signin-words ()
+    (let ((h (mw-host)))
+      (if (= h "") "Sign in to choose one of your pictures"
+        (str-concat "Sign in to " h " to choose one of your pictures"))))
   ;; A file as the window lists it: id, name, kind (image or video), label (its name, short enough
   ;; for a tile; a video's with a play mark), tile (a picture's URL to draw it small; "" for a
   ;; video) and src (its bytes by id at the site, which the look names).
@@ -117,7 +122,7 @@ functions: |
         (begin (mw-clear)
                (mw-say (str-concat "Signed out of " (mw-host) ": sign in again to list your files.") #t))
         (if (= s 404)
-          (mw-say (str-concat (mw-host) " does not list your files (an older TX.WTF).") #t)
+          (mw-say (str-concat (mw-host) " does not list your files (it runs an older version).") #t)
           (if (or (is-null s) (= s 0))
             (mw-say (str-concat "Couldn't reach " (mw-host) ".") #t)
             (mw-say (str-concat "Couldn't list your files (HTTP " (str s) ").") #t))))))
@@ -192,7 +197,7 @@ functions: |
     (begin
       (set cmd (nic-sget "ui.cmd"))
       (if (and (not (nic-signed-in? "session")) (> (mw-int "ui.items") 0))
-        (begin (mw-clear) (mw-say "Sign in to TX.WTF to choose one of your pictures" nil)))
+        (begin (mw-clear) (mw-say (mw-signin-words) nil)))
       (if (!= cmd "")
         (begin
           (state-set "ui.cmd" "")
@@ -205,7 +210,7 @@ functions: |
                   (state-set "tree.mw_picker.open" 1)
                   (state-set "tree.mw_picker.raise" "1")))
               (if (not (nic-signed-in? "session"))
-                (begin (mw-clear) (mw-say "Sign in to TX.WTF to choose one of your pictures" nil))
+                (begin (mw-clear) (mw-say (mw-signin-words) nil))
                 (if (or (= cmd "open") (= cmd "kind") (= cmd "search")) (mw-load #t)
                   (if (= cmd "more") (mw-load nil)
                     (if (= cmd "pick") (mw-pick (mw-int "ui.pick"))))))))
