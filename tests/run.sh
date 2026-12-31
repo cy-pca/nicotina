@@ -765,6 +765,17 @@ if [ -f "$shell_doc" ]; then
   check "a shell's application, no argv: shell_entry.json's site, signed in from the entry's store" \
     "$out/snap-shell-app-entry.txt" "Signed in to ${base#http://}"
   check_not "... and no warning" "$out/snap-shell-app-entry.txt" "warning"
+  # A file that lands after main.ari's init: (ari loads it on a thread of its own, here a padded
+  # one): on_ready: starts nicotina at its site once it is in, not at tx.wtf. Its sign-in may
+  # still be under way when the snapshot is taken, so the check is the site's host.
+  python3 -I -c 'import json, sys; json.dump({"instance": sys.argv[1], "pad": ["x" * 100] * 200000}, open(sys.argv[2], "w"))' \
+    "$base" "$sa/nicotina/shell_entry.json"
+  shell_app late
+  check "... a shell_entry.json that lands after init: still its site (on_ready:)" \
+    "$out/snap-shell-app-late.txt" "${base#http://}"
+  check_not "... not tx.wtf's" "$out/snap-shell-app-late.txt" "tx.wtf"
+  check_not "... and no warning" "$out/snap-shell-app-late.txt" "warning"
+  printf '{"instance": "%s"}\n' "$base" >"$sa/nicotina/shell_entry.json"
   # given an argv, the file is ignored: the command line's site
   "$ARI" snapshot --width 100 --height 12 --net-allow "$base" --net-allow "$base2" \
     "$sa/nicotina/main.ari" --instance "$base2" >"$out/snap-shell-app-argv.txt" 2>&1
