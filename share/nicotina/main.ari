@@ -19,10 +19,11 @@
 # As an application of libcvc's shell (cvc://components/shell.ari, a catalog entry whose doc is
 # this file; docs/COMPONENTS.md 3.12), it may get no arguments at all: libcvc 4.0.11's shell passes
 # a catalog application no argv, and a mounted document's args: defaults aren't applied (a later
-# libcvc publishes the defaults instead). With no argv, init takes each argument from
+# libcvc publishes the defaults instead). With no argv, nicotina takes each argument from
 # shell_entry.json beside this file, if the page or package put one there ({"instance":
 # "https://example.site", "sites": "", "start": "feed", "user": ""}, every key optional), and the
-# defaults below for the rest. Given an argv, the file is ignored.
+# defaults below for the rest: in init when the file is in by then, else in on_ready once it is.
+# Given an argv, the file is ignored.
 #
 # In the shell, nicotina's page in the shell's Settings window has a Main window section: one of
 # your own pictures or videos on a site you are signed in to, behind every window (libcvc's
@@ -33,7 +34,7 @@ meta:
   name: nicotina
   description: A TX.WTF client
   version: 0.0.1
-  min_libcvc: 4.0.17
+  min_libcvc: 4.0.25          # on_ready: (shell_entry.json that lands after init:)
 
 args:
   instance: {type: string, default: "https://tx.wtf",
@@ -56,7 +57,7 @@ requires:
   - {name: request.open, optional: true}
   - {name: request.main_window, optional: true}
 
-# shell_entry.json, beside this file, when there is one (above, and init).
+# shell_entry.json, beside this file, when there is one (above, init: and on_ready:).
 data:
   shell_entry: {uri: shell_entry.json, as: json}
 
@@ -86,6 +87,42 @@ functions: |
             (if (not (is-null a))
               (state-set (string.join (list "main_args." k) "") a)
               (if (not (is-null (nth kv 1))) (state-set (string.join (list "main_args." k) "") (nth kv 1)))))))))
+  ;; Whether nicotina may start in init: (main-start): given an argv, the file is not read;
+  ;; without one, once shell_entry.json has landed, failed or was never asked for. A host that
+  ;; loads it off the frame (natively, or a browser page built with threads) can run init: first,
+  ;; and then on_ready: starts nicotina once it is in (libcvc 4.0.25).
+  (defun main-entry-in? ()
+    (or (not (main-no-argv?))
+        (let ((s (try (data-status "shell_entry") (catch (e) ""))))
+          (or (is-null s) (= s "") (= s "ready") (= s "error")))))
+  ;; Its sites and its first windows, from its arguments (main-args), once per load: in init:
+  ;; when shell_entry.json is in by then, else in on_ready:. The sites: fleet.labels,
+  ;; --instance's, then --sites', then the fleet's, each once and only where the host may reach
+  ;; it (net-allowed?). A session the host keeps (--credential-store) opens its site's copy signed
+  ;; in; with none, one copy opens at --instance's site.
+  (defun main-start ()
+    (state-set "main_started" "1")
+    (main-args)
+    (set start (site-base (state-get "main_args.instance")))
+    (set labels (list (site-label start)))
+    (set more (list))
+    (for s (string.split (state-get "main_args.sites") ",")
+      (if (!= (string.trim s) "") (set more (append more (site-label (site-base s))))))
+    (for label (fleet-sites) (set more (append more label)))
+    (for label more
+      (if (and (= (length (collections.filter labels (lambda (x) (= x label)))) 0)
+               (net-allowed? (site-url label)))
+        (set labels (append labels label))))
+    (state-set "fleet.labels" (string.join labels "\n"))
+    (state-set "slots.free" (length labels))
+    (state-set "mainwin.signin_words"
+      (if (= (length labels) 1)
+        (str-concat "Sign in to " (site-host (site-url (car labels))) " to choose one of your pictures")
+        "Sign in to choose one of your pictures"))
+    (for label labels
+      (if (net-auth-has? (site-cred (site-url label)) (site-url label))
+        (open-site (site-url label))))
+    (if (= (int (state-get "slots.n")) 0) (open-site start)))
   ;; The TX.WTF fleet's sites, by label (site.ari's site-label: an https:// site's host), in the
   ;; order of txwtf-fleet's fleet.yaml rings: tx.wtf's, ncviz's, cyberpcangel's and cvcpkg's,
   ;; the riveras', and dev/testing. fleet.policy allows the same origins; tests/run.sh checks
@@ -326,27 +363,16 @@ contributes:
           visible_when: (and (> (int (state-get "mainwin.sites_n")) 0) (has? "request.main_window"))
 
 # The slots: slots.n of them, each a copy of the client at slots.<i>.ui (ui.site its site,
-# ui.screen where it is). The sites: fleet.labels, --instance's, then --sites', then the fleet's,
-# each once and only where the host may reach it (net-allowed?). A session the host keeps
-# (--credential-store) opens its site's copy signed in; with none, one copy opens at --instance's
-# site.
+# ui.screen where it is), none until nicotina starts (main-start: its sites, then its first
+# copies). It starts here when shell_entry.json is in, else in on_ready: (below).
 init: |
   (main-args)
-  (set start (site-base (state-get "main_args.instance")))
-  (set labels (list (site-label start)))
-  (set more (list))
-  (for s (string.split (state-get "main_args.sites") ",")
-    (if (!= (string.trim s) "") (set more (append more (site-label (site-base s))))))
-  (for label (fleet-sites) (set more (append more label)))
-  (for label more
-    (if (and (= (length (collections.filter labels (lambda (x) (= x label)))) 0)
-             (net-allowed? (site-url label)))
-      (set labels (append labels label))))
-  (state-set "fleet.labels" (string.join labels "\n"))
+  (state-set "main_started" "0")
+  (state-set "fleet.labels" "")
   (state-set "slots.n" 0)
   (state-set "slots.open" 0)
   (state-set "slots.signed_in" 0)
-  (state-set "slots.free" (length labels))
+  (state-set "slots.free" 0)
   (state-set "slots.dm_total" "")
   (state-set "slots.dm_site" 0)
   (state-set "slots.live_badge" "")
@@ -355,16 +381,15 @@ init: |
   ;; the picker reads and writes through its holes (docs/COMPONENTS.md 3.1)
   (state-set "mainwin.sites" "")
   (state-set "mainwin.sites_n" 0)
-  (state-set "mainwin.signin_words"
-    (if (= (length labels) 1)
-      (str-concat "Sign in to " (site-host (site-url (car labels))) " to choose one of your pictures")
-      "Sign in to choose one of your pictures"))
+  (state-set "mainwin.signin_words" "Sign in to choose one of your pictures")
   (state-set-tree "mainwin.session" (dict "site" "" "origin" "" "host" "" "cred" "" "state" "out"))
   (state-set "mainwin.ui.cmd" "")
-  (for label labels
-    (if (net-auth-has? (site-cred (site-url label)) (site-url label))
-      (open-site (site-url label))))
-  (if (= (int (state-get "slots.n")) 0) (open-site start))
+  (if (main-entry-in?) (main-start))
+
+# shell_entry.json landed after init: (a host that loads it off the frame): nicotina starts now,
+# at its site. libcvc runs this once, after init:, when the document's data: is in.
+on_ready: |
+  (if (!= (state-get "main_started") "1") (main-start))
 
 # The slots' counts, for the menu and the copies (peers.open: whether another is open), each
 # written when it changes; and a closed slot at the end let go, so its menu goes too. Its state

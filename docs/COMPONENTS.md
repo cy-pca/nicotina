@@ -626,7 +626,10 @@ cy-pca/sublevels#122 and #123). Neither app mounts the other.
   ```
 
   `sites`, `start` and `user` may be there too. A page writes the file into the nicotina it stages
-  and lists it in `preload`. Run with arguments (bin/nicotina, a page's `--instance {origin}`),
+  and lists it in `preload`. A host may load the file after main.ari's `init:` runs: natively, the
+  load is a thread of its own, and in a browser page built with threads it always comes later.
+  main.ari then starts in `on_ready:` (libcvc 4.0.25), when the file is in. Until then it opens no
+  site. Run with arguments (bin/nicotina, a page's `--instance {origin}`),
   main.ari ignores the file. No wrapper document is needed: a document that `load:`s main.ari
   warns that its `args:` are ignored.
 - **One sign-in.** Every catalog application runs as the shell's `local` principal (libcvc's
